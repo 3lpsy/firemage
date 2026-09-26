@@ -33,6 +33,7 @@ impl Runtime {
             size_bytes: downloaded.size_bytes as i64,
             sha256: downloaded.sha256,
             created_at: firemage_queries::now(),
+            updated_at: firemage_queries::now(),
         };
         let name = id.clone();
         tokio::task::spawn_blocking(move || catalog.publish(&name, downloaded.file)).await??;
@@ -82,6 +83,7 @@ impl Runtime {
                 size_bytes: size as i64,
                 sha256: hash,
                 created_at: firemage_queries::now(),
+                updated_at: firemage_queries::now(),
             };
             firemage_queries::insert_file_asset(&self.db, row).await?;
             aliases.insert(alias);

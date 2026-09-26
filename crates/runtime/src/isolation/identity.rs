@@ -47,8 +47,18 @@ impl Runtime {
         firemage_config::write_private(&record, uid.to_string().as_bytes())?;
         Ok(uid)
     }
+    /// Already reserved jail identity, if any; never allocates or touches the lock.
+    pub(crate) fn jail_uid_reserved(&self, id: &str) -> anyhow::Result<Option<u32>> {
+        let record = self.config.data_dir().join("jailer-identities").join(id);
+        match std::fs::read_to_string(record) {
+            Ok(text) => Ok(Some(text.trim().parse()?)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
 }
-fn ensure_reserved_range(base: u32, count: u32) -> anyhow::Result<()> {
+/// Refuses a jailer identity range that overlaps host accounts or subordinate id ranges.
+pub fn ensure_reserved_range(base: u32, count: u32) -> anyhow::Result<()> {
     for (name, field) in [("/etc/passwd", 2), ("/etc/group", 2)] {
         for line in std::fs::read_to_string(name)?.lines() {
             if let Some(value) = line

@@ -5,3 +5,4 @@ Server/client TOML configuration, CLI/environment precedence, and managed edits.
 - Session TTL applies live; upstream proxy defaults and listener changes require restart.
 - Executables, host paths, identity ranges and privilege permissions are deployment-owned; API edits cannot change them.
 - Unix listeners default to `0600`; shared access requires explicit `0660` and a numeric group ID.
+- `network_max_rows`, `network_pcap_max_bytes` and `network_pcap_full` bound network monitoring; all three require a restart and `direct init` accepts them.

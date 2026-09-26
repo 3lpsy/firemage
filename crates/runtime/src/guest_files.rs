@@ -1,23 +1,21 @@
 use crate::Runtime;
-use firemage_wire::{GuestDirectory, VmSpec, ensure_guest_inode};
+use firemage_wire::{GuestDirectory, ensure_guest_inode};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
 impl Runtime {
+    /// Lists one directory of a stopped Persistent disk or a Job run's disk (`None` = latest).
     pub async fn guest_directory(
         &self,
         owner: &str,
         id: &str,
         inode: u32,
+        run: Option<&str>,
     ) -> anyhow::Result<GuestDirectory> {
         let _guard = self.lock(id).await;
-        let _disk = self.guest_disk(owner, id, inode).await?;
+        let (_disk, path) = self.guest_disk(owner, id, inode, run).await?;
         Ok(GuestDirectory {
             inode,
-            entries: firemage_assets::guest_directory(
-                &self.directory(id).join("rootfs.ext4"),
-                inode,
-            )
-            .await?,
+            entries: firemage_assets::guest_directory(&path, inode).await?,
             max_file_bytes: self.config.asset_max_bytes(),
         })
     }
@@ -27,48 +25,44 @@ impl Runtime {
         owner: &str,
         id: &str,
         inode: u32,
+        run: Option<&str>,
     ) -> anyhow::Result<(tokio::fs::File, u64)> {
         let _guard = self.lock(id).await;
-        let _disk = self.guest_disk(owner, id, inode).await?;
+        let (_disk, path) = self.guest_disk(owner, id, inode, run).await?;
         let mut file = tokio::fs::File::from_std(tempfile::tempfile_in(self.directory(id))?);
-        let size = firemage_assets::guest_download(
-            &self.directory(id).join("rootfs.ext4"),
-            inode,
-            &mut file,
-            self.config.asset_max_bytes(),
-        )
-        .await?;
+        let size =
+            firemage_assets::guest_download(&path, inode, &mut file, self.config.asset_max_bytes())
+                .await?;
         file.flush().await?;
         file.rewind().await?;
         Ok((file, size))
     }
 
-    async fn guest_disk(&self, owner: &str, id: &str, inode: u32) -> anyhow::Result<std::fs::File> {
+    /// Opens the readable root disk, reclaiming a jailed disk's ownership first.
+    async fn guest_disk(
+        &self,
+        owner: &str,
+        id: &str,
+        inode: u32,
+        run: Option<&str>,
+    ) -> anyhow::Result<(std::fs::File, std::path::PathBuf)> {
         ensure_guest_inode(inode)?;
-        let row = self
-            .refresh(firemage_queries::vm(&self.db, owner, id).await?)
-            .await?;
-        anyhow::ensure!(
-            row.state == "stopped",
-            "guest browsing requires a stopped VM"
-        );
-        self.ensure_stopped_process(&row).await?;
-        let spec: VmSpec = serde_json::from_str(&row.spec)?;
-        let path = self.directory(id).join("rootfs.ext4");
-        if spec.security.mode == firemage_wire::IsolationMode::Jailed {
-            crate::output_disk::claim_stopped_disk(&path)
+        let (spec, path) = self.readable_disk(owner, id, run, "guest browsing").await?;
+        let file = if spec.security.mode == firemage_wire::IsolationMode::Jailed {
+            crate::output_disk::claim_stopped_disk(&path)?
         } else {
             use std::os::unix::fs::OpenOptionsExt;
             let file = std::fs::OpenOptions::new()
                 .read(true)
                 .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                .open(path)?;
+                .open(&path)?;
             anyhow::ensure!(
                 file.metadata()?.is_file(),
                 "guest disk must be a regular file"
             );
-            Ok(file)
-        }
+            file
+        };
+        Ok((file, path))
     }
 }
 

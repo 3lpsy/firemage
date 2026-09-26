@@ -33,8 +33,8 @@ pub async fn vm_form(h: &Harness) -> Result<()> {
         h.asset("initrd"), h.asset("data.ext4"),
     )).await?;
     apply(h).await?;
+    h.radio("vm-kind", "Persistent").await?;
     h.button("Workload").await?;
-    h.radio("workload-mode", "Keep alive").await?;
     h.fill(
         "vm-workload-command",
         r#"["/bin/sh", "-lc", "echo review"]"#,
@@ -143,7 +143,7 @@ pub async fn vm_form(h: &Harness) -> Result<()> {
     h.button("Full TOML").await?;
     let draft = h.value("vm-toml").await?;
     anyhow::ensure!(
-        draft.contains("keep-alive")
+        draft.contains("kind = \"persistent\"")
             && draft.contains("form-secret")
             && draft.contains("egress_policy"),
         "full TOML lost section drafts"
@@ -302,8 +302,8 @@ async fn attach(h: &Harness) -> Result<()> {
 
 fn check(spec: &Value) -> Result<()> {
     anyhow::ensure!(
-        spec["rootfs"]["size_mib"] == 8192 && spec["workload"]["mode"] == "keep-alive",
-        "lost disk size or workload"
+        spec["rootfs"]["size_mib"] == 8192 && spec["kind"] == "persistent",
+        "lost disk size or type"
     );
     anyhow::ensure!(
         spec["workload"]["command"][2] == "echo review" && spec["terminal"] == true,

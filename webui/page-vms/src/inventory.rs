@@ -1,0 +1,80 @@
+use dioxus::prelude::*;
+use firemage_webui_component_controls::{Icon, Status};
+use firemage_webui_provider_api::text;
+use serde_json::Value;
+
+pub fn kind_label(vm: &Value) -> &'static str {
+    if vm["spec"]["kind"] == "job" {
+        "Job"
+    } else {
+        "Persistent"
+    }
+}
+
+/// Inventory rows: name and source, type badge, state, capacity, and the detail toggles.
+#[component]
+pub fn VmTable(rows: Vec<Value>, selected: Signal<String>, has_detail: bool) -> Element {
+    rsx! {
+        table {
+            thead {
+                tr {
+                    th { "NAME / SOURCE" }
+                    th { "TYPE" }
+                    th { "STATE" }
+                    th { "CPU / MEMORY" }
+                    th { "aria-label": "Details" }
+                }
+            }
+            tbody {
+                for vm in rows.iter() {
+                    tr {
+                        key: r#"{vm["id"].as_str().unwrap_or_default()}"#,
+                        class: if vm["id"] == selected() { "vm-row selected" } else { "vm-row" },
+                        onclick: {
+                            let id = text(vm, "id");
+                            move |_| selected.set(if selected() == id { String::new() } else { id.clone() })
+                        },
+                        td {
+                            a {
+                                class: "table-link",
+                                href: format!("#vms/{}/overview", text(vm, "id")),
+                                onclick: move |event| event.stop_propagation(),
+                                r#"{vm["spec"]["name"].as_str().unwrap_or_default()}"#
+                            }
+                            small {
+                                r#"{vm["spec"]["rootfs"]["kind"].as_str().unwrap_or("External socket")}"#
+                            }
+                        }
+                        td {
+                            span { class: "status status-{vm[\"spec\"][\"kind\"].as_str().unwrap_or(\"persistent\")}",
+                                span { class: "status-dot" }
+                                "{kind_label(vm)}"
+                            }
+                        }
+                        td {
+                            Status { value: text(vm, "state") }
+                        }
+                        td { class: "mono",
+                            r#"{vm["spec"]["vcpus"]} / {vm["spec"]["memory_mib"]} MiB"#
+                        }
+                        td { class: "vm-row-chevron",
+                            a { class: "icon-button vm-open-page", href: format!("#vms/{}/overview", text(vm, "id")), title: "Open full page", "aria-label": format!("Open {} full page", text(&vm["spec"], "name")), onclick: move |event| event.stop_propagation(),
+                                Icon { name: "external", size: 16 }
+                            }
+                            button { class: "icon-button", r#type: "button",
+                                "aria-label": format!("Toggle {} details", text(&vm["spec"], "name")),
+                                "aria-expanded": (vm["id"] == selected()).to_string(),
+                                "aria-controls": has_detail.then_some("vm-detail"),
+                                onclick: { let id = text(vm, "id"); move |event| {
+                                    event.stop_propagation();
+                                    selected.set(if selected() == id { String::new() } else { id.clone() });
+                                } },
+                                Icon { name: "chevron-right", size: 16 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -70,10 +70,7 @@ pub async fn action(
 ) -> Result<Json<Vm>> {
     identity.ensure_admin()?;
     let owner = owned_vm(&app, &identity, &id).await?.owner_id;
-    let label = serde_json::to_value(&action).map_err(anyhow::Error::from)?["action"]
-        .as_str()
-        .unwrap_or("action")
-        .to_owned();
+    let label = action.label();
     let vm = app.runtime.action(&owner, &id, action).await?;
     app.record(&identity, &format!("vm.{label}"), &id).await?;
     Ok(Json(vm))
@@ -85,21 +82,18 @@ pub async fn raw(
     Json(input): Json<RawRequest>,
 ) -> Result<Json<RawResponse>> {
     identity.ensure_admin()?;
-    let _guard = app.runtime.lock(&id).await;
-    let row = owned_vm(&app, &identity, &id).await?;
-    app.runtime.ensure_raw_request(&row, &input).await?;
-    let (status, body) = firemage_firecracker::Firecracker::new(std::path::Path::new(&row.socket))?
-        .request(&input.method, &input.path, input.body.as_ref())
-        .await?;
-    if input.method != "GET" {
-        app.runtime.refresh(row).await?;
+    let owner = owned_vm(&app, &identity, &id).await?.owner_id;
+    let is_mutation = input.method != "GET";
+    let response = app.runtime.firecracker_request(&owner, &id, input).await?;
+    if is_mutation {
         app.record(&identity, "vm.firecracker", &id).await?;
     }
-    Ok(Json(RawResponse { status, body }))
+    Ok(Json(response))
 }
 #[derive(Deserialize)]
 pub struct FileQuery {
     path: String,
+    run: Option<String>,
 }
 pub async fn output(
     identity: Identity,
@@ -108,7 +102,15 @@ pub async fn output(
     Query(query): Query<FileQuery>,
 ) -> Result<Json<Value>> {
     let owner = owned_vm(&app, &identity, &id).await?.owner_id;
-    let bytes = app.runtime.output(&owner, &id, &query.path).await?;
+    let bytes = app
+        .runtime
+        .output(
+            &owner,
+            &id,
+            &query.path,
+            crate::runs::run_param(&query.run)?,
+        )
+        .await?;
     use base64::Engine;
     Ok(Json(
         json!({"path":query.path,"base64":base64::engine::general_purpose::STANDARD.encode(bytes)}),

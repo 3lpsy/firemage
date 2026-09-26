@@ -14,7 +14,7 @@ exit 7
 """
     vm = harness.define("oci-web-shell", script, rootfs=rootfs, web_terminal={}, terminal=True,
         boot_args="console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw",
-        workload={"mode": "one-shot"})
+        kind="persistent")
     harness.action(vm, "start")
     wait_for("Web Shell main workload", lambda: "FIREMAGE_WEB_SHELL_MAIN_READY" in harness.console(vm))
     assert harness.request("GET", f"/v1/vms/{vm}/terminal")["state"] == "available"
@@ -82,6 +82,9 @@ exit 7
         final.input("printf 'restore-%s\\n' ok\n")
         final.until("restore-ok")
         final.input("touch /firemage/output/finish\n")
+        # A Persistent VM records the exit status and keeps running; Stop makes the disk readable.
+        wait_for("main completion", lambda: "main program will not restart; guest remains running" in harness.console(vm))
+        harness.action(vm, "stop")
         harness.state(vm, "stopped")
     finally:
         final.close()
@@ -90,8 +93,9 @@ exit 7
     assert harness.output(vm, "result") == b"main-complete\n"
     completed = harness.console(vm).count("FIREMAGE_WEB_SHELL_MAIN_READY")
     harness.action(vm, "start")
+    wait_for("main restart", lambda: harness.console(vm).count("FIREMAGE_WEB_SHELL_MAIN_READY") == completed + 1)
+    harness.action(vm, "stop")
     harness.state(vm, "stopped")
-    assert harness.console(vm).count("FIREMAGE_WEB_SHELL_MAIN_READY") == completed + 1, "Web Shell enabled one-shot VM did not restart"
     assert harness.output(vm, "exit-code") == b"7\n", harness.console(vm)
     assert "stdout-ok" not in harness.console(vm), "Web Shell output leaked into serial"
-    print("PASS Web Shell: opt-in static helper, browser session, vsock PTY, input/output/resize, disconnect cleanup, serial coexistence, daemon recovery, snapshot restore, one-shot main exit and restart", flush=True)
+    print("PASS Web Shell: opt-in static helper, browser session, vsock PTY, input/output/resize, disconnect cleanup, serial coexistence, daemon recovery, snapshot restore, Persistent main exit and restart", flush=True)

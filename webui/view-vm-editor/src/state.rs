@@ -49,12 +49,7 @@ pub fn use_fields(initial: &Value) -> Fields {
             .unwrap_or(2048)
             .to_string()
     });
-    let workload_mode = use_signal(|| {
-        initial["workload"]["mode"]
-            .as_str()
-            .unwrap_or("one-shot")
-            .to_owned()
-    });
+    let kind = use_signal(|| kind_of(initial));
     let command = use_signal(|| optional_json(&initial["workload"]["command"]));
     let terminal = use_signal(|| initial["terminal"].as_bool().unwrap_or(false));
     let web_terminal = use_signal(|| initial["web_terminal"].is_object());
@@ -70,6 +65,7 @@ pub fn use_fields(initial: &Value) -> Fields {
             .unwrap_or_default()
             .to_owned()
     });
+    let monitoring = use_signal(|| monitoring_of(initial));
     let userdata = use_signal(|| text(initial, "userdata"));
     let boot_args = use_signal(|| {
         initial["boot_args"]
@@ -89,7 +85,7 @@ pub fn use_fields(initial: &Value) -> Fields {
         registry,
         rootfs_sha,
         rootfs_size,
-        workload_mode,
+        kind,
         command,
         terminal,
         web_terminal,
@@ -100,6 +96,7 @@ pub fn use_fields(initial: &Value) -> Fields {
         network,
         address,
         mac,
+        monitoring,
         userdata,
         boot_args,
         attachments,
@@ -118,7 +115,7 @@ impl Fields {
             registry: (self.registry)(),
             rootfs_sha: (self.rootfs_sha)(),
             rootfs_size: (self.rootfs_size)(),
-            workload_mode: (self.workload_mode)(),
+            kind: (self.kind)(),
             command: (self.command)(),
             terminal: (self.terminal)(),
             web_terminal: (self.web_terminal)(),
@@ -129,6 +126,7 @@ impl Fields {
             network: (self.network)(),
             address: (self.address)(),
             mac: (self.mac)(),
+            monitoring: (self.monitoring)(),
             userdata: (self.userdata)(),
             boot_args: (self.boot_args)(),
         }
@@ -170,12 +168,7 @@ impl Fields {
                 .unwrap_or(2048)
                 .to_string(),
         );
-        self.workload_mode.set(
-            value["workload"]["mode"]
-                .as_str()
-                .unwrap_or("one-shot")
-                .into(),
-        );
+        self.kind.set(kind_of(value));
         self.command
             .set(optional_json(&value["workload"]["command"]));
         self.terminal
@@ -195,8 +188,22 @@ impl Fields {
         self.address.set(text(&value["network"], "address"));
         self.mac
             .set(value["network"]["mac"].as_str().unwrap_or_default().into());
+        self.monitoring.set(monitoring_of(value));
         self.attachments
             .set(firemage_webui_view_asset_attachments::from_spec(value));
+    }
+}
+
+/// `off` unless `monitoring.network` is set; the level defaults to metadata like the wire type.
+fn monitoring_of(value: &Value) -> String {
+    let monitoring = &value["monitoring"];
+    if monitoring["network"].as_bool().unwrap_or(false) {
+        monitoring["level"]
+            .as_str()
+            .unwrap_or("metadata")
+            .to_owned()
+    } else {
+        "off".into()
     }
 }
 
@@ -205,5 +212,18 @@ fn optional_json(value: &Value) -> String {
         String::new()
     } else {
         serde_json::to_string_pretty(value).unwrap_or_default()
+    }
+}
+
+/// Stored `kind`, else the legacy workload mode, else empty: the type then follows the image
+/// source (managed OCI images are Jobs) until the user picks one.
+fn kind_of(value: &Value) -> String {
+    match value["kind"].as_str() {
+        Some(kind) => kind.to_owned(),
+        None => match value["workload"]["mode"].as_str() {
+            Some("keep-alive" | "persistent") => "persistent".into(),
+            Some("one-shot" | "job") => "job".into(),
+            _ => String::new(),
+        },
     }
 }

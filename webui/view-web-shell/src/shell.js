@@ -13,6 +13,18 @@ export function mountShell(containerId, statusId, actionId, id, csrf) {
   const fit = new globalThis.FitAddon.FitAddon();
   terminal.loadAddon(fit);
   terminal.open(container);
+  const readText = event => {
+    const buffer = terminal.buffer.active;
+    let text = "";
+    for (let index = 0; index < buffer.length; index++) {
+      const line = buffer.getLine(index);
+      if (index && !line.isWrapped) text += "\n";
+      const nextWrapped = buffer.getLine(index + 1)?.isWrapped === true;
+      text += line.translateToString(!nextWrapped);
+    }
+    event.detail.text = text.replace(/\n+$/, "");
+  };
+  container.addEventListener("firemage-copy-content", readText);
   let disposed = false;
   let session;
   const encoder = new TextEncoder();
@@ -21,7 +33,11 @@ export function mountShell(containerId, statusId, actionId, id, csrf) {
     status.dataset.state = state;
     status.textContent = message;
     status.title = detail;
-    action.textContent = label;
+    action.title = `${label} Web Shell`;
+    action.setAttribute("aria-label", action.title);
+    for (const icon of action.querySelectorAll("[data-connection-icon]")) {
+      icon.hidden = icon.dataset.connectionIcon !== (label === "Disconnect" ? "disconnect" : "connect");
+    }
   };
   const disconnect = () => {
     const current = session;
@@ -133,6 +149,7 @@ export function mountShell(containerId, statusId, actionId, id, csrf) {
     disposed = true;
     disconnect();
     action.removeEventListener("click", toggle);
+    container.removeEventListener("firemage-copy-content", readText);
     resize.disconnect(); input.dispose(); terminal.dispose();
   } };
 }

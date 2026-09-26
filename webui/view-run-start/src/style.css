@@ -1,0 +1,5 @@
+.run-start-panel { min-height: 280px; }
+.run-start-tabs .tabs button.invalid { color: #ffc0c8; border-bottom-color: #ffc0c8; }
+.run-start-environment > p { margin: 0 0 12px; }
+.run-start-row { display: grid; grid-template-columns: 1fr 2fr 32px; gap: 10px; align-items: start; margin: 0 0 10px; }
+.run-start-resources { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

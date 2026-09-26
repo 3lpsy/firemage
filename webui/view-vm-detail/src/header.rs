@@ -1,0 +1,105 @@
+use dioxus::prelude::*;
+use firemage_webui_component_controls::{Icon, Status};
+use firemage_webui_provider_api::text;
+use firemage_webui_routes::{VmTab, vm_tab_path};
+use serde_json::Value;
+
+/// Title row plus, on the full page, one meta line (ID, run, summary); the side panel keeps
+/// its stacked layout. `actions` fills the title row's right side (a run page's controls).
+#[component]
+pub fn Header(
+    vm: Value,
+    full_page: bool,
+    active_tab: VmTab,
+    run: Option<Value>,
+    latest: Option<Value>,
+    network_name: String,
+    actions: Element,
+    onclose: EventHandler<()>,
+) -> Element {
+    let id = text(&vm, "id");
+    let state = text(&vm, "state");
+    let kind = vm["spec"]["kind"]
+        .as_str()
+        .unwrap_or("persistent")
+        .to_owned();
+    let is_job = kind == "job";
+    let run_line = if is_job {
+        run_line(&id, active_tab, run.as_ref(), latest.as_ref())
+    } else {
+        rsx! {}
+    };
+    let full_page_path = vm_tab_path(
+        &id,
+        active_tab,
+        run.as_ref().map(|run| text(run, "id")).as_deref(),
+    );
+    rsx! {
+        div { class: "heading compact",
+            div {
+                h2 { r#"{vm["spec"]["name"].as_str().unwrap_or_default()}"# }
+                if full_page { Status { value: state.clone() } }
+                span { class: "status status-{kind}", "aria-label": "VM type", span { class: "status-dot" } if is_job { "Job" } else { "Persistent" } }
+                if !full_page { span { class: "mono small muted vm-id", "{id}" } }
+            }
+            div { class: "actions",
+                {actions}
+                if !full_page {
+                    a { class: "icon-button", href: "#{full_page_path}", title: "Open full page", "aria-label": "Open full page", Icon { name: "external", size: 16 } }
+                }
+                button { class: "icon-button", "aria-label": "Close VM details", onclick: move |_| onclose.call(()), Icon { name: "close" } }
+            }
+        }
+        if full_page {
+            div { class: "vm-meta",
+                span { class: "mono", "{id}" }
+                {run_line}
+                span { strong { r#"{vm["spec"]["vcpus"]}"# } " vCPUs" }
+                span { strong { r#"{vm["spec"]["memory_mib"]} MiB"# } " memory" }
+                span { "{network_name}" }
+                if let Some(address) = vm["spec"]["network"]["address"].as_str() { span { "{address}" } }
+                span { r#"{vm["spec"]["security"]["mode"].as_str().unwrap_or("jailed")}"# }
+            }
+        } else {
+            Status { value: state }
+            {run_line}
+        }
+    }
+}
+
+/// A Job's run segment: the scoped run with a Latest link, else the latest run or "No runs yet".
+fn run_line(
+    id: &str,
+    active_tab: VmTab,
+    scoped: Option<&Value>,
+    latest: Option<&Value>,
+) -> Element {
+    let history = format!("#{}", vm_tab_path(id, VmTab::History, None));
+    let unscoped = format!("#{}", vm_tab_path(id, active_tab, None));
+    rsx! {
+        span { class: "run-line", "data-run-line": "",
+            match (scoped, latest) {
+                (Some(run), _) => rsx! {
+                    strong { "Run #{run[\"number\"]}" }
+                    Status { value: text(run, "state") }
+                    {exit(run)}
+                    a { href: "{unscoped}", "Latest" }
+                },
+                (None, Some(run)) => rsx! {
+                    span { "Latest run " strong { "#{run[\"number\"]}" } }
+                    Status { value: text(run, "state") }
+                    {exit(run)}
+                },
+                (None, None) => rsx! { span { "No runs yet" } },
+            }
+            a { href: "{history}", "History" }
+        }
+    }
+}
+
+fn exit(run: &Value) -> Element {
+    match run["exit_code"].as_i64() {
+        Some(code) => rsx! { span { class: "mono", "exit {code}" } },
+        None => rsx! {},
+    }
+}

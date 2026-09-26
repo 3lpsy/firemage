@@ -61,14 +61,11 @@ pub fn HttpSection(mut draft: Signal<model::Draft>) -> Element {
 fn Http(mut draft: Signal<model::Draft>) -> Element {
     rsx! {
         if draft.read().http {
-            p { class: "small muted", "Every destination is denied until a rule allows it. The VM keeps its existing guest-facing proxy port." }
-            div { class: "heading compact", h3 { "Allowed requests"
-                Info { title: "HTTP rules", "Match exact hosts, ports, methods and path prefixes. HTTPS is inspected using the Firemage CA. Empty destination CIDRs allow public IPs only." }
+            p { class: "small muted", "Deny rules override allow rules; anything no allow rule matches is denied. The VM keeps its existing guest-facing proxy port." }
+            div { class: "heading compact", h3 { "Rules"
+                Info { title: "HTTP rules", "Hosts and methods accept * wildcards (*.example.com, P*). A rule covers HTTP and HTTPS unless narrowed; HTTPS is inspected using the Firemage CA. Empty destination CIDRs allow public IPs only." }
             }
-                div { class: "actions wrap",
-                    button { r#type: "button", onclick: move |_| draft.write().rules.push(model::openai_rule()), "OpenAI preset" }
-                    button { r#type: "button", onclick: move |_| draft.write().rules.push(model::new_rule()), "+ Add HTTP rule" }
-                }
+                button { r#type: "button", onclick: move |_| draft.write().rules.push(model::new_rule()), "+ Add HTTP rule" }
             }
             fields::HttpRules { draft }
             if draft.read().rules.is_empty() { p { class: "small muted", "No HTTP destinations are allowed." } }

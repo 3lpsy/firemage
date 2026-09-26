@@ -1,4 +1,5 @@
 //! VM inventory, live resource totals, creation, and selected VM details.
+mod inventory;
 mod page;
 use dioxus::prelude::*;
 use firemage_webui_component_controls::*;
@@ -13,8 +14,9 @@ pub fn Vms() -> Element {
         firemage_webui_routes::VmPath::Edit(id) => {
             rsx! { for id in [id] { page::EditVmPage { key: "{id}", id: id.clone() } } }
         }
-        firemage_webui_routes::VmPath::Detail { id, tab } => {
-            rsx! { for id in [id] { page::VmPage { key: "{id}", id: id.clone(), tab } } }
+        firemage_webui_routes::VmPath::Detail { id, tab, run } => {
+            firemage_webui_routes::ensure_canonical_vm_tab(&id, tab, run.as_deref());
+            rsx! { for id in [id] { page::VmPage { key: "{id}-{run:?}", id: id.clone(), tab, run: run.clone() } } }
         }
         firemage_webui_routes::VmPath::Inventory => rsx! { Inventory {} },
     }
@@ -28,6 +30,7 @@ fn Inventory() -> Element {
     let mut selected = use_signal(String::new);
     let mut filter = use_signal(String::new);
     let mut state_filter = use_signal(String::new);
+    let mut kind_filter = use_signal(String::new);
     let rows = use_resource(move || {
         let _ = refresh();
         async move { get("/v1/vms").await }
@@ -58,6 +61,18 @@ fn Inventory() -> Element {
         .iter()
         .find(|v| v["id"].as_str() == Some(&selected()))
         .cloned();
+    let visible: Vec<_> = list
+        .iter()
+        .filter(|v| {
+            text(&v["spec"], "name")
+                .to_lowercase()
+                .contains(&filter().to_lowercase())
+                && (state_filter().is_empty() || v["state"] == state_filter())
+                && (kind_filter().is_empty()
+                    || v["spec"]["kind"].as_str().unwrap_or("persistent") == kind_filter())
+        })
+        .cloned()
+        .collect();
     rsx! {
         div { class: "heading",
             div {
@@ -104,10 +119,17 @@ fn Inventory() -> Element {
                         oninput: move |e| filter.set(e.value()),
                     }
                     select {
+                        "aria-label": "Filter by type",
+                        value: "{kind_filter}",
+                        onchange: move |e| kind_filter.set(e.value()),
+                        option { value: "", "All types" }
+                        option { value: "persistent", "Persistent" }
+                        option { value: "job", "Job" }
+                    }
+                    select {
                         "aria-label": "Filter by state",
                         value: "{state_filter}",
-                        onchange: move | e |
-                                                        state_filter.set(e.value()),
+                        onchange: move |e| state_filter.set(e.value()),
                         option { value: "", "All states" }
                         for state in ["defined", "ready", "running", "paused", "stopped", "failed"] {
                             option { value: state, "{state}" }
@@ -125,65 +147,7 @@ fn Inventory() -> Element {
                         description: if auth.is_admin() { "Create a VM from an OCI image, a local disk, or verified remote assets." } else { "Your virtual machines will appear here." },
                     }
                 } else {
-                    table {
-                        thead {
-                            tr {
-                                th { "NAME / SOURCE" }
-                                th { "STATE" }
-                                th { "CPU / MEMORY" }
-                                th { "aria-label": "Details" }
-                            }
-                        }
-                        tbody {
-                            for vm in list.iter()
-                                .filter(|v| {
-                                    text(&v["spec"], "name").to_lowercase().contains(&filter().to_lowercase())
-                                        && (state_filter().is_empty() || v["state"] == state_filter())
-                                })
-                            {
-                                tr {
-                                    key: r#"{vm["id"].as_str().unwrap_or_default()}"#,
-                                    class: if vm["id"] == selected() { "vm-row selected" } else { "vm-row" },
-                                    onclick: {
-                                        let id = text(vm, "id");
-                                        move |_| selected.set(if selected() == id { String::new() } else { id.clone() })
-                                    },
-                                    td {
-                                        a {
-                                            class: "table-link",
-                                            href: format!("#vms/{}/overview", text(vm, "id")),
-                                            onclick: move |event| event.stop_propagation(),
-                                            r#"{vm["spec"]["name"].as_str().unwrap_or_default()}"#
-                                        }
-                                        small {
-                                            r#"{vm["spec"]["rootfs"]["kind"].as_str().unwrap_or("External socket")}"#
-                                        }
-                                    }
-                                    td {
-                                        Status { value: text(vm, "state") }
-                                    }
-                                    td { class: "mono",
-                                        r#"{vm["spec"]["vcpus"]} / {vm["spec"]["memory_mib"]} MiB"#
-                                    }
-                                    td { class: "vm-row-chevron",
-                                        a { class: "icon-button vm-open-page", href: format!("#vms/{}/overview", text(vm, "id")), title: "Open full page", "aria-label": format!("Open {} full page", text(&vm["spec"], "name")), onclick: move |event| event.stop_propagation(),
-                                            Icon { name: "external", size: 16 }
-                                        }
-                                        button { class: "icon-button", r#type: "button",
-                                            "aria-label": format!("Toggle {} details", text(&vm["spec"], "name")),
-                                            "aria-expanded": (vm["id"] == selected()).to_string(),
-                                            "aria-controls": chosen.as_ref().map(|_| "vm-detail"),
-                                            onclick: { let id = text(vm, "id"); move |event| {
-                                                event.stop_propagation();
-                                                selected.set(if selected() == id { String::new() } else { id.clone() });
-                                            } },
-                                            Icon { name: "chevron-right", size: 16 }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    inventory::VmTable { rows: visible, selected, has_detail: chosen.is_some() }
                 }
             }
             for vm in chosen.clone() {

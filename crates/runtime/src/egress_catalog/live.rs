@@ -103,6 +103,7 @@ impl Runtime {
     ) -> anyhow::Result<()> {
         let mut replacements = Vec::new();
         let mut rules = Vec::new();
+        let mut listeners = Vec::new();
         for change in changes {
             let policy = if after { &change.after } else { &change.before };
             let attachment = change
@@ -117,15 +118,28 @@ impl Runtime {
                 policy: policy.clone(),
                 secrets: Arc::new(self.secrets().await?.scoped(change.row.owner_id.clone())),
             });
+            let ports = policy.as_ref().map(EgressPolicy::ports).unwrap_or_default();
+            listeners.push((
+                change.row.id.clone(),
+                crate::network::listeners(&change.network, &ports),
+            ));
             rules.push(firemage_network::RulesReplacement {
                 id: change.row.id.clone(),
                 network: change.network.clone(),
                 attachment: attachment.clone(),
-                ports: policy.as_ref().map(EgressPolicy::ports).unwrap_or_default(),
+                ports,
+                monitor: self.monitor_rules_for_replace(&change.row.id).await,
             });
         }
         self.egress().await?.replace_many(replacements).await?;
-        firemage_network::replace_rules(&rules).await
+        firemage_network::replace_rules(&rules).await?;
+        // A running capture keeps classifying flows; its listener list follows the policy.
+        for (id, listeners) in listeners {
+            if let Some(capture) = self.capture(&id) {
+                capture.set_listeners(listeners);
+            }
+        }
+        Ok(())
     }
     async fn resume_egress_changes(&self, changes: &[Change]) -> anyhow::Result<()> {
         for change in changes {
@@ -144,14 +158,8 @@ impl Runtime {
                 .as_deref()
                 .is_some_and(super::recovery::is_egress_error)
             {
-                firemage_queries::set_vm_state(
-                    &self.db,
-                    change.row.clone(),
-                    &change.row.state,
-                    None,
-                    change.row.pid,
-                )
-                .await?;
+                self.set_state(change.row.clone(), &change.row.state, None, change.row.pid)
+                    .await?;
             }
         }
         Ok(())
@@ -161,7 +169,7 @@ impl Runtime {
             let _ = self.mark_egress_pending(&change.row.id);
             let _ = firemage_network::suspend(&change.row.id).await;
             self.unregister_egress(&change.row.id).await;
-            let _ = firemage_queries::set_vm_state(&self.db, change.row.clone(), &change.row.state, Some(format!("Egress update failed: {error}; retry the policy update or restart Firemage to recover network access")), change.row.pid).await;
+            let _ = self.set_state(change.row.clone(), &change.row.state, Some(format!("Egress update failed: {error}; retry the policy update or restart Firemage to recover network access")), change.row.pid).await;
         }
     }
     pub(super) async fn apply_egress_changes<T, F>(

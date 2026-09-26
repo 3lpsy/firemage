@@ -48,7 +48,7 @@ pub async fn transfer(h: &Harness) -> Result<()> {
     );
     anyhow::ensure!(
         h.driver.current_url().await?.fragment()
-            == Some(&format!("vms/{original_id}/configuration")),
+            == Some(&format!("vms/{original_id}/overview/configuration")),
         "VM tab was not written to its URL"
     );
     h.driver.refresh().await?;
@@ -60,7 +60,14 @@ pub async fn transfer(h: &Harness) -> Result<()> {
     h.element(By::Css("pre.config-export")).await?;
     h.driver.forward().await?;
     h.element(By::XPath("//*[@id='vm-detail']//div[contains(@class,'tabs')]/button[contains(@class,'active') and normalize-space(.)='Environment']")).await?;
-    h.element(By::XPath("//*[@id='vm-detail']//div[contains(@class,'tabs')]/button[normalize-space(.)='Configuration']"))
+    // Configuration is an Overview sub tab, so the top-level tab comes first.
+    h.element(By::XPath(
+        "//*[@id='vm-detail']//div[contains(@class,'tabs')]/button[normalize-space(.)='Overview']",
+    ))
+    .await?
+    .click()
+    .await?;
+    h.element(By::XPath("//*[@id='vm-detail']//div[contains(@class,'sub-tab-bar')]//button[normalize-space(.)='Configuration']"))
         .await?.click().await?;
     h.element(By::Css("pre.config-export")).await?;
     h.screenshot("vm-config-export").await?;
@@ -202,7 +209,8 @@ async fn setup(h: &Harness) -> Result<Value> {
         .json(&json!({
             "name":"portable-original", "kernel":{"kind":"kernel","name":"vmlinux"},
             "rootfs":{"kind":"oci","image":"alpine:3.22","size_mib":2048},
-            "workload":{"mode":"one-shot","command":["echo","review"]},
+            "kind":"job",
+            "workload":{"command":["echo","review"]},
             "network":network,"environment":{"MODEL_KEY":{"secret":"portable-secret"}},
             "attachments":[{"asset_id":asset["id"],"destination":"/workspace/source.tar"}],
             "secret_attachments":[{"secret":"portable-secret","destination":"/root/auth.json"}],

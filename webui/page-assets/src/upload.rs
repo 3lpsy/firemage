@@ -27,7 +27,7 @@ pub fn AddAsset(onclose: EventHandler<()>, onsaved: EventHandler<()>) -> Element
     let mut url = use_signal(String::new);
     let sha = use_signal(String::new);
     let mut bytes = use_signal(|| None::<std::rc::Rc<Vec<u8>>>);
-    let mut reading = use_signal(|| false);
+    let reading = use_signal(|| false);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(String::new);
     rsx! {
@@ -78,21 +78,11 @@ pub fn AddAsset(onclose: EventHandler<()>, onsaved: EventHandler<()>) -> Element
                         }
                     }
                     if source() == "upload" {
-                        label { class: "field", r#for: "asset-file", span { "File" }
-                            input { id: "asset-file", r#type: "file", required: true, disabled: busy() || reading() || maximum.is_none(), onchange: move |event| {
-                                bytes.set(None); filename.set(String::new()); error.set(String::new());
-                                let Some(file) = event.files().into_iter().next() else { return; };
-                                let Some(maximum) = maximum else { return; };
-                                if file.size() > maximum { error.set(format!("Asset uploads are limited to {}.", crate::size_label(maximum))); return; }
-                                filename.set(file.name()); reading.set(true);
-                                spawn(async move {
-                                    match file.read_bytes().await {
-                                        Ok(value) => bytes.set(Some(std::rc::Rc::new(value.to_vec()))),
-                                        Err(message) => error.set(format!("Could not read file: {message}")),
-                                    }
-                                    reading.set(false);
-                                });
-                            } }
+                        crate::replace::FilePicker { id: "asset-file", maximum, disabled: busy(), reading,
+                            onfile: move |result: crate::replace::FileRead| match result {
+                                Ok((name, value)) => { filename.set(name); bytes.set(Some(value)); error.set(String::new()); }
+                                Err(message) => { bytes.set(None); filename.set(String::new()); error.set(message); }
+                            }
                         }
                     } else {
                         div { class: "field",

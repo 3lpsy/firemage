@@ -108,10 +108,20 @@ pub fn navigate_vm_editor(id: Option<&str>) {
     }
 }
 
-pub fn navigate_vm_tab(id: &str, tab: crate::VmTab) {
+pub fn navigate_vm_tab(id: &str, tab: crate::VmTab, run: Option<&str>) {
     if let Some(window) = web_sys::window() {
         let _ = window
             .location()
-            .set_hash(&format!("vms/{id}/{}", tab.slug()));
+            .set_hash(&crate::vm_tab_path(id, tab, run));
+    }
+}
+
+/// Rewrites pre-grouping tab slugs in place so history keeps one canonical URL per tab.
+pub fn ensure_canonical_vm_tab(id: &str, tab: crate::VmTab, run: Option<&str>) {
+    let canonical = crate::vm_tab_path(id, tab, run);
+    if let Some(window) = web_sys::window()
+        && window.location().hash().ok().as_deref() != Some(&format!("#{canonical}"))
+    {
+        let _ = window.location().replace(&format!("#{canonical}"));
     }
 }

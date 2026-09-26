@@ -30,7 +30,11 @@ impl Runtime {
             self.ensure_network_address_available(owner, network, Some(id))
                 .await?;
         }
-        if self.directory(id).join("rootfs.ext4").try_exists()? {
+        // A Job regenerates its base on the next start, so its disks may change; stamping the
+        // current base first makes that regeneration happen instead of adopting the old disk.
+        if spec.kind().is_job() {
+            self.ensure_base_stamp(id, &previous)?;
+        } else if self.directory(id).join("rootfs.ext4").try_exists()? {
             anyhow::ensure!(
                 serde_json::to_value(&previous.rootfs)? == serde_json::to_value(&spec.rootfs)?,
                 "existing VM rootfs cannot be replaced; define a new VM to change it"
@@ -43,10 +47,11 @@ impl Runtime {
             .map(|drive| &drive.id)
             .collect();
         for drive_id in drive_ids {
-            if self
-                .directory(id)
-                .join(format!("drive-{drive_id}.img"))
-                .try_exists()?
+            if !spec.kind().is_job()
+                && self
+                    .directory(id)
+                    .join(format!("drive-{drive_id}.img"))
+                    .try_exists()?
             {
                 let old = previous.drives.iter().find(|drive| &drive.id == drive_id);
                 let new = spec.drives.iter().find(|drive| &drive.id == drive_id);
@@ -59,6 +64,7 @@ impl Runtime {
             }
         }
         self.normalize_egress(owner, &mut spec).await?;
+        spec.normalize_kind();
         crate::view(
             firemage_queries::update_vm_spec(
                 &self.db,

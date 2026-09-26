@@ -1,0 +1,2 @@
+.run-history .run-table tr.vm-row { cursor: pointer; }
+.run-history .console { max-height: 40vh; overflow: auto; }

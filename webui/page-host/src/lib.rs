@@ -14,7 +14,6 @@ pub fn Host() -> Element {
             div {
                 div { class: "eyebrow", "OBSERVABILITY" }
                 h1 { "Host" }
-                p { class: "muted", "Compute capacity and Firecracker runtime availability." }
             }
             button { onclick: move |_| refresh += 1, "Refresh" }
         }

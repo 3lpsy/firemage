@@ -129,6 +129,22 @@ pub async fn activity(
         .all(db)
         .await?)
 }
+pub async fn activity_entries(
+    db: &DatabaseConnection,
+    actor_id: Option<&str>,
+) -> anyhow::Result<Vec<firemage_wire::ActivityEntry>> {
+    Ok(activity(db, actor_id)
+        .await?
+        .into_iter()
+        .map(|row| firemage_wire::ActivityEntry {
+            id: row.id,
+            at: row.at,
+            actor: row.actor,
+            action: row.action,
+            resource: row.resource,
+        })
+        .collect())
+}
 pub async fn vm_by_id(db: &DatabaseConnection, id: &str) -> anyhow::Result<vms::Model> {
     vms::Entity::find_by_id(id)
         .one(db)

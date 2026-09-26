@@ -63,7 +63,10 @@ async fn shared_policy_references_survive_rename_and_export_by_alias() {
         .await
         .unwrap();
     assert_eq!(renamed.id, stored.id);
-    let exported = runtime.export_vm_config(&owner, &first.id).await.unwrap();
+    let exported = runtime
+        .export_vm_config(&owner, &first.id, false)
+        .await
+        .unwrap();
     assert!(exported.contains("egress_policy_alias = \"renamed\""));
     assert!(!exported.contains(&stored.id));
     let (imported, _) = runtime
@@ -72,6 +75,7 @@ async fn shared_policy_references_survive_rename_and_export_by_alias() {
             &VmConfigImport {
                 toml: exported,
                 name: Some("imported".into()),
+                keep_address: false,
             },
             None,
         )

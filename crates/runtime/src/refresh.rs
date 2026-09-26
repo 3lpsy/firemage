@@ -25,7 +25,7 @@ impl Runtime {
                     }
                     let _ = firemage_network::suspend(&row.id).await;
                     let pid = row.pid;
-                    return firemage_queries::set_vm_state(&self.db, row, "unknown", Some(format!("VM isolation verification failed: {error}; stop and restart after correcting host configuration")), pid).await;
+                    return self.set_state(row, "unknown", Some(format!("VM isolation verification failed: {error}; stop and restart after correcting host configuration")), pid).await;
                 }
                 if row.pid.is_none()
                     && spec.socket.is_none()
@@ -59,7 +59,7 @@ impl Runtime {
         } else {
             None
         };
-        firemage_queries::set_vm_state(&self.db, row, state, error, pid).await
+        self.set_state(row, state, error, pid).await
     }
 
     async fn is_process_stopped(&self, row: &firemage_orm::vms::Model) -> anyhow::Result<bool> {
@@ -81,19 +81,23 @@ impl Runtime {
         &self,
         row: firemage_orm::vms::Model,
     ) -> anyhow::Result<firemage_orm::vms::Model> {
-        if row.state != "stopped" {
-            self.unregister_egress(&row.id).await;
-            let spec: VmSpec = serde_json::from_str(&row.spec)?;
-            if spec.network.is_some() {
-                let _ = firemage_network::remove(&row.id).await;
-            }
-        }
-        let error = if row.state == "stopped" {
+        let mut error = if row.state == "stopped" {
             row.error.clone()
         } else {
             None
         };
-        firemage_queries::set_vm_state(&self.db, row, "stopped", error, None).await
+        if row.state != "stopped" {
+            self.unregister_egress(&row.id).await;
+            let spec: VmSpec = serde_json::from_str(&row.spec)?;
+            if spec.network.is_some() {
+                let _ = self.teardown_network(&row.id).await;
+            }
+            // A guest that exited on its own still owns its cgroup; release it like Stop does.
+            if let Err(cleanup) = self.cleanup_cgroup(&row).await {
+                error = Some(format!("cgroup cleanup failed: {cleanup:#}"));
+            }
+        }
+        self.set_state(row, "stopped", error, None).await
     }
 }
 

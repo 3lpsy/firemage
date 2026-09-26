@@ -1,6 +1,6 @@
 use crate::Runtime;
 use base64::Engine;
-use firemage_wire::{FileAssetUpload, VmSpec, VmState};
+use firemage_wire::{FileAssetReplace, FileAssetUpload, VmSpec, VmState};
 use serde_json::json;
 
 async fn fixture() -> (tempfile::TempDir, Runtime, String, String) {
@@ -231,6 +231,7 @@ async fn full_size_assets_fit_boot_budget_without_large_test_allocations() {
             size_bytes: runtime.config.asset_max_bytes() as i64,
             sha256: asset.sha256,
             created_at: asset.created_at,
+            updated_at: asset.updated_at,
         },
     )
     .await
@@ -388,4 +389,68 @@ async fn discovery_never_adopts_orphan_managed_uploads() {
         b"owned"
     );
     assert_eq!(std::fs::read(path).unwrap(), b"interrupted private upload");
+}
+
+#[tokio::test]
+async fn replacing_content_keeps_identity_updates_fingerprint_and_feeds_the_next_seed() {
+    let (_directory, mut runtime, owner, other) = fixture().await;
+    runtime.config.asset_max_bytes = Some(4);
+    let asset = runtime
+        .upload_file_asset(&owner, upload("config"), vec![1, 2])
+        .await
+        .unwrap();
+    let vm = runtime.define(&owner, attached(&asset.id)).await.unwrap();
+    let replace = |filename: Option<&str>| FileAssetReplace {
+        filename: filename.map(str::to_owned),
+    };
+    assert!(
+        runtime
+            .replace_file_asset(&other, &asset.id, replace(None), vec![9])
+            .await
+            .is_err()
+    );
+    assert!(
+        runtime
+            .replace_file_asset(&owner, &asset.id, replace(None), vec![0; 5])
+            .await
+            .is_err()
+    );
+    assert!(
+        runtime
+            .replace_file_asset(&owner, &asset.id, replace(Some("../x")), vec![9])
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        runtime.file_asset_content(&owner, &asset.id).await.unwrap(),
+        [1, 2]
+    );
+    let replaced = runtime
+        .replace_file_asset(&owner, &asset.id, replace(Some("v2.json")), vec![7, 8, 9])
+        .await
+        .unwrap();
+    assert_eq!((&replaced.id, &replaced.alias), (&asset.id, &asset.alias));
+    assert_eq!(replaced.filename, "v2.json");
+    assert_eq!(replaced.size_bytes, 3);
+    assert_ne!(replaced.sha256, asset.sha256);
+    assert!(replaced.updated_at >= asset.updated_at);
+    assert_eq!(replaced.vm_count, 1);
+    assert_eq!(
+        runtime.file_asset_content(&owner, &asset.id).await.unwrap(),
+        [7, 8, 9]
+    );
+    // The next preparation reads the catalog, so a rebuilt seed carries the new bytes.
+    let files = runtime.seed_files(&owner, &vm.spec).await.unwrap();
+    assert_eq!(
+        base64::engine::general_purpose::STANDARD
+            .decode(&files[0].content)
+            .unwrap(),
+        [7, 8, 9]
+    );
+    let stray: Vec<_> = std::fs::read_dir(runtime.config.asset_dir())
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(".import-"))
+        .collect();
+    assert!(stray.is_empty(), "replacement left temporary files behind");
 }

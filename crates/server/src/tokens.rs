@@ -9,6 +9,7 @@ use axum::{
     http::StatusCode,
 };
 use firemage_wire::{ApiToken, CreateApiToken, Token};
+// Refresh and logout act on the session credential itself, so they stay session-only.
 pub async fn refresh(identity: Identity, State(app): State<App>) -> Result<Json<Token>> {
     identity.ensure_session()?;
     let token = firemage_auth::new_token("session");
@@ -25,6 +26,7 @@ pub async fn refresh(identity: Identity, State(app): State<App>) -> Result<Json<
     Ok(Json(Token { token, expires_at }))
 }
 pub async fn logout(identity: Identity, State(app): State<App>) -> Result<StatusCode> {
+    identity.ensure_session()?;
     firemage_queries::delete_token(&app.runtime.db, &identity.user.id, &identity.credential.id)
         .await?;
     app.record(&identity, "token.delete", &identity.credential.id)
@@ -49,11 +51,15 @@ pub async fn create(
     State(app): State<App>,
     Json(input): Json<CreateApiToken>,
 ) -> Result<Json<Token>> {
-    identity.ensure_session()?;
     firemage_wire::ensure_name(&input.name)?;
     crate::ensure!(
         input.expires_at > firemage_queries::now(),
         "expiration must be a future Unix timestamp"
+    );
+    // A token is its user, but not past its own life: descendants expire with it.
+    crate::ensure!(
+        identity.credential.kind != "api" || input.expires_at <= identity.credential.expires_at,
+        "an API token cannot mint a token that outlives it"
     );
     let token = firemage_auth::new_token("api");
     firemage_queries::insert_credential(

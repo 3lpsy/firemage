@@ -221,3 +221,117 @@ async fn assets_http_enforces_owner_permissions_upload_limits_and_reference_prot
         request(&router, "POST", upload, admin, vec![0; 9 * 1024 * 1024 + 1]).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{error}");
 }
+
+#[tokio::test]
+async fn replacing_asset_content_keeps_identity_and_enforces_owner_and_size_limits() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = firemage_config::Server {
+        data_dir: Some(directory.path().into()),
+        asset_dir: Some(directory.path().join("assets")),
+        asset_max_bytes: Some(16),
+        kernel_dir: Some(directory.path().join("kernels")),
+        ..Default::default()
+    };
+    let db = firemage_queries::connect("sqlite::memory:").await.unwrap();
+    let hash = firemage_auth::hash_password("test-password-123").unwrap();
+    for (name, admin) in [("admin", true), ("other", true), ("reader", false)] {
+        firemage_queries::add_user(&db, name.into(), Some(hash.clone()), admin, None)
+            .await
+            .unwrap();
+    }
+    let router = firemage_server::router(
+        firemage_server::App::new(firemage_runtime::Runtime::new(db, config)).unwrap(),
+    );
+    let mut tokens = Vec::new();
+    for username in ["admin", "other", "reader"] {
+        let (_, response) = request(
+            &router,
+            "POST",
+            "/v1/auth/login",
+            None,
+            json!({"username": username, "password": "test-password-123"})
+                .to_string()
+                .into_bytes(),
+        )
+        .await;
+        tokens.push(response["token"].as_str().unwrap().to_owned());
+    }
+    let admin = Some(tokens[0].as_str());
+    let other = Some(tokens[1].as_str());
+    let reader = Some(tokens[2].as_str());
+    let (status, asset) = request(
+        &router,
+        "POST",
+        "/v1/assets?alias=review-config&filename=config.json",
+        admin,
+        b"version one".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{asset}");
+    let id = asset["id"].as_str().unwrap();
+    let content = format!("/v1/assets/{id}/content");
+    for (token, expected) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (reader, StatusCode::FORBIDDEN),
+        (other, StatusCode::NOT_FOUND),
+    ] {
+        let (status, response) = request(&router, "PUT", &content, token, b"stolen".to_vec()).await;
+        assert_eq!(status, expected, "{response}");
+    }
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("{content}?filename=../escape"),
+        admin,
+        b"v2".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = request(&router, "PUT", &content, admin, vec![0; 17]).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    let (status, _) = request(
+        &router,
+        "GET",
+        "/v1/assets/00000000-0000-4000-8000-000000000000/content",
+        admin,
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, replaced) = request(
+        &router,
+        "PUT",
+        &format!("{content}?filename=config-v2.json"),
+        admin,
+        b"version two!".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{replaced}");
+    assert_eq!(replaced["id"], asset["id"]);
+    assert_eq!(replaced["alias"], "review-config");
+    assert_eq!(replaced["filename"], "config-v2.json");
+    assert_eq!(replaced["size_bytes"], 12);
+    assert_ne!(replaced["sha256"], asset["sha256"]);
+    assert!(replaced["updated_at"].as_i64() >= asset["created_at"].as_i64());
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&content)
+                .header("authorization", format!("Bearer {}", tokens[0]))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(response.into_body(), 1024).await.unwrap().as_ref(),
+        b"version two!"
+    );
+    let (_, activity) = request(&router, "GET", "/v1/activity", admin, vec![]).await;
+    assert!(
+        activity.to_string().contains("asset.replace"),
+        "replacement was not logged: {activity}"
+    );
+}

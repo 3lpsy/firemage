@@ -43,12 +43,7 @@ pub async fn insert_file_asset(
         }
         .validate()?;
     }
-    anyhow::ensure!(
-        row.size_bytes >= 0
-            && row.sha256.len() == 64
-            && row.sha256.bytes().all(|b| b.is_ascii_hexdigit()),
-        "invalid asset metadata"
-    );
+    ensure_content_metadata(row.size_bytes, &row.sha256)?;
     file_assets::Entity::insert(file_assets::ActiveModel {
         id: Set(row.id),
         owner_id: Set(row.owner_id),
@@ -58,6 +53,7 @@ pub async fn insert_file_asset(
         size_bytes: Set(row.size_bytes),
         sha256: Set(row.sha256),
         created_at: Set(row.created_at),
+        updated_at: Set(row.updated_at),
     })
     .exec(db)
     .await?;
@@ -82,6 +78,45 @@ pub async fn alias_file_asset(
     let mut active: file_assets::ActiveModel = row.into();
     active.alias = Set(alias.into());
     active.update(db).await?;
+    Ok(())
+}
+// Point an existing asset at replaced content; the ID, owner and alias never change.
+pub async fn replace_file_asset(
+    db: &DatabaseConnection,
+    owner: &str,
+    id: &str,
+    content: ReplacedContent<'_>,
+) -> anyhow::Result<()> {
+    ensure_content_metadata(content.size_bytes, content.sha256)?;
+    let row = file_asset(db, owner, id).await?;
+    if let Some(filename) = content.filename {
+        firemage_wire::FileAssetUpload {
+            alias: row.alias.clone(),
+            filename: filename.into(),
+        }
+        .validate()?;
+    }
+    let mut active: file_assets::ActiveModel = row.into();
+    if let Some(filename) = content.filename {
+        active.filename = Set(filename.into());
+    }
+    active.size_bytes = Set(content.size_bytes);
+    active.sha256 = Set(content.sha256.into());
+    active.updated_at = Set(content.updated_at);
+    active.update(db).await?;
+    Ok(())
+}
+pub struct ReplacedContent<'a> {
+    pub filename: Option<&'a str>,
+    pub size_bytes: i64,
+    pub sha256: &'a str,
+    pub updated_at: i64,
+}
+fn ensure_content_metadata(size_bytes: i64, sha256: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        size_bytes >= 0 && sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()),
+        "invalid asset metadata"
+    );
     Ok(())
 }
 pub async fn delete_file_asset(

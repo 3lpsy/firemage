@@ -11,7 +11,7 @@ fn form() -> Form {
         rootfs: "/assets/root.ext4".into(),
         rootfs_sha: String::new(),
         rootfs_size: "2048".into(),
-        workload_mode: "one-shot".into(),
+        kind: "job".into(),
         command: String::new(),
         terminal: false,
         web_terminal: false,
@@ -23,9 +23,34 @@ fn form() -> Form {
         network: String::new(),
         address: String::new(),
         mac: "06:00:00:00:00:02".into(),
+        monitoring: "off".into(),
         userdata: String::new(),
         boot_args: "console=ttyS0".into(),
     }
+}
+#[test]
+fn monitoring_round_trips_through_the_spec_and_is_absent_when_off() {
+    let mut input = form();
+    input.network = "isolated".into();
+    input.address = "10.77.0.2".into();
+    input.monitoring = "pcap".into();
+    let spec = input.spec().unwrap();
+    assert_eq!(
+        spec["monitoring"],
+        json!({"network": true, "level": "pcap"})
+    );
+    let restored: firemage_wire::VmSpec = serde_json::from_value(spec.clone()).unwrap();
+    assert!(restored.monitoring.is_pcap());
+    let mut off = form();
+    off.network = "isolated".into();
+    off.address = "10.77.0.2".into();
+    let cleared = super::spec::merge_guided(&spec, off.spec().unwrap());
+    assert!(cleared.get("monitoring").is_none());
+    assert!(form().spec().unwrap().get("monitoring").is_none());
+    let mut invalid = form();
+    invalid.network = "isolated".into();
+    invalid.monitoring = "full".into();
+    assert!(invalid.spec().is_err());
 }
 #[test]
 fn guided_offline_definition_omits_network_and_preserves_resources() {
@@ -264,7 +289,7 @@ fn complete_guided_definition_preserves_all_sections_through_toml() {
     input.source = "oci".into();
     input.rootfs = "alpine:latest".into();
     input.rootfs_size = "8192".into();
-    input.workload_mode = "keep-alive".into();
+    input.kind = "persistent".into();
     input.command = r#"["/bin/sh", "-lc", "printf '%s\\n' 'hello world'"]"#.into();
     input.terminal = true;
     input.network = "isolated".into();
@@ -303,7 +328,7 @@ fn complete_guided_definition_preserves_all_sections_through_toml() {
 }
 
 #[test]
-fn workload_and_metadata_validate_before_saving_and_mode_changes_clear_workload() {
+fn workload_and_metadata_validate_before_saving_and_source_changes_clear_workload() {
     for command in ["not JSON", "{}", "[]", "[1]", r#"[""]"#] {
         let mut input = form();
         input.source = "oci".into();
@@ -314,9 +339,22 @@ fn workload_and_metadata_validate_before_saving_and_mode_changes_clear_workload(
     let mut input = form();
     input.metadata = "invalid JSON".into();
     assert!(input.spec().is_err());
-    let base = json!({"workload":{"mode":"keep-alive","command":["sh"]}});
+    let base = json!({"kind":"persistent","workload":{"command":["sh"]}});
     let changed = super::spec::merge_guided(&base, form().spec().unwrap());
     assert!(changed.get("workload").is_none());
+    assert_eq!(changed["kind"], "job");
+    let mut invalid = form();
+    invalid.kind = "sometimes".into();
+    assert!(invalid.spec().is_err());
+    // Without an explicit type the image source decides: OCI is a Job, a local disk Persistent.
+    let mut implied = form();
+    implied.kind = String::new();
+    assert_eq!(implied.spec().unwrap()["kind"], "persistent");
+    let mut implied = form();
+    implied.kind = String::new();
+    implied.source = "oci".into();
+    implied.rootfs = "alpine".into();
+    assert_eq!(implied.spec().unwrap()["kind"], "job");
 }
 
 #[test]

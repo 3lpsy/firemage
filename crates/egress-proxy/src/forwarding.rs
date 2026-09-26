@@ -1,28 +1,33 @@
 use crate::{
     authority,
+    denied::ensure_allowed,
     http::{Body, Context},
-    resolve, transport,
+    redact, resolve,
+    sink::ProxyEvent,
+    transport,
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use firemage_egress_policy::HttpScheme;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{Request, Response, body::Incoming, header::HeaderMap};
 use hyper_util::rt::TokioIo;
 use std::sync::Arc;
 
+/// `event` collects the matched rule, request size and redacted headers for the sink.
 pub(crate) async fn forward(
     request: Request<Incoming>,
     context: Arc<Context>,
     target: Option<(String, u16)>,
+    event: &mut ProxyEvent,
 ) -> Result<Response<Body>> {
-    ensure!(
+    ensure_allowed!(
         matches!(
             request.method().as_str(),
             "GET" | "HEAD" | "POST" | "PUT" | "DELETE" | "OPTIONS" | "PATCH"
         ),
         "method denied"
     );
-    ensure!(
+    ensure_allowed!(
         !request.headers().contains_key("upgrade"),
         "protocol upgrades are denied"
     );
@@ -34,18 +39,18 @@ pub(crate) async fn forward(
     let default_port = if scheme == HttpScheme::Https { 443 } else { 80 };
     let authority = if let Some(target) = target {
         if let Some(value) = request.uri().authority() {
-            ensure!(
+            ensure_allowed!(
                 authority::parse(value.as_str(), 443)? == target,
                 "TLS authority mismatch"
             );
         }
-        ensure!(
+        ensure_allowed!(
             request.uri().scheme_str().is_none_or(|s| s == "https"),
             "TLS scheme mismatch"
         );
         target
     } else {
-        ensure!(
+        ensure_allowed!(
             request.uri().scheme_str() == Some("http"),
             "absolute HTTP URI required"
         );
@@ -58,23 +63,30 @@ pub(crate) async fn forward(
             80,
         )?
     };
-    authority::ensure_host(&request, &authority, default_port)?;
+    authority::ensure_host(&request, &authority, default_port)
+        .map_err(|_| crate::denied::Denied("host header mismatch"))?;
+    event.host = Some(authority.0.clone());
+    event.port = Some(authority.1);
     let path = request.uri().path();
-    resolve::ensure_safe_path(path)?;
-    let rule = context
-        .policy
-        .rules
-        .iter()
-        .find(|rule| {
-            rule.is_match(
-                scheme,
-                &authority.0,
-                authority.1,
-                request.method().as_str(),
-                path,
-            )
-        })
-        .ok_or_else(|| anyhow::anyhow!("request denied by VM policy"))?;
+    resolve::ensure_safe_path(path).map_err(|_| crate::denied::Denied("unsafe path"))?;
+    let index = match context.policy.decide(
+        scheme,
+        &authority.0,
+        authority.1,
+        request.method().as_str(),
+        path,
+    ) {
+        firemage_egress_policy::Decision::Allow(index) => index,
+        firemage_egress_policy::Decision::Deny(Some(index)) => {
+            event.rule = Some(redact::rule_label(&context.policy.rules[index], index));
+            return Err(crate::denied::Denied("request denied by rule").into());
+        }
+        firemage_egress_policy::Decision::Deny(None) => {
+            return Err(crate::denied::Denied("request denied by VM policy").into());
+        }
+    };
+    let rule = &context.policy.rules[index];
+    event.rule = Some(redact::rule_label(rule, index));
     let address = resolve::destination(&authority.0, authority.1, &rule.allowed_ips, true).await?;
     let host = if authority.0.contains(':') {
         format!("[{}]", authority.0)
@@ -100,9 +112,18 @@ pub(crate) async fn forward(
     .await?
     .map_err(|_| anyhow::anyhow!("request body exceeds limit or is invalid"))?
     .to_bytes();
+    event.bytes_out = body.len() as u64;
     let mut headers = parts.headers;
     clean_headers(&mut headers);
     headers.insert("host", format!("{host}:{}", authority.1).parse()?);
+    // Snapshot before injection: credentials are never in the captured map at all.
+    let mut written = firemage_request_signing::written_headers(rule.signing.as_ref());
+    written.extend(
+        rule.headers
+            .keys()
+            .filter_map(|name| name.parse::<hyper::header::HeaderName>().ok()),
+    );
+    event.headers = Some(redact::snapshot(&headers, &written));
     firemage_request_signing::apply(
         context.secrets.as_ref(),
         &rule.headers,

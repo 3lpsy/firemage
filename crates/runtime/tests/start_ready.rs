@@ -67,7 +67,7 @@ async fn start_prepares_manually_launched_vm_and_preserves_already_configured_vm
             .await
             .unwrap();
         let vm = runtime
-            .action(&user.id, &row.id, VmAction::Start)
+            .action(&user.id, &row.id, VmAction::start())
             .await
             .unwrap();
         assert_eq!(vm.state, VmState::Running);

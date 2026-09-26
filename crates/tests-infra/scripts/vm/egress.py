@@ -86,27 +86,45 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def isolated_egress(harness):
-    suffix = secrets.randbelow(100) + 120
-    target, gateway, guest = f"198.18.{suffix}.1", f"198.19.{suffix}.1", f"198.19.{suffix}.2"
-    interface = f"fme{os.getpid():x}"
-    servers, threads = [], []
-    subprocess.run(["ip", "link", "add", interface, "type", "dummy"], check=True, timeout=10)
-    try:
-        subprocess.run(["ip", "addr", "add", f"{target}/32", "dev", interface], check=True, timeout=10)
-        subprocess.run(["ip", "link", "set", interface, "up"], check=True, timeout=10)
-        plain = http.server.ThreadingHTTPServer((target, 0), Origin)
-        tls = http.server.ThreadingHTTPServer((target, 0), Origin)
-        echo = socketserver.ThreadingTCPServer((target, 0), Echo)
-        echo.daemon_threads = True
-        upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
-        host_service = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Origin)
-        host_service.authorized = []
-        plain.authorized, tls.authorized, upstream.seen = [], [], []
-        plain.paths, tls.paths = [], []
-        plain_port, tls_port, echo_port = [server.server_address[1] for server in (plain, tls, echo)]
-        upstream.targets = {f"{target}:{port}" for port in (plain_port, tls_port, echo_port)}
-        cert, key = harness.directory / "egress-origin.pem", harness.directory / "egress-origin.key"
+class Fixture:
+    """Dummy interface with plain/TLS/echo origins, an authenticated upstream, both secrets
+    and a firemage-only network; `low`/`span` pick a disjoint 198.18-198.19 address band."""
+
+    def __init__(self, harness, network, prefix="fme", low=120, span=100):
+        self.harness, self.network = harness, network
+        self.suffix = secrets.randbelow(span) + low
+        self.target, self.gateway = f"198.18.{self.suffix}.1", f"198.19.{self.suffix}.1"
+        self.guest = f"198.19.{self.suffix}.2"
+        self.interface = f"{prefix}{os.getpid():x}"
+        self.servers, self.threads = [], []
+
+    def __enter__(self):
+        subprocess.run(["ip", "link", "add", self.interface, "type", "dummy"], check=True, timeout=10)
+        try:
+            self._start()
+            return self
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
+
+    def _start(self):
+        harness, target = self.harness, self.target
+        subprocess.run(["ip", "addr", "add", f"{target}/32", "dev", self.interface], check=True, timeout=10)
+        subprocess.run(["ip", "link", "set", self.interface, "up"], check=True, timeout=10)
+        self.plain = http.server.ThreadingHTTPServer((target, 0), Origin)
+        self.tls = http.server.ThreadingHTTPServer((target, 0), Origin)
+        self.echo = socketserver.ThreadingTCPServer((target, 0), Echo)
+        self.echo.daemon_threads = True
+        self.upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+        self.host_service = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Origin)
+        self.host_service.authorized = []
+        self.plain.authorized, self.tls.authorized, self.upstream.seen = [], [], []
+        self.plain.paths, self.tls.paths = [], []
+        self.plain_port, self.tls_port, self.echo_port = [
+            server.server_address[1] for server in (self.plain, self.tls, self.echo)]
+        self.host_port = self.host_service.server_address[1]
+        self.upstream.targets = {f"{target}:{port}" for port in (self.plain_port, self.tls_port, self.echo_port)}
+        cert, key = harness.directory / f"{self.interface}-origin.pem", harness.directory / f"{self.interface}-origin.key"
         subprocess.run([
             "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
             "-subj", f"/CN={target}", "-addext", f"subjectAltName=IP:{target}",
@@ -116,55 +134,61 @@ def isolated_egress(harness):
         ], check=True, capture_output=True, timeout=30)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
-        tls.socket = context.wrap_socket(tls.socket, server_side=True)
-        servers.extend((plain, tls, echo, upstream, host_service))
-        for server in servers:
+        self.tls.socket = context.wrap_socket(self.tls.socket, server_side=True)
+        self.servers.extend((self.plain, self.tls, self.echo, self.upstream, self.host_service))
+        for server in self.servers:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
-            threads.append(thread)
+            self.threads.append(thread)
         for name, value in (("egress-api-key", "guest-proxy-test-secret"),
                             ("egress-proxy-password", "proxy-test-password")):
             harness.request("PUT", f"/v1/secrets/{name}", {"value": value})
-        network = "firemage-only-acceptance"
         harness.request("POST", "/v1/networks", {
-            "name": network, "subnet": f"198.19.{suffix}.0/24", "gateway": gateway,
+            "name": self.network, "subnet": f"198.19.{self.suffix}.0/24", "gateway": self.gateway,
             "policy": {"mode": "firemage-only"},
         })
-        harness.networks.append(network)
+        harness.networks.append(self.network)
         rules = [{
             "scheme": scheme, "host": target, "port": port, "methods": ["GET"],
             "path_prefix": "/allowed", "allowed_ips": [f"{target}/32"],
             "headers": {"Authorization": {"secret": "egress-api-key", "prefix": "Bearer "}},
-        } for scheme, port in (("http", plain_port), ("https", tls_port))]
-        policy = {
+        } for scheme, port in (("http", self.plain_port), ("https", self.tls_port))]
+        self.policy = {
             "http": {"port": 3128, "rules": rules, "upstream_ca_pem": cert.read_text()},
             "tunnels": [{"name": "echo", "listen_port": 19090, "target_host": target,
-                         "target_port": echo_port}],
-            "upstream": {"url": f"http://127.0.0.1:{upstream.server_address[1]}",
+                         "target_port": self.echo_port}],
+            "upstream": {"url": f"http://127.0.0.1:{self.upstream.server_address[1]}",
                          "username": "proxy-user", "password": {"secret": "egress-proxy-password"}},
         }
-        script = guest_script(target, gateway, plain_port, tls_port, harness.port, host_service.server_address[1])
-        vm = harness.define("firemage-only-egress", script, network={
-            "network": network, "address": guest, "mac": "02:fc:00:00:00:04",
-        }, egress=policy)
+
+    def attachment(self, mac, host=2):
+        """Guest attachment on the fixture network; `host` picks the address for a second VM."""
+        return {"network": self.network, "address": f"198.19.{self.suffix}.{host}", "mac": mac}
+
+    def __exit__(self, *_):
+        for server in self.servers:
+            server.shutdown()
+            server.server_close()
+        for thread in self.threads:
+            thread.join(timeout=5)
+        with contextlib.suppress(subprocess.SubprocessError):
+            subprocess.run(["ip", "link", "delete", self.interface], check=True, timeout=10)
+
+
+def isolated_egress(harness):
+    with Fixture(harness, "firemage-only-acceptance") as fx:
+        script = guest_script(fx.target, fx.gateway, fx.plain_port, fx.tls_port, harness.port, fx.host_port)
+        vm = harness.define("firemage-only-egress", script, network=fx.attachment("02:fc:00:00:00:04"), egress=fx.policy)
         harness.action(vm, "start")
         harness.state(vm, "stopped", timeout=120)
         assert harness.output(vm, "exit-code") == b"0\n", harness.console(vm)
         assert harness.output(vm, "result") == b"egress-policy-ok\n"
-        assert plain.authorized and all(plain.authorized), "plain requests did not receive injected credentials"
-        assert tls.authorized and all(tls.authorized), "TLS requests did not receive injected credentials"
-        assert set(upstream.seen) == upstream.targets, "HTTP, TLS and TCP did not all traverse the upstream proxy"
+        assert fx.plain.authorized and all(fx.plain.authorized), "plain requests did not receive injected credentials"
+        assert fx.tls.authorized and all(fx.tls.authorized), "TLS requests did not receive injected credentials"
+        assert set(fx.upstream.seen) == fx.upstream.targets, "HTTP, TLS and TCP did not all traverse the upstream proxy"
         print("PASS isolated egress: HTTP/TLS rules, credential injection, upstream auth, binary tunnel, host bypass blocked", flush=True)
-        shared_catalog(harness, target, gateway, network, policy, plain, upstream, echo, host_service.server_address[1])
-        recovery(harness, target, gateway, network, policy, plain, tls, host_service.server_address[1])
-    finally:
-        for server in servers:
-            server.shutdown()
-            server.server_close()
-        for thread in threads:
-            thread.join(timeout=5)
-        with contextlib.suppress(subprocess.SubprocessError):
-            subprocess.run(["ip", "link", "delete", interface], check=True, timeout=10)
+        shared_catalog(harness, fx.target, fx.gateway, fx.network, fx.policy, fx.plain, fx.upstream, fx.echo, fx.host_port)
+        recovery(harness, fx.target, fx.gateway, fx.network, fx.policy, fx.plain, fx.tls, fx.host_port)
 
 
 def guest_script(target, gateway, plain_port, tls_port, management_port, host_port):

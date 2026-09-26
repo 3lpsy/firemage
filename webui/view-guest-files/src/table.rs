@@ -9,6 +9,9 @@ pub fn Entries(
     directory: Directory,
     path: Vec<Crumb>,
     navigate: EventHandler<Vec<Crumb>>,
+    /// Empty or `&run=<id>`, appended to download URLs.
+    #[props(default)]
+    scope: String,
 ) -> Element {
     rsx! {
         p { class: "muted small guest-entry-count", "{directory.entries.len()} entries" }
@@ -38,8 +41,8 @@ pub fn Entries(
                             td {
                                 if entry.kind == "file" && entry.size_bytes.is_some_and(|bytes| bytes <= directory.max_file_bytes) {
                                     div { class: "actions",
-                                        a { class: "button quiet icon-button", title: "Download file", "aria-label": format!("Download {}", visible_name(&entry.name)), href: format!("/v1/vms/{}/files/download?inode={}&filename={}", encode(&id), entry.inode, encode(&entry.name)), download: visible_name(&entry.name), Icon { name: "download" } }
-                                        CopyButton { source: CopySource::File(format!("/v1/vms/{}/files/download?inode={}&filename={}", encode(&id), entry.inode, encode(&entry.name))), label: format!("Copy contents of {}", visible_name(&entry.name)) }
+                                        a { class: "button quiet icon-button", title: "Download file", "aria-label": format!("Download {}", visible_name(&entry.name)), href: format!("/v1/vms/{}/files/download?inode={}&filename={}{scope}", encode(&id), entry.inode, encode(&entry.name)), download: visible_name(&entry.name), Icon { name: "download" } }
+                                        CopyButton { source: CopySource::File(format!("/v1/vms/{}/files/download?inode={}&filename={}{scope}", encode(&id), entry.inode, encode(&entry.name))), label: format!("Copy contents of {}", visible_name(&entry.name)) }
                                     }
                                 } else if entry.kind == "file" {
                                     span { class: "muted small", title: format!("Download limit: {}", size(directory.max_file_bytes)), if entry.size_bytes.is_some() { "Exceeds download limit" } else { "Size unavailable" } }

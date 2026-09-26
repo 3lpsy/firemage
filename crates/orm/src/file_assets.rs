@@ -11,6 +11,7 @@ pub struct Model {
     pub size_bytes: i64,
     pub sha256: String,
     pub created_at: i64,
+    pub updated_at: i64,
 }
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {}

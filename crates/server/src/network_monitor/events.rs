@@ -1,0 +1,103 @@
+use crate::{App, error::Result, identity::Identity};
+use axum::{
+    Json,
+    body::Body,
+    extract::{Path, Query, State},
+    http::{HeaderValue, header},
+    response::Response,
+};
+use firemage_wire::{NetworkEventFilter, NetworkEventList, NetworkSummary};
+use serde::Deserialize;
+
+const EXPORT_MAX_ROWS: u64 = 100_000;
+const EXPORT_PAGE: u32 = 1000;
+
+/// Owner or administrator reads; every filter is validated before the lookup.
+pub async fn list(
+    identity: Identity,
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Query(filter): Query<NetworkEventFilter>,
+) -> Result<Json<NetworkEventList>> {
+    filter.validate()?;
+    let owner = crate::resources::owned_vm(&app, &identity, &id)
+        .await?
+        .owner_id;
+    Ok(Json(
+        app.runtime.network_events(&owner, &id, &filter).await?,
+    ))
+}
+
+#[derive(Default, Deserialize)]
+pub struct RunQuery {
+    pub run: Option<String>,
+}
+pub async fn summary(
+    identity: Identity,
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Query(query): Query<RunQuery>,
+) -> Result<Json<NetworkSummary>> {
+    let run = crate::runs::run_param(&query.run)?;
+    let owner = crate::resources::owned_vm(&app, &identity, &id)
+        .await?
+        .owner_id;
+    Ok(Json(app.runtime.network_summary(&owner, &id, run).await?))
+}
+
+/// JSON lines of the filtered rows, newest first, streamed page by page up to 100k rows.
+pub async fn export(
+    identity: Identity,
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Query(filter): Query<NetworkEventFilter>,
+) -> Result<Response> {
+    filter.validate()?;
+    let owner = crate::resources::owned_vm(&app, &identity, &id)
+        .await?
+        .owner_id;
+    let mut filter = filter;
+    filter.limit = Some(EXPORT_PAGE);
+    // The first page is fetched here so a bad scope answers with a status, not a broken stream.
+    let first = app.runtime.network_events(&owner, &id, &filter).await?;
+    let runtime = app.runtime.clone();
+    let stream = futures_util::stream::unfold(
+        (Some(first), 0u64, filter, owner, id.clone()),
+        move |(page, sent, mut filter, owner, id)| {
+            let runtime = runtime.clone();
+            async move {
+                let page = page?;
+                let mut text = String::new();
+                for event in &page.events {
+                    if let Ok(line) = serde_json::to_string(event) {
+                        text.push_str(&line);
+                        text.push('\n');
+                    }
+                }
+                let sent = sent + page.events.len() as u64;
+                let next = match page.next_before {
+                    Some(before) if sent < EXPORT_MAX_ROWS => {
+                        filter.before = Some(before);
+                        runtime.network_events(&owner, &id, &filter).await.ok()
+                    }
+                    _ => None,
+                };
+                Some((
+                    Ok::<_, std::io::Error>(text),
+                    (next, sent, filter, owner, id),
+                ))
+            }
+        },
+    );
+    let mut response = Response::new(Body::from_stream(stream));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/x-ndjson"),
+    );
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&format!("attachment; filename=\"network-{id}.jsonl\""))
+            .map_err(anyhow::Error::from)?,
+    );
+    Ok(response)
+}

@@ -1,4 +1,6 @@
-use firemage_egress_policy::{EgressPolicy, HttpProxy, HttpRule, HttpScheme, TcpTunnel};
+use firemage_egress_policy::{
+    EgressPolicy, HttpProxy, HttpRule, RuleAction, SchemeMatch, TcpTunnel,
+};
 use firemage_egress_proxy::{EgressManager, Replacement};
 use std::{
     net::{IpAddr, Ipv4Addr},
@@ -79,8 +81,9 @@ fn http(port: u16, origin: u16) -> EgressPolicy {
             upstream_ca_pem: None,
             rules: vec![HttpRule {
                 host: "127.0.0.1".into(),
-                port: origin,
-                scheme: HttpScheme::Http,
+                port: Some(origin),
+                scheme: SchemeMatch::Http,
+                action: RuleAction::Allow,
                 methods: vec!["GET".into()],
                 path_prefix: "/".into(),
                 allowed_ips: vec!["127.0.0.0/8".parse().unwrap()],
@@ -225,7 +228,7 @@ async fn replacement_drains_connect_upgrade_before_returning() {
     let manager = EgressManager::new(directory.path()).await.unwrap();
     let listen = port().await;
     let mut allowed = http(listen, 443);
-    allowed.http.as_mut().unwrap().rules[0].scheme = HttpScheme::Https;
+    allowed.http.as_mut().unwrap().rules[0].scheme = SchemeMatch::Https;
     manager
         .replace_many(vec![update("first", 2, allowed.clone())])
         .await

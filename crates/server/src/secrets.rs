@@ -10,9 +10,10 @@ use axum::{
 };
 use firemage_wire::{PutSecret, SecretMetadata};
 
+// An API token carries its administrator's identity, so sessions are not required here.
+
 pub async fn list(identity: Identity, State(app): State<App>) -> Result<Json<Vec<SecretMetadata>>> {
     identity.ensure_admin()?;
-    identity.ensure_session()?;
     Ok(Json(
         app.runtime.secrets().await?.list(&identity.user.id).await?,
     ))
@@ -24,7 +25,6 @@ pub async fn put(
     Json(input): Json<PutSecret>,
 ) -> Result<Json<SecretMetadata>> {
     identity.ensure_admin()?;
-    identity.ensure_session()?;
     let metadata = app
         .runtime
         .secrets()
@@ -40,7 +40,6 @@ pub async fn delete(
     Path(name): Path<String>,
 ) -> Result<StatusCode> {
     identity.ensure_admin()?;
-    identity.ensure_session()?;
     if !app
         .runtime
         .secrets()

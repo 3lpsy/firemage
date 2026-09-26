@@ -3,17 +3,16 @@ use super::*;
 #[test]
 fn command_arguments_survive_shell_metacharacters() {
     let literal = "a 'quote' $HOME `id` ; $(id)\nsecond line";
-    let workload = firemage_wire::Workload {
-        mode: WorkloadMode::OneShot,
-        command: Some(vec!["printf".into(), "%s".into(), literal.into()]),
-    };
-    workload.validate().unwrap();
+    let command = vec!["printf".to_owned(), "%s".into(), literal.into()];
+    firemage_wire::ensure_command(&command).unwrap();
     let output = std::process::Command::new("/bin/sh")
-        .args(["-c", &(script(&workload) + "\"$@\"\n")])
+        .args(["-c", &(script(VmKind::Job, Some(&command)) + "\"$@\"\n")])
         .output()
         .unwrap();
     assert!(output.status.success());
     assert_eq!(output.stdout, literal.as_bytes());
+    assert!(script(VmKind::Persistent, None).contains("firemage_workload_mode='keep-alive'"));
+    assert!(script(VmKind::Job, None).contains("firemage_workload_mode='one-shot'"));
 }
 
 #[test]
@@ -24,12 +23,11 @@ fn workload_rejects_invalid_command_and_non_oci_guests() {
         serde_json::json!(["a\0b"]),
     ] {
         let workload: firemage_wire::Workload =
-            serde_json::from_value(serde_json::json!({"mode":"one-shot", "command":command}))
-                .unwrap();
+            serde_json::from_value(serde_json::json!({"command":command})).unwrap();
         assert!(workload.validate().is_err());
     }
     let mut spec: VmSpec = serde_json::from_value(serde_json::json!({
-        "name":"review", "workload":{"mode":"one-shot"}
+        "name":"review", "workload":{"command":["/bin/true"]}
     }))
     .unwrap();
     assert!(
@@ -47,7 +45,7 @@ fn workload_rejects_invalid_command_and_non_oci_guests() {
 }
 
 #[tokio::test]
-async fn prepared_legacy_disk_allows_image_job_but_rejects_unsupported_overrides() {
+async fn legacy_disk_regenerates_for_a_job_but_blocks_persistent_overrides() {
     let dir = tempfile::tempdir().unwrap();
     let db = firemage_queries::connect("sqlite::memory:").await.unwrap();
     let user = firemage_queries::add_user(&db, "owner".into(), None, true, None)
@@ -61,19 +59,24 @@ async fn prepared_legacy_disk_allows_image_job_but_rejects_unsupported_overrides
         },
     );
     let mut spec: VmSpec = serde_json::from_value(serde_json::json!({
-        "name":"review", "rootfs":{"kind":"oci","image":"example/runner:stable"},
-        "workload":{"mode":"one-shot"}
+        "name":"review", "kind":"job", "rootfs":{"kind":"oci","image":"example/runner:stable"}
     }))
     .unwrap();
     let vm = runtime.define(&user.id, spec.clone()).await.unwrap();
     let directory = runtime.directory(&vm.id);
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(directory.join("rootfs.ext4"), b"existing guest disk").unwrap();
+    // A Job may change its command on an old disk: the base is stamped now and rebuilt later.
+    spec.workload = Some(firemage_wire::Workload {
+        legacy_mode: None,
+        command: Some(vec!["/bin/true".into()]),
+    });
     runtime
         .update(&user.id, &vm.id, spec.clone())
         .await
         .unwrap();
-    spec.workload.as_mut().unwrap().command = Some(vec!["/bin/true".into()]);
+    assert!(directory.join("base-stamp").is_file());
+    spec.kind = Some(VmKind::Persistent);
     assert!(
         runtime
             .update(&user.id, &vm.id, spec.clone())
@@ -88,10 +91,9 @@ async fn prepared_legacy_disk_allows_image_job_but_rejects_unsupported_overrides
         .await
         .unwrap();
     let files = runtime.seed_files(&user.id, &spec).await.unwrap();
-    assert!(
-        files.iter().any(|file| file.path == "firemage/workload.sh"
-            && file.content.contains("set -- '/bin/true'"))
-    );
+    assert!(files.iter().any(|file| file.path == "firemage/workload.sh"
+        && file.content.contains("firemage_workload_mode='keep-alive'")
+        && file.content.contains("set -- '/bin/true'")));
     assert_eq!(
         std::fs::read(directory.join("rootfs.ext4")).unwrap(),
         b"existing guest disk"

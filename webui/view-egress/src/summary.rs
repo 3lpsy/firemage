@@ -48,7 +48,8 @@ pub fn Summary(value: Value) -> Element {
             }
             for rule in value["http_rules"].as_array().into_iter().flatten() {
                 div { class: "egress-summary-rule",
-                    strong { class: "mono small", r#"{text(rule, "scheme")}://{text(rule, "host")}:{string(rule, "port")}"# }
+                    if crate::model::is_deny(rule) { span { class: "small", "deny" } }
+                    strong { class: "mono small", "{crate::model::rule_target(rule)}" }
                     span { class: "small", r#"{text(rule, "path_prefix")}"# }
                     span { class: "small muted",
                         if string(rule, "methods").is_empty() { "All standard methods" } else { r#"{string(rule, "methods")}"# }

@@ -1,10 +1,12 @@
 mod auth;
+mod kind;
 mod network;
 mod registry;
 mod vm;
 mod vm_config;
 mod workload;
 pub use auth::*;
+pub use kind::*;
 pub use network::*;
 pub use registry::*;
 pub use vm::*;
@@ -55,3 +57,20 @@ mod snapshot;
 pub use snapshot::*;
 mod egress_catalog;
 pub use egress_catalog::*;
+
+mod launch_plan;
+pub use launch_plan::*;
+
+mod run;
+pub use run::*;
+
+mod host;
+pub use host::*;
+mod egress_status;
+pub use egress_status::*;
+mod log;
+pub use log::*;
+mod monitoring;
+pub use monitoring::*;
+mod network_event;
+pub use network_event::*;

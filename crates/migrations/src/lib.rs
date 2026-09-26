@@ -15,6 +15,11 @@ mod m012_egress_policies;
 mod m013_vm_egress_policies;
 mod m014_file_asset_storage;
 mod m015_network_references;
+mod m016_file_asset_updated_at;
+mod m017_vm_runs;
+mod m018_vm_kind;
+mod m019_network_events;
+mod m020_vm_runs_network_totals;
 pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
@@ -35,6 +40,11 @@ impl MigratorTrait for Migrator {
             Box::new(m013_vm_egress_policies::Migration),
             Box::new(m014_file_asset_storage::Migration),
             Box::new(m015_network_references::Migration),
+            Box::new(m016_file_asset_updated_at::Migration),
+            Box::new(m017_vm_runs::Migration),
+            Box::new(m018_vm_kind::Migration),
+            Box::new(m019_network_events::Migration),
+            Box::new(m020_vm_runs_network_totals::Migration),
         ]
     }
 }

@@ -14,6 +14,7 @@ pub struct Runtime {
     pub(crate) children: Arc<Mutex<HashMap<String, Child>>>,
     pub(crate) secrets: Arc<OnceCell<firemage_secrets::Vault>>,
     pub(crate) egress: Arc<OnceCell<firemage_egress_proxy::EgressManager>>,
+    pub(crate) captures: crate::netmon::Captures,
     locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
 }
 impl Runtime {
@@ -25,6 +26,7 @@ impl Runtime {
             locks: Default::default(),
             secrets: Default::default(),
             egress: Default::default(),
+            captures: Default::default(),
         }
     }
     pub async fn lock(&self, id: &str) -> tokio::sync::OwnedMutexGuard<()> {
@@ -73,6 +75,7 @@ impl Runtime {
             "Unix socket path exceeds Linux limit"
         );
         self.normalize_egress(owner, &mut spec).await?;
+        spec.normalize_kind();
         let row = firemage_queries::insert_vm(
             &self.db,
             owner,
@@ -106,7 +109,7 @@ impl Runtime {
         self.unregister_egress(id).await;
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
         if spec.network.is_some() {
-            let _ = firemage_network::remove(id).await;
+            let _ = self.teardown_network(id).await;
         }
         self.cleanup_cgroup(&row).await?;
         if self.jail_root(&row).exists() {
@@ -123,6 +126,8 @@ impl Runtime {
         if snapshots {
             self.delete_vm_snapshots(owner, id).await?;
         }
+        firemage_queries::delete_vm_runs(&self.db, owner, id).await?;
+        firemage_queries::delete_vm_events(&self.db, owner, id).await?;
         firemage_queries::delete_vm(&self.db, owner, id).await?;
         let _ = std::fs::remove_file(self.egress_pending(id));
         Ok(())

@@ -6,7 +6,9 @@ use axum::{
     http::{StatusCode, header},
     response::IntoResponse,
 };
-use firemage_wire::{FileAsset, FileAssetAlias, FileAssetImport, FileAssetLimits, FileAssetUpload};
+use firemage_wire::{
+    FileAsset, FileAssetAlias, FileAssetImport, FileAssetLimits, FileAssetReplace, FileAssetUpload,
+};
 
 pub async fn limits(_identity: Identity, State(app): State<App>) -> Json<FileAssetLimits> {
     Json(FileAssetLimits {
@@ -60,6 +62,22 @@ pub async fn alias(
     app.record(&identity, "asset.alias", &id).await?;
     Ok(Json(asset))
 }
+// Replaces bytes in place; the asset keeps its ID and alias and VMs pick it up on their next start.
+pub async fn replace(
+    identity: Identity,
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Query(input): Query<FileAssetReplace>,
+    body: Bytes,
+) -> Result<Json<FileAsset>> {
+    identity.ensure_admin()?;
+    let asset = app
+        .runtime
+        .replace_file_asset(&identity.user.id, &id, input, body)
+        .await?;
+    app.record(&identity, "asset.replace", &id).await?;
+    Ok(Json(asset))
+}
 pub async fn delete(
     identity: Identity,
     State(app): State<App>,
@@ -77,7 +95,6 @@ pub async fn content(
     State(app): State<App>,
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse> {
-    let _guard = app.runtime.lock("file-assets").await;
     let bytes = app
         .runtime
         .file_asset_content(&identity.user.id, &id)

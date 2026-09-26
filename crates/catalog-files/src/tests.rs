@@ -140,3 +140,19 @@ async fn oversized_or_unverified_downloads_remove_partial_files() {
             .is_err()
     );
 }
+
+#[test]
+fn replace_swaps_existing_files_in_place_and_never_creates_new_names() {
+    let root = tempfile::tempdir().unwrap();
+    let catalog = crate::Directory::open(root.path(), 0, 8).unwrap();
+    assert!(catalog.overwrite("missing", b"data").is_err());
+    catalog.upload("asset", b"before").unwrap();
+    assert!(catalog.overwrite("asset", b"too large").is_err());
+    catalog.overwrite("asset", b"after").unwrap();
+    assert_eq!(std::fs::read(root.path().join("asset")).unwrap(), b"after");
+    // An existing file above the current limit can still be replaced by a compliant one.
+    std::fs::write(root.path().join("asset"), b"oversized!").unwrap();
+    catalog.overwrite("asset", b"fits").unwrap();
+    assert_eq!(std::fs::read(root.path().join("asset")).unwrap(), b"fits");
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+}

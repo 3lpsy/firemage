@@ -18,7 +18,7 @@ pub fn Drawer(snapshot: Value, onclose: EventHandler<()>, onchanged: EventHandle
             div { class: "heading compact", h2 { r#"{alias}"# }
                 button { class: "icon-button", title: "Close snapshot details", "aria-label": "Close snapshot details", onclick: move |_| onclose.call(()), Icon { name: "close", size: 18 } }
             }
-            dl { class: "snapshot-facts",
+            dl { class: "key-values",
                 dt { "Source VM" } dd { r#"{text(&snapshot, "source_vm_name")}"# }
                 dt { "Saved" } dd { r#"{timestamp(&snapshot["created_at"])}"# }
                 dt { "Architecture" } dd { r#"{text(&snapshot, "architecture")}"# }

@@ -52,6 +52,10 @@ async fn storage_name_migration_preserves_existing_assets() {
     assert_eq!(asset.created_at, 123);
     assert_eq!(asset.storage_name, None);
     assert_eq!(
+        asset.updated_at, 123,
+        "updated_at backfills from created_at"
+    );
+    assert_eq!(
         firemage_queries::all_file_asset_storage_names(&db)
             .await
             .unwrap(),

@@ -8,6 +8,7 @@ fi
 python3 ci/internal/tests/test-ci.py
 python3 ci/internal/tests/test-ci-report.py
 python3 ci/internal/tests/test-release.py
+python3 ci/internal/tests/test-storage-publish.py
 just test-mirror
 node --test ci/internal/tests/test-promotion.mjs
 node --test ci/internal/tests/test-registry-prune.mjs

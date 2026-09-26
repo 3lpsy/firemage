@@ -3,6 +3,7 @@ use std::path::Path;
 const SCRIPTS: &[(&str, &str)] = &[
     ("test-cli.py", include_str!("../scripts/test-cli.py")),
     ("test-vm.py", include_str!("../scripts/test-vm.py")),
+    ("test-direct.py", include_str!("../scripts/test-direct.py")),
     (
         "test-firecracker.py",
         include_str!("../scripts/test-firecracker.py"),
@@ -24,6 +25,10 @@ const SCRIPTS: &[(&str, &str)] = &[
     ),
     ("vm/egress.py", include_str!("../scripts/vm/egress.py")),
     (
+        "vm/network_monitor.py",
+        include_str!("../scripts/vm/network_monitor.py"),
+    ),
+    (
         "vm/egress_catalog.py",
         include_str!("../scripts/vm/egress_catalog.py"),
     ),
@@ -32,6 +37,7 @@ const SCRIPTS: &[(&str, &str)] = &[
         include_str!("../scripts/vm/egress_recovery.py"),
     ),
     ("vm/fixture.py", include_str!("../scripts/vm/fixture.py")),
+    ("vm/direct.py", include_str!("../scripts/vm/direct.py")),
     ("vm/security.py", include_str!("../scripts/vm/security.py")),
     ("vm/init.sh", include_str!("../scripts/vm/init.sh")),
 ];

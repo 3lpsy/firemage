@@ -1,4 +1,3 @@
-use super::view;
 use crate::{App, error::Result, identity::Identity};
 use axum::{
     Json,
@@ -11,16 +10,9 @@ pub async fn list(
     identity: Identity,
     State(app): State<App>,
 ) -> Result<Json<Vec<CatalogUpstreamProxy>>> {
-    let rows = firemage_queries::upstream_proxies(
-        &app.runtime.db,
-        (!identity.user.admin).then_some(identity.user.id.as_str()),
-    )
-    .await?;
-    let mut result = Vec::with_capacity(rows.len());
-    for row in rows {
-        result.push(view::proxy(&app, row).await?);
-    }
-    Ok(Json(result))
+    Ok(Json(
+        app.runtime.catalog_proxies(identity.owner_scope()).await?,
+    ))
 }
 pub async fn get(
     identity: Identity,
@@ -28,7 +20,9 @@ pub async fn get(
     Path(id): Path<String>,
 ) -> Result<Json<CatalogUpstreamProxy>> {
     Ok(Json(
-        view::proxy(&app, view::owned_proxy(&app, &identity, &id).await?).await?,
+        app.runtime
+            .catalog_proxy(identity.owner_scope(), &id)
+            .await?,
     ))
 }
 pub async fn create(
@@ -37,14 +31,13 @@ pub async fn create(
     Json(input): Json<UpstreamProxyInput>,
 ) -> Result<Json<CatalogUpstreamProxy>> {
     identity.ensure_admin()?;
-    input.validate()?;
     let row = app
         .runtime
         .create_upstream_proxy(&identity.user.id, input)
         .await?;
     app.record(&identity, "egress.proxy.create", &row.id)
         .await?;
-    Ok(Json(view::proxy(&app, row).await?))
+    Ok(Json(app.runtime.proxy_view(row).await?))
 }
 pub async fn update(
     identity: Identity,
@@ -53,13 +46,13 @@ pub async fn update(
     Json(input): Json<UpstreamProxyUpdate>,
 ) -> Result<Json<CatalogUpstreamProxy>> {
     identity.ensure_admin()?;
-    let row = view::owned_proxy(&app, &identity, &id).await?;
+    let row = app.runtime.proxy_row(identity.owner_scope(), &id).await?;
     let row = app
         .runtime
         .update_upstream_proxy(&row.owner_id, &id, input)
         .await?;
     app.record(&identity, "egress.proxy.update", &id).await?;
-    Ok(Json(view::proxy(&app, row).await?))
+    Ok(Json(app.runtime.proxy_view(row).await?))
 }
 pub async fn delete(
     identity: Identity,
@@ -67,7 +60,7 @@ pub async fn delete(
     Path(id): Path<String>,
 ) -> Result<StatusCode> {
     identity.ensure_admin()?;
-    let row = view::owned_proxy(&app, &identity, &id).await?;
+    let row = app.runtime.proxy_row(identity.owner_scope(), &id).await?;
     app.runtime
         .delete_upstream_proxy(&row.owner_id, &id)
         .await?;

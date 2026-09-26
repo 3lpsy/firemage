@@ -7,7 +7,7 @@ pub async fn folded_http_switch(h: &Harness) -> Result<()> {
     section.find(By::Css("summary")).await?.click().await?;
     let toggle = h.element(By::Id("egress-http-enabled")).await?;
     ensure!(toggle.attr("role").await?.as_deref() == Some("switch"));
-    ensure!(toggle.is_selected().await?, "HTTP preset is not enabled");
+    ensure!(toggle.is_selected().await?, "HTTP proxy is not enabled");
     toggle.click().await?;
     ensure!(!toggle.is_selected().await?, "HTTP switch did not disable");
     ensure!(

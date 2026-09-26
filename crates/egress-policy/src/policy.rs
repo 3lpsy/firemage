@@ -43,18 +43,79 @@ impl HttpScheme {
             Self::Https => "https",
         }
     }
+    pub fn default_port(self) -> u16 {
+        match self {
+            Self::Http => 80,
+            Self::Https => 443,
+        }
+    }
+}
+
+/// Which request schemes a rule covers; `Any` is HTTP and HTTPS.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SchemeMatch {
+    Http,
+    Https,
+    #[default]
+    Any,
+}
+
+impl SchemeMatch {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Http => "http",
+            Self::Https => "https",
+            Self::Any => "any",
+        }
+    }
+    pub fn is_match(self, scheme: HttpScheme) -> bool {
+        match self {
+            Self::Http => scheme == HttpScheme::Http,
+            Self::Https => scheme == HttpScheme::Https,
+            Self::Any => true,
+        }
+    }
+}
+
+/// Deny rules override allow rules; a request no allow rule matches is denied too.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RuleAction {
+    #[default]
+    Allow,
+    Deny,
+}
+
+impl RuleAction {
+    pub fn is_allow(&self) -> bool {
+        *self == Self::Allow
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Deny => "deny",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HttpRule {
+    #[serde(default, skip_serializing_if = "RuleAction::is_allow")]
+    pub action: RuleAction,
     #[serde(default)]
     pub headers: std::collections::BTreeMap<String, firemage_request_signing::ValueSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signing: Option<firemage_request_signing::SigningConfig>,
+    /// Hostname or IP; `*` matches any run of characters (`*.example.com`, `*`).
     pub host: String,
-    pub port: u16,
-    pub scheme: HttpScheme,
+    /// Destination port; unset means the scheme's default (80 or 443).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub scheme: SchemeMatch,
+    /// Upper-case method globs (`GET`, `P*`, `*`); empty means every standard method.
     #[serde(default)]
     pub methods: Vec<String>,
     #[serde(default = "default_path")]

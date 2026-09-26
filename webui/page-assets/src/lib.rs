@@ -1,5 +1,6 @@
 //! Uploaded file library and alias management.
 mod editor;
+mod replace;
 mod upload;
 use dioxus::prelude::*;
 use firemage_webui_component_controls::*;
@@ -17,6 +18,7 @@ pub fn Assets() -> Element {
     let mut adding = use_signal(|| false);
     let mut search = use_signal(String::new);
     let mut editing = use_signal(|| None::<FileAsset>);
+    let mut replacing = use_signal(|| None::<FileAsset>);
     let mut deleting = use_signal(|| None::<FileAsset>);
     let mut error = use_signal(String::new);
     let mut busy = use_signal(|| false);
@@ -48,7 +50,7 @@ pub fn Assets() -> Element {
                         Empty { title: if query.is_empty() { "No assets yet" } else { "No matching assets" }, description: if query.is_empty() { "Add a file with an alias to attach it to your VMs." } else { "Try another alias or filename." } }
                     } else {
                         table { class: "kernel-table",
-                            thead { tr { th { "ALIAS" } th { "FILE" } th { "SIZE" } th { "VMs" } th { "ACTIONS" } } }
+                            thead { tr { th { "ALIAS" } th { "FILE" } th { "SIZE" } th { "VMs" } th { "aria-label": "Actions" } } }
                             tbody {
                                 for asset in filtered {
                                     tr { key: "{asset.id}",
@@ -60,6 +62,7 @@ pub fn Assets() -> Element {
                                             if auth.is_admin() {
                                                 div { class: "actions end",
                                                     button { disabled: busy(), onclick: { let asset = asset.clone(); move |_| editing.set(Some(asset.clone())) }, "Edit alias" }
+                                                    button { disabled: busy(), title: "Upload new contents for this asset", onclick: { let asset = asset.clone(); move |_| replacing.set(Some(asset.clone())) }, Icon { name: "upload", size: 14 } "Replace file" }
                                                     button { class: "danger subtle", disabled: busy() || asset.vm_count > 0,
                                                         title: if asset.vm_count > 0 { format!("Detach from {} VM(s) before deleting", asset.vm_count) } else { "Remove asset from disk".into() },
                                                         onclick: { let asset = asset.clone(); move |_| deleting.set(Some(asset.clone())) }, "Delete"
@@ -71,7 +74,7 @@ pub fn Assets() -> Element {
                                 }
                             }
                         }
-                        p { class: "small muted", "Assets attached to a VM cannot be deleted. Renaming an alias preserves attachments." }
+                        p { class: "small muted", "Assets attached to a VM cannot be deleted. Renaming an alias or replacing a file preserves attachments; VMs use a replaced file on their next start." }
                     }
                 }
             },
@@ -83,6 +86,9 @@ pub fn Assets() -> Element {
         }
         if let Some(asset) = editing() {
             editor::AliasEditor { asset, onclose: move |_| editing.set(None), onsaved: move |_| { editing.set(None); rows.restart(); } }
+        }
+        if let Some(asset) = replacing() {
+            replace::ReplaceFile { asset, onclose: move |_| replacing.set(None), onsaved: move |_| { replacing.set(None); rows.restart(); } }
         }
         if let Some(asset) = deleting() {
             Confirm { title: "Delete asset?", description: format!("Permanently remove {} ({}) from the asset library?", asset.alias, asset.filename), label: "Delete asset", onclose: move |_| deleting.set(None),

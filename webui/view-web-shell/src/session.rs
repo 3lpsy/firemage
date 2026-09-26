@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use firemage_webui_component_controls::Info;
+use firemage_webui_component_controls::{CopyButton, CopySource, Icon};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(module = "/src/shell.js")]
@@ -26,14 +26,17 @@ pub fn Session(id: String, csrf: String) -> Element {
     let mount_status = status.clone();
     let mount_action = action.clone();
     rsx! {
-        div { class: "shell-toolbar",
-            h3 { "Web Shell" }
-            div { class: "shell-actions",
+        crate::header::Header { actions: rsx! {
+            div { class: "actions shell-actions",
                 span { id: status, class: "shell-status", role: "status", "Connecting…" }
-                button { id: action, r#type: "button", "Disconnect" }
-                Info { title: "Web Shell", "Opens a separate guest shell using the configured command. Leaving this tab closes the shell and its processes. Reconnecting starts a new shell; displayed output is kept." }
+                CopyButton { source: CopySource::Terminal(container.clone()), label: "Copy Web Shell output" }
+                button { id: action, class: "icon-button", r#type: "button",
+                    title: "Disconnect Web Shell", "aria-label": "Disconnect Web Shell",
+                    span { "data-connection-icon": "connect", hidden: true, Icon { name: "plug", size: 16 } }
+                    span { "data-connection-icon": "disconnect", Icon { name: "unplug", size: 16 } }
+                }
             }
-        }
+        } }
         div { id: container, class: "web-shell-terminal", onmounted: move |_| {
             *handle.borrow_mut() = Some(mount_shell(&mount_container, &mount_status, &mount_action, &id, &csrf));
         } }

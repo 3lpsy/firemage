@@ -1,4 +1,4 @@
-use crate::model::{Draft, string};
+use crate::model::{Draft, is_deny, string};
 use dioxus::prelude::*;
 use serde_json::json;
 
@@ -45,21 +45,24 @@ pub fn HttpRules(mut draft: Signal<Draft>) -> Element {
                 legend { "HTTP rule {index + 1}" }
                 div { class: "heading compact",
                     div { class: "radio-group",
-                        for scheme in ["https", "http"] {
+                        for (action, label) in [("allow", "Allow"), ("deny", "Deny")] {
+                            label {
+                                input { r#type: "radio", name: "egress-rule-{index}-action",
+                                    checked: is_deny(&draft.read().rules[index]) == (action == "deny"),
+                                    onchange: move |_| { draft.write().rules[index]["action"] = json!(action); }
+                                }
+                                "{label}"
+                            }
+                        }
+                    }
+                    div { class: "radio-group",
+                        for (scheme, label) in [("any", "HTTP and HTTPS"), ("https", "HTTPS only"), ("http", "HTTP only")] {
                             label {
                                 input { r#type: "radio", name: "egress-rule-{index}-scheme",
-                                    checked: draft.read().rules[index]["scheme"] == scheme,
-                                    onchange: move |_| {
-                                        let mut draft = draft.write();
-                                        let rule = &mut draft.rules[index];
-                                        let previous = string(rule, "port");
-                                        if previous == "443" || previous == "80" {
-                                            rule["port"] = json!(if scheme == "https" { 443 } else { 80 });
-                                        }
-                                        rule["scheme"] = json!(scheme);
-                                    }
+                                    checked: draft.read().rules[index]["scheme"].as_str().unwrap_or("any") == scheme,
+                                    onchange: move |_| { draft.write().rules[index]["scheme"] = json!(scheme); }
                                 }
-                                if scheme == "https" { "HTTPS, inspected" } else { "HTTP" }
+                                "{label}"
                             }
                         }
                     }
@@ -68,13 +71,15 @@ pub fn HttpRules(mut draft: Signal<Draft>) -> Element {
                     }
                 }
                 div { class: "form-grid egress-rule-grid",
-                    RuleField { draft, index, name: "host", label: "Exact host", placeholder: "api.example.com" }
-                    RuleField { draft, index, name: "port", label: "Destination port", kind: "number" }
-                    RuleField { draft, index, name: "methods", label: "Methods, comma separated", placeholder: "All standard methods" }
+                    RuleField { draft, index, name: "host", label: "Host, * wildcards", placeholder: "*.example.com" }
+                    RuleField { draft, index, name: "port", label: "Port, scheme default when empty", kind: "number", placeholder: "443" }
+                    RuleField { draft, index, name: "methods", label: "Methods, comma separated", placeholder: "All methods, wildcards like P*" }
                     RuleField { draft, index, name: "path_prefix", label: "Path prefix", placeholder: "/" }
                 }
-                RuleField { draft, index, name: "allowed_ips", label: "Allowed destination CIDRs (optional)", placeholder: "Public IPs only when empty" }
-                crate::injection::Injection { draft, index }
+                if !is_deny(&draft.read().rules[index]) {
+                    RuleField { draft, index, name: "allowed_ips", label: "Allowed destination CIDRs (optional)", placeholder: "Public IPs only when empty" }
+                    crate::injection::Injection { draft, index }
+                }
             }
         }
     }

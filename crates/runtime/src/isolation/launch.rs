@@ -2,10 +2,12 @@ use crate::Runtime;
 use firemage_wire::VmSpec;
 use std::path::Path;
 impl Runtime {
+    /// Jailer command for `spec`; the jail's `/firecracker.log` is a hard link into `logs`.
     pub(crate) async fn jailed_command(
         &self,
         row: &firemage_orm::vms::Model,
         spec: &VmSpec,
+        logs: &Path,
     ) -> anyhow::Result<tokio::process::Command> {
         anyhow::ensure!(
             unsafe { libc::geteuid() } == 0,
@@ -36,75 +38,29 @@ impl Runtime {
         tokio::fs::create_dir_all(&root).await?;
         super::own(&root, 0, 0o700)?;
         let log = root.join("firecracker.log");
-        std::fs::hard_link(self.directory(&row.id).join("firecracker.log"), &log)?;
+        std::fs::hard_link(logs.join("firecracker.log"), &log)?;
         super::own(&log, uid, 0o600)?;
         self.cleanup_cgroup(row).await?;
         anyhow::ensure!(
             Path::new("/sys/fs/cgroup/cgroup.controllers").is_file(),
             "jailed VMs require cgroup v2"
         );
-        let parent = self
-            .config
-            .jailer_cgroup_parent
-            .as_deref()
-            .unwrap_or("firemage");
         let socket = Path::new(&row.socket);
         if tokio::fs::symlink_metadata(socket).await.is_ok() {
             tokio::fs::remove_file(socket).await?;
         }
         std::os::unix::fs::symlink(std::fs::canonicalize(&root)?.join("api.sock"), socket)?;
-        let file_limit = self.jail_file_limit(row, spec).await?;
-        let mut command = tokio::process::Command::new(jailer);
-        command
-            .args(["--id", &row.id, "--exec-file"])
-            .arg(firecracker)
-            .args([
-                "--uid",
-                &uid.to_string(),
-                "--gid",
-                &uid.to_string(),
-                "--chroot-base-dir",
-            ])
-            .arg(base)
-            .args(["--cgroup-version", "2", "--parent-cgroup", parent])
-            .args([
-                "--cgroup",
-                &format!(
-                    "memory.max={}",
-                    (u64::from(spec.memory_mib) + u64::from(spec.security.memory_overhead_mib))
-                        * 1024
-                        * 1024
-                ),
-            ])
-            .args([
-                "--cgroup",
-                "memory.swap.max=0",
-                "--cgroup",
-                &format!("pids.max={}", spec.security.pids_max),
-            ])
-            .args([
-                "--cgroup",
-                &format!(
-                    "cpu.max={} 100000",
-                    spec.security
-                        .cpu_percent
-                        .unwrap_or(u32::from(spec.vcpus) * 100)
-                        * 1000
-                ),
-            ])
-            .args([
-                "--resource-limit",
-                &format!("no-file={}", spec.security.open_files),
-                "--resource-limit",
-                &format!("fsize={file_limit}"),
-            ])
-            .args([
-                "--",
-                "--api-sock",
-                "/api.sock",
-                "--log-path",
-                "/firecracker.log",
-            ]);
+        let settings = super::JailSettings {
+            jailer,
+            firecracker,
+            base,
+            uid: uid.to_string(),
+            parent_cgroup: self.parent_cgroup().into(),
+            file_limit: self.jail_file_limit(row, spec).await?,
+        };
+        let argv = super::jailer_argv(&row.id, spec, &settings);
+        let mut command = tokio::process::Command::new(&argv[0]);
+        command.args(&argv[1..]);
         Ok(command)
     }
     pub(crate) async fn secure_jail(&self, row: &firemage_orm::vms::Model) -> anyhow::Result<()> {

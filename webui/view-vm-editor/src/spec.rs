@@ -9,7 +9,7 @@ pub struct Form {
     pub rootfs: String,
     pub rootfs_sha: String,
     pub rootfs_size: String,
-    pub workload_mode: String,
+    pub kind: String,
     pub command: String,
     pub terminal: bool,
     pub web_terminal: bool,
@@ -21,6 +21,7 @@ pub struct Form {
     pub network: String,
     pub address: String,
     pub mac: String,
+    pub monitoring: String,
     pub userdata: String,
     pub boot_args: String,
 }
@@ -57,6 +58,10 @@ impl Form {
             return Err("Choose a valid host isolation mode.".into());
         }
         spec["security"] = json!({"mode": isolation});
+        if !matches!(self.kind.as_str(), "" | "persistent" | "job") {
+            return Err("Choose Persistent or Job.".into());
+        }
+        spec["kind"] = json!(effective_kind(&self.kind, &self.source, &self.mode));
         spec["terminal"] = json!(self.terminal);
         if self.web_terminal {
             if self.mode == "socket" {
@@ -106,19 +111,18 @@ impl Form {
                     }
                     let size = size.map_or_else(|_| json!(self.rootfs_size), |n| json!(n));
                     let mut rootfs = json!({"kind":"oci", "image":self.rootfs, "size_mib":size});
-                    spec["workload"] = json!({"mode":self.workload_mode});
                     if !self.command.trim().is_empty() {
                         let command = parse_json(&self.command, "Workload command", is_draft)?;
                         if !is_draft {
                             let workload: firemage_wire::Workload = serde_json::from_value(
-                                json!({"mode":self.workload_mode,"command":command}),
+                                json!({"command":command}),
                             )
                             .map_err(|_| {
                                 "Workload command must be a JSON array of arguments.".to_owned()
                             })?;
                             workload.validate().map_err(|e| e.to_string())?;
                         }
-                        spec["workload"]["command"] = command;
+                        spec["workload"] = json!({"command":command});
                     }
                     if let Some(registry) = self.registry.value()? {
                         rootfs["registry"] = registry;
@@ -132,11 +136,27 @@ impl Form {
             spec["network"] = json!(
                 { "network" : self.network, "address" : self.address, "mac" : self.mac }
             );
+            if !matches!(self.monitoring.as_str(), "" | "off" | "metadata" | "pcap") {
+                return Err("Choose a monitoring level.".into());
+            }
+            if matches!(self.monitoring.as_str(), "metadata" | "pcap") {
+                spec["monitoring"] = json!({"network": true, "level": self.monitoring});
+            }
         }
         if !self.userdata.is_empty() {
             spec["userdata"] = json!(self.userdata);
         }
         Ok(spec)
+    }
+}
+
+/// An explicit type wins; otherwise a managed OCI image is a Job and anything else Persistent.
+pub fn effective_kind(kind: &str, source: &str, mode: &str) -> &'static str {
+    match kind {
+        "job" => "job",
+        "persistent" => "persistent",
+        _ if source == "oci" && mode != "socket" => "job",
+        _ => "persistent",
     }
 }
 
@@ -191,10 +211,12 @@ pub fn merge_guided(base: &Value, generated: Value) -> Value {
         "kernel",
         "rootfs",
         "security",
+        "kind",
         "workload",
         "terminal",
         "web_terminal",
         "metadata",
+        "monitoring",
     ] {
         let Some(next) = generated.get(key) else {
             if matches!(key, "kernel" | "rootfs") && generated.get("socket").is_some() {

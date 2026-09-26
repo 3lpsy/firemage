@@ -1,32 +1,34 @@
-use crate::Runtime;
+use crate::{Runtime, runs::RunDisks};
 use anyhow::Context;
 use firemage_firecracker::Firecracker;
 use firemage_wire::{IsolationMode, VmSpec};
 impl Runtime {
-    pub(crate) async fn launch(&self, row: &firemage_orm::vms::Model) -> anyhow::Result<()> {
-        self.launch_process(row, false, None).await
-    }
     pub(crate) async fn launch_snapshot(
         &self,
         row: &firemage_orm::vms::Model,
     ) -> anyhow::Result<()> {
-        self.launch_process(row, true, None).await
+        let spec: VmSpec = serde_json::from_str(&row.spec)?;
+        let disks = self.persistent_disks(&row.id, &spec);
+        self.launch_process(row, &spec, &disks, true).await
     }
     pub(crate) async fn launch_snapshot_with_assets(
         &self,
         row: &firemage_orm::vms::Model,
         prepared_spec: &VmSpec,
     ) -> anyhow::Result<()> {
-        self.launch_process(row, true, Some(prepared_spec)).await
+        let disks = self.persistent_disks(&row.id, prepared_spec);
+        self.launch_process(row, prepared_spec, &disks, true).await
     }
-    async fn launch_process(
+    /// Spawns Firecracker (or the jailer) for `spec`, logging into `disks.logs`. Assets must
+    /// already be materialized; a restore only checks that they exist.
+    pub(crate) async fn launch_process(
         &self,
         row: &firemage_orm::vms::Model,
+        spec: &VmSpec,
+        disks: &RunDisks,
         is_restore: bool,
-        prepared_spec: Option<&VmSpec>,
     ) -> anyhow::Result<()> {
-        let spec: VmSpec = serde_json::from_str(&row.spec)?;
-        self.ensure_isolation_policy(&spec)?;
+        self.ensure_isolation_policy(spec)?;
         if let Some(socket) = &spec.socket {
             crate::isolation::ensure_allowed_path(
                 socket,
@@ -39,8 +41,7 @@ impl Runtime {
             return Ok(());
         }
         if is_restore {
-            self.ensure_prepared_assets(row, prepared_spec.unwrap_or(&spec))
-                .await?;
+            self.ensure_prepared_assets(row, spec).await?;
         }
         let args = self.config.firecracker_args.as_deref().unwrap_or_default();
         anyhow::ensure!(
@@ -60,34 +61,23 @@ impl Runtime {
             );
             tokio::fs::remove_file(socket).await?;
         }
-        tokio::fs::create_dir_all(self.directory(&row.id)).await?;
-        let logs = crate::logs::ProcessLogs::open(&self.directory(&row.id))?;
+        tokio::fs::create_dir_all(&disks.logs).await?;
+        let logs = crate::logs::ProcessLogs::open(&disks.logs)?;
         let mut command = if spec.security.mode == IsolationMode::Jailed {
             anyhow::ensure!(
                 unsafe { libc::geteuid() } == 0,
                 "jailed VMs require root host privileges"
             );
             self.jail_uid(&row.id)?;
-            if !is_restore {
-                self.materialize_assets(row, &spec).await?;
-            }
-            self.jailed_command(row, &spec).await?
+            self.jailed_command(row, spec, &disks.logs).await?
         } else {
-            let mut command = tokio::process::Command::new(
-                self.config
-                    .firecracker
-                    .as_deref()
-                    .unwrap_or(std::path::Path::new("firecracker")),
-            );
-            command
-                .args(self.config.firecracker_args.as_deref().unwrap_or_default())
-                .args(["--api-sock", &row.socket])
-                .arg("--log-path")
-                .arg(self.directory(&row.id).join("firecracker.log"));
+            let argv = self.firecracker_argv(row, &disks.logs);
+            let mut command = tokio::process::Command::new(&argv[0]);
+            command.args(&argv[1..]);
             command
         };
         if spec.security.mode != IsolationMode::Jailed {
-            self.prepare_shell_directory(row, &spec).await?;
+            self.prepare_shell_directory(row, spec).await?;
         }
         let child = command
             .env_clear()
@@ -109,15 +99,15 @@ impl Runtime {
             crate::process::identity(process_id)?,
         )
         .await?;
-        firemage_queries::set_vm_state(&self.db, row.clone(), "starting", None, pid).await?;
+        self.set_state(row.clone(), "starting", None, pid).await?;
         let fc = Firecracker::new(socket)?;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while std::time::Instant::now() < deadline {
             if fc.state().await.is_ok() {
                 if spec.security.mode == IsolationMode::Jailed {
                     self.secure_jail(row).await?;
-                    self.prepare_shell_directory(row, &spec).await?;
-                    self.stage_jail_resources(row, &spec).await?;
+                    self.prepare_shell_directory(row, spec).await?;
+                    self.stage_jail_resources(row, spec, disks).await?;
                 }
                 return Ok(());
             }

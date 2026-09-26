@@ -24,6 +24,7 @@ async fn live_update_keeps_tap_up_and_restores_routes_before_opening_gate() {
             network: network.clone(),
             attachment: attachment.clone(),
             ports: vec![3128],
+            monitor: None,
         }])
         .await
         .unwrap();

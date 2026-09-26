@@ -53,6 +53,10 @@ impl FromRequestParts<App> for Identity {
     }
 }
 impl Identity {
+    /// Owner filter for list/get calls: `None` lets an administrator see every owner.
+    pub fn owner_scope(&self) -> Option<&str> {
+        (!self.user.admin).then_some(self.user.id.as_str())
+    }
     pub fn ensure_admin(&self) -> Result<()> {
         if !self.user.admin {
             return Err(Error(
@@ -62,6 +66,7 @@ impl Identity {
         }
         Ok(())
     }
+    /// Only browser logout is session-bound; an API token is its administrator everywhere else.
     pub fn ensure_session(&self) -> Result<()> {
         if self.credential.kind != "session" {
             return Err(Error(

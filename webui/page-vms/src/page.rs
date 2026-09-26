@@ -3,13 +3,30 @@ use firemage_webui_component_controls::Notice;
 use firemage_webui_provider_api::{encode, get};
 use firemage_webui_view_vm_detail::VmDetail;
 
+/// Full VM page; `run` scopes a Job's tabs to one run and adds it to the breadcrumb.
 #[component]
-pub fn VmPage(id: String, tab: firemage_webui_routes::VmTab) -> Element {
+pub fn VmPage(id: String, tab: firemage_webui_routes::VmTab, run: Option<String>) -> Element {
     let mut refresh = use_signal(|| 0u32);
+    let vm_id = id.clone();
     let vm = use_resource(move || {
         let _ = refresh();
-        let id = encode(&id);
+        let id = encode(&vm_id);
         async move { get(&format!("/v1/vms/{id}")).await }
+    });
+    let run_row = use_resource({
+        let id = id.clone();
+        let run = run.clone();
+        move || {
+            let path = run
+                .as_ref()
+                .map(|run| format!("/v1/vms/{}/runs/{}", encode(&id), encode(run)));
+            async move {
+                match path {
+                    Some(path) => get(&path).await.ok(),
+                    None => None,
+                }
+            }
+        }
     });
     use_future(move || async move {
         loop {
@@ -17,11 +34,29 @@ pub fn VmPage(id: String, tab: firemage_webui_routes::VmTab) -> Element {
             refresh += 1;
         }
     });
+    let name = vm
+        .read()
+        .as_ref()
+        .and_then(|vm| vm.as_ref().ok())
+        .map(|vm| firemage_webui_provider_api::text(&vm["spec"], "name"))
+        .unwrap_or_else(|| "VM details".into());
+    let run_number = run_row
+        .read()
+        .as_ref()
+        .and_then(|row| row.as_ref().map(|row| row["number"].to_string()));
     rsx! {
-        div { class: "vm-page-breadcrumb", a { href: "#vms", "Virtual machines" } span { "/" } span { "VM details" } }
+        div { class: "vm-page-breadcrumb",
+            a { href: "#vms", "Virtual machines" } span { "/" }
+            if run.is_some() {
+                a { href: "#vms/{id}/overview", "{name}" } span { "/" }
+                span { if let Some(number) = run_number { "Run #{number}" } else { "Run" } }
+            } else {
+                span { "{name}" }
+            }
+        }
         match vm.read().as_ref() {
             Some(Ok(vm)) => rsx! { VmDetail {
-                vm: vm.clone(), full_page: true, selected_tab: tab,
+                vm: vm.clone(), full_page: true, selected_tab: tab, run: run.clone(),
                 onchanged: move |_| refresh += 1,
                 onclose: move |_| firemage_webui_routes::navigate(firemage_webui_routes::Page::Vms),
             } },

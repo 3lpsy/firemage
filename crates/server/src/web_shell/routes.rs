@@ -19,7 +19,6 @@ pub(crate) async fn create(
     headers: HeaderMap,
 ) -> Result<Json<WebShellSession>> {
     identity.ensure_admin()?;
-    identity.ensure_session()?;
     crate::browser::ensure_origin(&app, &headers)?;
     let row = crate::resources::owned_vm(&app, &identity, &id).await?;
     app.runtime.ensure_web_shell(&row.owner_id, &id).await?;
@@ -42,7 +41,6 @@ pub(crate) async fn connect(
     ws: WebSocketUpgrade,
 ) -> Result<Response> {
     identity.ensure_admin()?;
-    identity.ensure_session()?;
     crate::browser::ensure_origin(&app, &headers)?;
     crate::ensure!(
         crate::browser::cookie(&headers, crate::browser::SESSION_COOKIE).is_some()

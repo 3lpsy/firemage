@@ -35,6 +35,7 @@ impl Runtime {
                 size_bytes: row.size_bytes as u64,
                 sha256: row.sha256,
                 created_at: row.created_at,
+                updated_at: row.updated_at,
             })
             .collect())
     }
@@ -81,6 +82,7 @@ impl Runtime {
             size_bytes,
             sha256,
             created_at: firemage_queries::now(),
+            updated_at: firemage_queries::now(),
         };
         if let Err(error) = firemage_queries::insert_file_asset(&self.db, row).await {
             let _ = self.file_catalog()?.remove(&id);
@@ -131,7 +133,17 @@ impl Runtime {
             .remove(stored.storage_name.as_deref().unwrap_or(id))?;
         firemage_queries::delete_file_asset(&self.db, owner, id).await
     }
+    /// Verified bytes of one asset, read under the catalog lock.
     pub async fn file_asset_content(&self, owner: &str, id: &str) -> anyhow::Result<Vec<u8>> {
+        let _guard = self.lock("file-assets").await;
+        self.file_asset_content_locked(owner, id).await
+    }
+    // Callers hold the file-assets lock.
+    pub(crate) async fn file_asset_content_locked(
+        &self,
+        owner: &str,
+        id: &str,
+    ) -> anyhow::Result<Vec<u8>> {
         let row = firemage_queries::file_asset(&self.db, owner, id).await?;
         let catalog = self.file_catalog()?;
         let file = catalog.file(row.storage_name.as_deref().unwrap_or(id))?;

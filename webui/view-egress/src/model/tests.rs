@@ -40,7 +40,10 @@ fn clearing_routes_removes_egress_without_changing_other_fields() {
 fn missing_credentials_identify_the_field_without_sending_an_invalid_policy() {
     let original = json!({"network":{}});
     let mut draft = Draft::new(&json!({"http":{"rules":[]}}));
-    draft.rules.push(openai_rule());
+    let mut rule = new_rule();
+    rule["host"] = json!("api.example.com");
+    rule["_headers"] = json!([{"name":"Authorization","value":{"secret":"","prefix":"Bearer "}}]);
+    draft.rules.push(rule);
     assert_eq!(
         draft.spec(&original).unwrap_err(),
         "Choose a secret for injected header Authorization."
@@ -59,4 +62,29 @@ fn missing_credentials_identify_the_field_without_sending_an_invalid_policy() {
     );
     draft.upstream["password"]["secret"] = json!("proxy-password");
     assert!(draft.spec(&original).is_ok());
+}
+
+#[test]
+fn deny_rules_drop_injection_and_empty_ports_and_methods_are_normalized() {
+    let original = json!({"network":{}});
+    let mut draft = Draft::new(&json!({"http":{"rules":[]}}));
+    let mut rule = new_rule();
+    rule["host"] = json!(" *.example.com ");
+    rule["methods"] = json!("p*, get");
+    rule["action"] = json!("deny");
+    rule["_headers"] = json!([{"name":"Authorization","value":{"secret":"","prefix":"Bearer "}}]);
+    draft.rules.push(rule);
+    let saved = &draft.spec(&original).unwrap()["egress"]["http"]["rules"][0];
+    assert_eq!(saved["host"], "*.example.com");
+    assert_eq!(saved["action"], "deny");
+    assert_eq!(saved["methods"], json!(["P*", "GET"]));
+    assert!(saved.get("port").is_none() && saved.get("headers").is_none());
+    assert_eq!(rule_target(saved), "http(s)://*.example.com");
+    draft.rules[0]["port"] = json!("8443");
+    draft.rules[0]["scheme"] = json!("https");
+    let saved = &draft.spec(&original).unwrap()["egress"]["http"]["rules"][0];
+    assert_eq!(
+        (saved["port"].as_u64(), rule_target(saved).as_str()),
+        (Some(8443), "https://*.example.com:8443")
+    );
 }

@@ -53,19 +53,6 @@ async fn upgrade_resolves_owner_names_and_preserves_uuid_references_state_and_me
         .unwrap();
     let first_net = network(&db, &first.id, "first-network").await;
     let second_net = network(&db, &second.id, "second-network").await;
-    let asset = file_assets::ActiveModel {
-        id: Set(uuid::Uuid::new_v4().to_string()),
-        owner_id: Set(first.id.clone()),
-        alias: Set("existing".into()),
-        filename: Set("input.txt".into()),
-        size_bytes: Set(7),
-        sha256: Set("0".repeat(64)),
-        created_at: Set(123),
-        storage_name: Set(Some("managed-input".into())),
-    }
-    .insert(&db)
-    .await
-    .unwrap();
     let rows = [
         (
             vm(&db, &first.id, Some("first-network"), "running").await,
@@ -81,13 +68,31 @@ async fn upgrade_resolves_owner_names_and_preserves_uuid_references_state_and_me
         ),
         (vm(&db, &first.id, None, "defined").await, None),
     ];
+    // The asset row needs the m016 column; it is inserted before the kind migration runs.
+    Migrator::up(&db, Some(16)).await.unwrap();
+    let asset = file_assets::ActiveModel {
+        id: Set(uuid::Uuid::new_v4().to_string()),
+        owner_id: Set(first.id.clone()),
+        alias: Set("existing".into()),
+        filename: Set("input.txt".into()),
+        size_bytes: Set(7),
+        sha256: Set("0".repeat(64)),
+        created_at: Set(123),
+        updated_at: Set(123),
+        storage_name: Set(Some("managed-input".into())),
+    }
+    .insert(&db)
+    .await
+    .unwrap();
     Migrator::up(&db, None).await.unwrap();
     for (mut expected, reference) in rows {
+        let mut spec: Value = serde_json::from_str(&expected.spec).unwrap();
         if let Some(reference) = reference {
-            let mut spec: Value = serde_json::from_str(&expected.spec).unwrap();
             spec["network"]["network"] = json!(reference);
-            expected.spec = serde_json::to_string(&spec).unwrap();
         }
+        // The kind migration stores the implied kind; guests without an OCI rootfs are Persistent.
+        spec["kind"] = json!("persistent");
+        expected.spec = serde_json::to_string(&spec).unwrap();
         let actual = vms::Entity::find_by_id(&expected.id)
             .one(&db)
             .await

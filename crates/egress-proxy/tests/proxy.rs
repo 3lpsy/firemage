@@ -1,5 +1,5 @@
 use firemage_egress_policy::{
-    EgressPolicy, HttpProxy, HttpRule, HttpScheme, TcpTunnel, ValueSource,
+    EgressPolicy, HttpProxy, HttpRule, HttpScheme, RuleAction, SchemeMatch, TcpTunnel, ValueSource,
 };
 use firemage_egress_proxy::EgressManager;
 use firemage_request_signing::SecretResolver;
@@ -31,8 +31,12 @@ fn port() -> u16 {
 fn rule(port: u16, scheme: HttpScheme) -> HttpRule {
     HttpRule {
         host: "localhost".into(),
-        port,
-        scheme,
+        port: Some(port),
+        scheme: match scheme {
+            HttpScheme::Http => SchemeMatch::Http,
+            HttpScheme::Https => SchemeMatch::Https,
+        },
+        action: RuleAction::Allow,
         methods: vec!["GET".into()],
         path_prefix: "/allowed".into(),
         allowed_ips: vec!["127.0.0.0/8".parse().unwrap()],
@@ -412,4 +416,55 @@ async fn persisted_ca_rejects_mismatched_private_key() {
     )
     .unwrap();
     assert!(EgressManager::new(first.path()).await.is_err());
+}
+
+#[tokio::test]
+async fn host_and_method_globs_apply_and_deny_rules_win() {
+    let directory = tempfile::tempdir().unwrap();
+    let manager = EgressManager::new(directory.path()).await.unwrap();
+    let (origin, _requests) = origin().await;
+    let proxy = port();
+    let mut allowed = rule(origin, HttpScheme::Http);
+    allowed.host = "local*".into();
+    allowed.scheme = SchemeMatch::Any;
+    allowed.methods = vec!["G*".into(), "POST".into()];
+    allowed.path_prefix = "/".into();
+    let mut denied = allowed.clone();
+    denied.action = RuleAction::Deny;
+    denied.host = "localhost".into();
+    denied.path_prefix = "/denied".into();
+    denied.methods.clear();
+    register(
+        &manager,
+        "vm",
+        2,
+        EgressPolicy {
+            http: Some(HttpProxy {
+                port: proxy,
+                rules: vec![allowed, denied],
+                upstream_ca_pem: None,
+            }),
+            ..Default::default()
+        },
+    )
+    .await;
+    let client = client(proxy, None, 2);
+    let url = |path: &str| format!("http://localhost:{origin}{path}");
+    assert_eq!(
+        client.get(url("/allowed")).send().await.unwrap().status(),
+        200
+    );
+    assert_eq!(
+        client.post(url("/allowed")).send().await.unwrap().status(),
+        200
+    );
+    // PUT misses both method globs; /denied is caught by the deny rule despite the allow.
+    assert_eq!(
+        client.put(url("/allowed")).send().await.unwrap().status(),
+        403
+    );
+    assert_eq!(
+        client.get(url("/denied")).send().await.unwrap().status(),
+        403
+    );
 }

@@ -13,28 +13,38 @@ impl Runtime {
         }
         if matches!(
             action,
-            VmAction::Launch | VmAction::Prepare | VmAction::Start
+            VmAction::Launch | VmAction::Prepare | VmAction::Start { .. }
         ) {
             row = self.refresh(row).await?;
         }
         let fc = Firecracker::new(std::path::Path::new(&row.socket))?;
         let result = async {
             match action {
-                VmAction::Launch | VmAction::Prepare | VmAction::Start => {
-                    let is_start = matches!(action,VmAction::Start);
-                    let is_launch = matches!(action,VmAction::Launch);
+                VmAction::Launch | VmAction::Prepare | VmAction::Start { .. } => {
+                    let is_start = matches!(action, VmAction::Start { .. });
+                    let is_launch = matches!(action, VmAction::Launch);
+                    let overrides = match action { VmAction::Start { overrides } => overrides, _ => None };
                     anyhow::ensure!(matches!(row.state.as_str(),"defined"|"stopped"|"failed") || (is_start && row.state == "ready"), "VM cannot launch from {}",row.state);
                     let spec: VmSpec = serde_json::from_str(&row.spec)?;
                     self.ensure_isolation_policy(&spec)?;
+                    if spec.kind().is_job() {
+                        anyhow::ensure!(is_start, "Job VMs run only through start");
+                        self.start_job(&mut row, &fc, &spec, overrides).await?;
+                        return Ok("running");
+                    }
+                    anyhow::ensure!(overrides.is_none(), "run overrides require a Job VM");
                     anyhow::ensure!(!is_launch || spec.security.mode != firemage_wire::IsolationMode::Jailed, "jailed VMs require prepare or start; manual launch requires trusted mode");
                     anyhow::ensure!(!is_launch || !self.is_restricted_network(owner, &spec).await?, "Firemage-only VMs require prepare or start");
+                    let disks = self.persistent_disks(&row.id, &spec);
                     if row.state != "ready" {
-                        row = firemage_queries::set_vm_state(&self.db,row.clone(),"starting",None,None).await?;
-                        self.launch(&row).await?;
-                        if !is_launch { self.prepare(&row,&fc).await?; }
+                        row = self.set_state(row.clone(),"starting",None,None).await?;
+                        if !is_launch { self.materialize_assets(&row, &spec).await?; }
+                        self.launch_process(&row, &spec, &disks, false).await?;
+                        if !is_launch { self.prepare(&row,&fc,&spec,&disks).await?; }
                     } else if spec.security.mode == firemage_wire::IsolationMode::Trusted && spec.socket.is_none() && self.is_preparation_required(&fc).await? {
-                        row = firemage_queries::set_vm_state(&self.db,row.clone(),"starting",None,row.pid).await?;
-                        self.prepare(&row,&fc).await?;
+                        row = self.set_state(row.clone(),"starting",None,row.pid).await?;
+                        self.materialize_assets(&row, &spec).await?;
+                        self.prepare(&row,&fc,&spec,&disks).await?;
                     }
                     if is_start { fc.call("PUT","/actions",json!({"action_type":"InstanceStart"})).await?; Ok("running") } else { Ok("ready") }
                 },
@@ -45,11 +55,12 @@ impl Runtime {
                     if row.state != "stopped" { self.stop_process(&row).await?; }
                     self.unregister_egress(id).await;
                     let spec: VmSpec = serde_json::from_str(&row.spec)?;
-                    if spec.network.is_some() { let _ = firemage_network::remove(id).await; }
+                    if spec.network.is_some() { let _ = self.teardown_network(id).await; }
                     self.cleanup_cgroup(&row).await?;
                     Ok("stopped")
                 },
                 VmAction::Snapshot { snapshot_path,memory_path } => {
+                    ensure_persistent(&row)?;
                     anyhow::ensure!(fc.state().await? == "Paused", "pause VM before snapshotting");
                     let (snapshot_path, memory_path) = self.snapshot_paths(&row, &snapshot_path, &memory_path).await?;
                     ensure_absolute(&snapshot_path)?; ensure_absolute(&memory_path)?;
@@ -58,15 +69,16 @@ impl Runtime {
                     Ok("paused")
                 },
                 VmAction::Restore { snapshot_path,memory_path } => {
+                    ensure_persistent(&row)?;
                     anyhow::ensure!(matches!(row.state.as_str(),"defined"|"stopped"), "restore requires a fresh VMM");
                     let (snapshot_path, memory_path) = self.snapshot_paths(&row, &snapshot_path, &memory_path).await?;
                     self.ensure_snapshot(&row, &snapshot_path, &memory_path).await?;
                     ensure_absolute(&snapshot_path)?; ensure_absolute(&memory_path)?;
-                    row = firemage_queries::set_vm_state(&self.db,row.clone(),"starting",None,None).await?;
+                    row = self.set_state(row.clone(),"starting",None,None).await?;
                     self.launch_snapshot(&row).await?;
                     let spec: VmSpec = serde_json::from_str(&row.spec)?;
                     if let Some(net) = &spec.network {
-                        self.network_tap(&row, net).await?;
+                        self.network_tap(&row, net, &spec.monitoring).await?;
                     }
                     let (snapshot_path, memory_path) = self.snapshot_import(&row, &snapshot_path, &memory_path).await?;
                     let mut load = json!({"snapshot_path":snapshot_path,"mem_backend":{"backend_type":"File","backend_path":memory_path},"resume_vm":false});
@@ -89,17 +101,16 @@ impl Runtime {
                     .map(|p| p as i32)
                     .or(row.pid)
                     .filter(|_| state != "stopped");
-                view(firemage_queries::set_vm_state(&self.db, row, &state, None, pid).await?)
+                view(self.set_state(row, &state, None, pid).await?)
             }
             Err(error) => {
                 if row.state == "starting" {
                     let stopped = self.stop_process(&row).await.is_ok();
                     if stopped {
                         self.unregister_egress(id).await;
-                        let _ = firemage_network::remove(id).await;
+                        let _ = self.teardown_network(id).await;
                     }
-                    firemage_queries::set_vm_state(
-                        &self.db,
+                    self.set_state(
                         row,
                         if stopped { "failed" } else { "unknown" },
                         Some(error.to_string()),
@@ -157,38 +168,27 @@ impl Runtime {
         }
         Ok(())
     }
-    pub async fn output(&self, owner: &str, id: &str, path: &str) -> anyhow::Result<Vec<u8>> {
+    /// One root-disk file of a stopped Persistent VM or of a Job run (`None` = latest run).
+    pub async fn output(
+        &self,
+        owner: &str,
+        id: &str,
+        path: &str,
+        run: Option<&str>,
+    ) -> anyhow::Result<Vec<u8>> {
         let _guard = self.lock(id).await;
-        let row = self
-            .refresh(firemage_queries::vm(&self.db, owner, id).await?)
+        let (spec, disk) = self
+            .readable_disk(owner, id, run, "file extraction")
             .await?;
-        anyhow::ensure!(
-            row.state == "stopped",
-            "file extraction requires a stopped VM"
-        );
-        self.ensure_stopped_process(&row).await?;
         let destination = self
             .directory(id)
             .join(format!("extract-{}", uuid::Uuid::new_v4()));
         let result = async {
-            let spec: VmSpec = serde_json::from_str(&row.spec)?;
             if spec.security.mode == firemage_wire::IsolationMode::Jailed {
-                let _disk = crate::output_disk::claim_stopped_disk(
-                    &self.directory(id).join("rootfs.ext4"),
-                )?;
-                firemage_assets::extract_jailed(
-                    &self.directory(id).join("rootfs.ext4"),
-                    path,
-                    &destination,
-                )
-                .await?;
+                let _disk = crate::output_disk::claim_stopped_disk(&disk)?;
+                firemage_assets::extract_jailed(&disk, path, &destination).await?;
             } else {
-                firemage_assets::extract(
-                    &self.directory(id).join("rootfs.ext4"),
-                    path,
-                    &destination,
-                )
-                .await?;
+                firemage_assets::extract(&disk, path, &destination).await?;
             }
             anyhow::ensure!(
                 tokio::fs::metadata(&destination).await?.len() <= 64 * 1024 * 1024,
@@ -200,6 +200,11 @@ impl Runtime {
         let _ = tokio::fs::remove_file(destination).await;
         result
     }
+}
+fn ensure_persistent(row: &firemage_orm::vms::Model) -> anyhow::Result<()> {
+    let spec: VmSpec = serde_json::from_str(&row.spec)?;
+    anyhow::ensure!(!spec.kind().is_job(), "snapshots require a Persistent VM");
+    Ok(())
 }
 fn ensure_absolute(path: &str) -> anyhow::Result<()> {
     anyhow::ensure!(

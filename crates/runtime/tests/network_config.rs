@@ -32,20 +32,29 @@ async fn portable_networks_use_current_names_and_resolve_back_to_owned_uuid() {
     .unwrap();
     let vm = runtime.define(&owner.id, spec).await.unwrap();
     assert_eq!(vm.spec.network.as_ref().unwrap().network, row.id);
-    let before: VmConfigDocument =
-        toml::from_str(&runtime.export_vm_config(&owner.id, &vm.id).await.unwrap()).unwrap();
+    let before: VmConfigDocument = toml::from_str(
+        &runtime
+            .export_vm_config(&owner.id, &vm.id, false)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(before.vm.network.unwrap().network, "original");
     network["name"] = json!("renamed");
     firemage_queries::update_network(&db, row.clone(), network.to_string())
         .await
         .unwrap();
-    let encoded = runtime.export_vm_config(&owner.id, &vm.id).await.unwrap();
+    let encoded = runtime
+        .export_vm_config(&owner.id, &vm.id, false)
+        .await
+        .unwrap();
     assert!(!encoded.contains(&row.id));
     let document: VmConfigDocument = toml::from_str(&encoded).unwrap();
     assert_eq!(document.vm.network.as_ref().unwrap().network, "renamed");
     let input = VmConfigImport {
         toml: encoded,
         name: Some("copy".into()),
+        keep_address: false,
     };
     let (resolved, preview) = runtime
         .resolve_vm_config(&owner.id, &input, None)
@@ -74,7 +83,8 @@ async fn portable_networks_use_current_names_and_resolve_back_to_owned_uuid() {
                 &owner.id,
                 &VmConfigImport {
                     toml: toml::to_string(&raw_id).unwrap(),
-                    name: Some("invalid-id-import".into())
+                    name: Some("invalid-id-import".into()),
+                    keep_address: false,
                 },
                 None
             )

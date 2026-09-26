@@ -1,0 +1,169 @@
+use crate::Runtime;
+use firemage_wire::VmSpec;
+use serde_json::json;
+
+fn runtime(dir: &std::path::Path, db: firemage_queries::DatabaseConnection) -> Runtime {
+    Runtime::new(
+        db,
+        firemage_config::Server {
+            data_dir: Some(dir.into()),
+            allow_trusted_vms: Some(true),
+            firecracker: Some("/opt/firecracker".into()),
+            jailer: Some("/opt/jailer".into()),
+            ..Default::default()
+        },
+    )
+}
+
+#[tokio::test]
+async fn launch_plan_resolves_calls_and_commands_without_creating_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = firemage_queries::connect("sqlite::memory:").await.unwrap();
+    let user = firemage_queries::add_user(&db, "operator".into(), None, true, None)
+        .await
+        .unwrap();
+    firemage_queries::insert_network(
+        &db,
+        &user.id,
+        "lan",
+        json!({"name":"lan","subnet":"10.80.0.0/24","gateway":"10.80.0.1"}).to_string(),
+    )
+    .await
+    .unwrap();
+    let runtime = runtime(dir.path(), db.clone());
+    let spec = json!({
+        "name":"planned","vcpus":2,"memory_mib":512,"boot_args":"console=ttyS0",
+        "rootfs":{"kind":"oci","image":"example.com/app:1"},"initrd":{"kind":"remote","url":"https://example.com/initrd","sha256":"0000000000000000000000000000000000000000000000000000000000000000"},
+        "drives":[{"id":"data","asset":{"kind":"remote","url":"https://example.com/data.img","sha256":"0000000000000000000000000000000000000000000000000000000000000000"},"read_only":true}],
+        "web_terminal":{},"metadata":{"job":"review"},
+        "network":{"network":"lan","address":"10.80.0.2","mac":"02:00:00:00:00:02"}
+    });
+    for (mode, expect_program) in [("trusted", "/opt/firecracker"), ("jailed", "/opt/jailer")] {
+        let mut spec: VmSpec = serde_json::from_value(spec.clone()).unwrap();
+        spec.security.mode = serde_json::from_value(json!(mode)).unwrap();
+        spec.network.as_mut().unwrap().address = if mode == "jailed" {
+            "10.80.0.3"
+        } else {
+            "10.80.0.2"
+        }
+        .parse()
+        .unwrap();
+        let row = firemage_queries::insert_vm(
+            &db,
+            &user.id,
+            mode,
+            serde_json::to_string(&spec).unwrap(),
+            format!("{}/{mode}.sock", dir.path().display()),
+        )
+        .await
+        .unwrap();
+        let plan = runtime.launch_plan(&user.id, &row.id).await.unwrap();
+        assert_eq!(plan.command[0], expect_program);
+        let paths: Vec<_> = plan.calls.iter().map(|call| call.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "/machine-config",
+                "/boot-source",
+                "/drives/rootfs",
+                "/drives/seed",
+                "/drives/data",
+                "/vsock",
+                "/network-interfaces/eth0",
+                "/mmds/config",
+                "/mmds"
+            ]
+        );
+        assert!(plan.calls.iter().all(|call| call.method == "PUT"));
+        let boot = &plan.calls[1].body;
+        assert_eq!(boot["boot_args"], "console=ttyS0 firemage.seed=1 init=/firemage-init ip=10.80.0.2::10.80.0.1:255.255.255.0::eth0:off".replace("10.80.0.2", &spec.network.as_ref().unwrap().address.to_string()));
+        let tap = firemage_network::identifiers(&row.id).unwrap().0;
+        assert_eq!(plan.calls[6].body["host_dev_name"], tap);
+        assert_eq!(plan.calls[4].body["is_read_only"], true);
+        assert_eq!(
+            plan.seed
+                .iter()
+                .map(|e| e.path.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "firemage/firemage-guest",
+                "firemage/workload.sh",
+                "firemage/network.sh"
+            ]
+        );
+        if mode == "jailed" {
+            assert!(
+                boot["kernel_image_path"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("/resources/")
+            );
+            assert!(plan.command.contains(&"memory.max=805306368".to_owned()));
+            assert!(
+                plan.command
+                    .contains(&"<reserved on first start>".to_owned())
+            );
+            assert!(
+                plan.command
+                    .ends_with(&["--log-path".to_owned(), "/firecracker.log".into()])
+            );
+        } else {
+            assert_eq!(
+                boot["kernel_image_path"],
+                json!(runtime.directory(&row.id).join("kernel"))
+            );
+            assert!(
+                plan.command.contains(&"--api-sock".to_owned())
+                    && plan.command.contains(&row.socket)
+            );
+        }
+        assert!(
+            !runtime.directory(&row.id).exists(),
+            "resolving must not create VM files"
+        );
+    }
+    assert!(!dir.path().join("jailer").exists() && !dir.path().join("jailer-identities").exists());
+}
+
+#[tokio::test]
+async fn external_socket_plans_have_no_command_and_prepare_applies_the_same_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = firemage_queries::connect("sqlite::memory:").await.unwrap();
+    let user = firemage_queries::add_user(&db, "operator".into(), None, true, None)
+        .await
+        .unwrap();
+    let runtime = runtime(dir.path(), db.clone());
+    let spec = json!({"name":"attached","security":{"mode":"external"},"socket":"/tmp/external.sock","kernel":{"kind":"kernel","name":"kernel"}});
+    let row = firemage_queries::insert_vm(
+        &db,
+        &user.id,
+        "attached",
+        spec.to_string(),
+        "/tmp/external.sock".into(),
+    )
+    .await
+    .unwrap();
+    let plan = runtime.launch_plan(&user.id, &row.id).await.unwrap();
+    assert!(plan.command.is_empty());
+    assert_eq!(plan.calls.len(), 3);
+    assert!(plan.seed.is_empty());
+    let calls = super::firecracker_calls(
+        &serde_json::from_value(spec).unwrap(),
+        &super::PrepareInputs {
+            kernel: "/k".into(),
+            rootfs: "/r".into(),
+            initrd: None,
+            seed: None,
+            drives: Vec::new(),
+            vsock: None,
+            network: None,
+        },
+    );
+    assert_eq!(
+        calls.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(),
+        plan.calls
+            .iter()
+            .map(|c| c.path.as_str())
+            .collect::<Vec<_>>()
+    );
+}

@@ -29,6 +29,9 @@ firemage-config = { path = "../config" }
 libc = "0.2"
 
 firemage-egress-proxy = { path = "../egress-proxy" }
+firemage-netmon = { path = "../netmon" }
+tokio-util = { version = "0.7" }
+tracing.workspace = true
 firemage-secrets = { path = "../secrets" }
 
 tempfile.workspace = true

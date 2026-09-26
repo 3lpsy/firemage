@@ -19,7 +19,7 @@ pub fn TerminalPane(id: String, tabs: Element) -> Element {
         if auth.is_admin() {
             TerminalSession { id, tabs, csrf: auth.csrf() }
         } else {
-            div { class: "serial-toolbar", {tabs} }
+            div { class: "sub-tab-bar", {tabs} }
             p { class: "muted", "Administrator access is required for serial input." }
         }
     }
@@ -41,19 +41,17 @@ fn TerminalSession(id: String, tabs: Element, csrf: String) -> Element {
     let mount_status = status.clone();
     let mount_action = action.clone();
     rsx! {
-        div { class: "serial-toolbar",
+        div { class: "sub-tab-bar",
             {tabs}
             div { class: "serial-actions",
                 span { id: status, class: "serial-connection", role: "status", "Connecting…" }
                 Info { title: "TTY Stream", "Displays guest ttyS0 output and sends keyboard input to its console program. The guest must already provide a shell or getty. Opening this tab connects automatically." }
-            }
-        }
-        div { class: "actions end",
-            CopyButton { source: CopySource::Terminal(container.clone()), label: "Copy TTY stream" }
-            button { id: action, class: "icon-button", r#type: "button",
-                title: "Disconnect TTY stream", "aria-label": "Disconnect TTY stream",
-                span { "data-connection-icon": "connect", hidden: true, Icon { name: "plug" } }
-                span { "data-connection-icon": "disconnect", Icon { name: "unplug" } }
+                CopyButton { source: CopySource::Terminal(container.clone()), label: "Copy TTY stream" }
+                button { id: action, class: "icon-button", r#type: "button",
+                    title: "Disconnect TTY stream", "aria-label": "Disconnect TTY stream",
+                    span { "data-connection-icon": "connect", hidden: true, Icon { name: "plug" } }
+                    span { "data-connection-icon": "disconnect", Icon { name: "unplug" } }
+                }
             }
         }
         div { id: container, class: "guest-terminal", onmounted: move |_| {

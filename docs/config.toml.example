@@ -45,6 +45,14 @@ session_ttl = 86400
 # unix_socket = "/run/firemage/api.sock"
 # unix_socket_mode = "0600"
 
+# Guest egress and network monitoring. See docs/EGRESS.md and docs/MONITORING.md.
+# egress_upstream = { url = "http://proxy.example.com:3128" }
+# network_max_rows = 256000
+# network_pcap_max_bytes = 268435456
+# network_pcap_full = false
+# firecracker_args = []
+# webui_dir = "/usr/share/firemage/webui"
+
 # OIDC requires issuer and client ID together. Supply any secret via
 # FIREMAGE_OIDC_CLIENT_SECRET rather than storing it in this example.
 # oidc_issuer = "https://identity.example.com"

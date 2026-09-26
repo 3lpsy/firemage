@@ -1,12 +1,18 @@
+use super::ImportOptions;
 use crate::Runtime;
 use anyhow::Context;
 use firemage_wire::{
-    Asset, ConfigAttachment, ConfigReference, VmConfigDocument, VmConfigImport, VmConfigPreview,
-    VmSpec,
+    Asset, ConfigAttachment, ConfigReference, VmConfigDocument, VmConfigPreview, VmSpec,
 };
 
 impl Runtime {
-    pub async fn export_vm_config(&self, owner: &str, id: &str) -> anyhow::Result<String> {
+    /// Portable TOML of one VM; `allow_local` keeps `Asset::Local` disks (manifest export).
+    pub async fn export_vm_config(
+        &self,
+        owner: &str,
+        id: &str,
+        allow_local: bool,
+    ) -> anyhow::Result<String> {
         let _vm = self.lock(id).await;
         let _assets = self.lock("file-assets").await;
         let _kernels = self.lock("kernels").await;
@@ -59,26 +65,19 @@ impl Runtime {
             attachments,
             vm: spec,
         };
-        super::validation::ensure_portable(&document)?;
+        document.ensure_portable(allow_local)?;
         Ok(toml::to_string_pretty(&document)?)
     }
 
-    pub async fn resolve_vm_config(
+    /// Resolves aliases to catalog ids and validates the result against this owner's library.
+    pub async fn resolve_vm_document(
         &self,
         owner: &str,
-        input: &VmConfigImport,
+        mut doc: VmConfigDocument,
         existing: Option<&str>,
+        options: ImportOptions,
     ) -> anyhow::Result<(VmSpec, VmConfigPreview)> {
-        anyhow::ensure!(
-            input.toml.len() <= 1024 * 1024,
-            "VM config import exceeds 1 MiB"
-        );
-        let mut doc: VmConfigDocument =
-            toml::from_str(&input.toml).context("invalid portable VM config")?;
-        super::validation::ensure_portable(&doc)?;
-        if let Some(name) = &input.name {
-            doc.vm.name.clone_from(name);
-        }
+        doc.ensure_portable(options.allow_local)?;
         if let Some(id) = existing {
             firemage_queries::vm(&self.db, owner, id).await?;
         }
@@ -128,7 +127,7 @@ impl Runtime {
             let network = firemage_queries::network_by_name(&self.db, owner, &net.network).await?;
             references.push(reference("Network", &network.name));
             net.network = network.id;
-            if existing.is_none() {
+            if existing.is_none() && !options.keep_address {
                 doc.vm.network = Some(
                     self.suggest_network_address(owner, &net.network, None)
                         .await?,

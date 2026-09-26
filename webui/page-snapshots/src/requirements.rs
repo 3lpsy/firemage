@@ -14,7 +14,7 @@ pub fn Requirements(snapshot: Value) -> Element {
     rsx! {
         section { class: "snapshot-requirements",
             h3 { "Restore requirements" }
-            dl { class: "snapshot-facts",
+            dl { class: "key-values",
                 dt { "vCPUs" } dd { r#"{snapshot["vcpus"]}"# }
                 dt { "Memory" } dd { r#"{snapshot["memory_mib"]} MiB"# }
                 dt { "Saved network" } dd { if network.is_null() { "None" } else { r#"{snapshot["network_definition"]["name"].as_str().unwrap_or_else(|| network["network"].as_str().unwrap_or_default())}"# } }

@@ -28,6 +28,7 @@ impl Runtime {
             "pause the VM before saving a snapshot"
         );
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
+        anyhow::ensure!(!spec.kind().is_job(), "snapshots require a Persistent VM");
         anyhow::ensure!(
             spec.security.mode == IsolationMode::Jailed,
             "portable snapshots require a managed jailed VM"

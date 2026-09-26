@@ -120,17 +120,55 @@ fn list(value: &Value, key: &str) -> Value {
             .collect::<Vec<_>>()
     )
 }
+pub fn is_deny(rule: &Value) -> bool {
+    rule["action"] == "deny"
+}
+/// Display form of a rule's destination: `https://*.example.com`, `http(s)://host:8443`.
+pub fn rule_target(rule: &Value) -> String {
+    let scheme = match rule["scheme"].as_str() {
+        Some("http") => "http",
+        Some("https") => "https",
+        _ => "http(s)",
+    };
+    let port = string(rule, "port");
+    let port = if port.is_empty() {
+        port
+    } else {
+        format!(":{port}")
+    };
+    format!("{scheme}://{}{port}", string(rule, "host"))
+}
 fn rule(value: &Value) -> Result<Value, String> {
     let mut rule = value.clone();
     if string(value, "host").trim().is_empty() {
         return Err("Every HTTP rule needs a host.".into());
     }
     rule["host"] = json!(string(value, "host").trim());
-    rule["port"] = json!(port(&string(value, "port"), "Upstream HTTP port")?);
-    rule["methods"] = list(value, "methods");
+    // An empty port means the scheme default; the policy stores no port at all.
+    if string(value, "port").trim().is_empty() {
+        rule.as_object_mut().unwrap().remove("port");
+    } else {
+        rule["port"] = json!(port(&string(value, "port"), "Destination port")?);
+    }
+    rule["action"] = json!(if is_deny(value) { "deny" } else { "allow" });
+    rule["methods"] = json!(
+        string(value, "methods")
+            .split(',')
+            .map(|m| m.trim().to_ascii_uppercase())
+            .filter(|m| !m.is_empty())
+            .collect::<Vec<_>>()
+    );
     rule["allowed_ips"] = list(value, "allowed_ips");
     if !string(value, "path_prefix").starts_with('/') {
         return Err("HTTP path prefixes must start with /.".into());
+    }
+    if is_deny(value) {
+        // Deny rules carry no injection; the draft keeps the rows in case the action flips back.
+        let object = rule.as_object_mut().unwrap();
+        for key in ["_headers", "headers", "signing"] {
+            object.remove(key);
+        }
+        return Ok(rule);
     }
     if let Some(headers) = value["_headers"].as_array() {
         let mut values = serde_json::Map::new();
@@ -176,15 +214,12 @@ fn tunnel(value: &Value) -> Result<Value, String> {
     Ok(tunnel)
 }
 pub fn new_rule() -> Value {
-    json!({"host":"", "port":443, "scheme":"https", "methods":["GET"], "path_prefix":"/", "allowed_ips":[]})
+    json!({"action":"allow", "host":"", "port":"", "scheme":"any", "methods":[], "path_prefix":"/", "allowed_ips":[]})
 }
 pub fn new_tunnel() -> Value {
     json!({"name":"", "listen_port":15432, "target_host":"", "target_port":5432, "allowed_ips":[]})
 }
 
-pub fn openai_rule() -> Value {
-    json!({"host":"api.openai.com","port":443,"scheme":"https","methods":["POST"],"path_prefix":"/v1/","allowed_ips":[],"_headers":[{"name":"Authorization","value":{"secret":"","prefix":"Bearer "}}]})
-}
 fn clean_optional_sources(value: &Value) -> Value {
     let mut value = value.clone();
     for name in ["username", "password", "session_token"] {

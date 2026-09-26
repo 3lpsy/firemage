@@ -127,7 +127,8 @@ def main():
                 def command(*args, extra_env=None):
                     result = subprocess.run([BINARY, *args], env=env | (extra_env or {}), capture_output=True, text=True)
                     assert result.returncode == 0, f"{args}: {result.stderr}"
-                    return json.loads(result.stdout)
+                    # Mutations such as delete succeed silently; only parse JSON when present.
+                    return json.loads(result.stdout) if result.stdout.strip() else None
 
                 assert command("whoami")["username"] == "operator"
                 api = command("apitoken", "create", "integration", "--expires-at", str(int(time.time()) + 3600))
@@ -138,7 +139,7 @@ def main():
                 assert invalid.returncode != 0, "deleted API token still worked"
                 spec = directory / "vm.toml"
                 spec.write_text('name = "offline"\n')
-                vm = command("vm", "create", str(spec))
+                vm = command("vm", "create", "--file", str(spec))
                 assert vm["spec"]["network"] is None
                 command("vm", "delete", vm["id"])
                 assert command("vm", "list") == []

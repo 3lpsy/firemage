@@ -104,3 +104,63 @@ fn invalid_policy_cannot_override_transport_or_embed_signing_keys() {
     };
     assert!(crate::validate(&BTreeMap::new(), Some(&config)).is_err());
 }
+
+#[tokio::test]
+async fn written_headers_names_every_inserted_header_and_all_are_sensitive() {
+    let hmac = SigningConfig::HmacSha256 {
+        key: ValueSource::Secret {
+            secret: "key".into(),
+            prefix: String::new(),
+        },
+        header: "x-signature".into(),
+        prefix: "sig=".into(),
+    };
+    let aws = SigningConfig::AwsSigv4 {
+        region: "us-east-1".into(),
+        service: "s3".into(),
+        access_key: ValueSource::Secret {
+            secret: "key".into(),
+            prefix: String::new(),
+        },
+        secret_key: ValueSource::Secret {
+            secret: "aws".into(),
+            prefix: String::new(),
+        },
+        session_token: Some(ValueSource::Secret {
+            secret: "key".into(),
+            prefix: String::new(),
+        }),
+    };
+    let injections = BTreeMap::from([("X-Api-Key".to_owned(), ValueSource::Literal("k".into()))]);
+    for signing in [None, Some(&hmac), Some(&aws)] {
+        let mut headers = http::HeaderMap::new();
+        headers.insert("x-trace", "keep".parse().unwrap());
+        apply(
+            &Secrets,
+            &injections,
+            signing,
+            "GET",
+            "https://example.com/allowed?limit=1",
+            &mut headers,
+            b"",
+        )
+        .await
+        .unwrap();
+        let expected = written_headers(signing);
+        for (name, value) in &headers {
+            if name == "x-trace" {
+                assert!(!value.is_sensitive());
+                continue;
+            }
+            assert!(value.is_sensitive(), "{name} must be sensitive");
+            assert!(
+                name == "x-api-key" || expected.contains(name),
+                "{name} is not in written_headers"
+            );
+        }
+        for name in &expected {
+            assert!(headers.contains_key(name), "{name} was not written");
+        }
+    }
+    assert!(written_headers(None).is_empty());
+}

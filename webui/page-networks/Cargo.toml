@@ -8,6 +8,7 @@ publish = false
 dioxus = { workspace = true }
 ipnet = { workspace = true }
 serde_json = { workspace = true }
+js-sys = "0.3"
 firemage-webui-provider-api = { path = "../provider-api" }
 firemage-webui-provider-auth = { path = "../provider-auth" }
 firemage-webui-component-controls = { path = "../component-controls" }

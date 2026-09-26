@@ -46,14 +46,18 @@ impl Default for BrowserState {
     }
 }
 
-pub async fn load(id: String, inode: u64, mut state: Signal<BrowserState>) {
+/// `scope` is an empty string or `&run=<id>` appended to every directory request.
+pub async fn load(id: String, scope: String, inode: u64, mut state: Signal<BrowserState>) {
     if state.peek().loading.contains(&inode) || state.peek().directories.contains_key(&inode) {
         return;
     }
     state.write().loading.insert(inode);
-    let result = get(&format!("/v1/vms/{}/directory?inode={inode}", encode(&id)))
-        .await
-        .and_then(|value| serde_json::from_value::<Directory>(value).map_err(|e| e.to_string()));
+    let result = get(&format!(
+        "/v1/vms/{}/directory?inode={inode}{scope}",
+        encode(&id)
+    ))
+    .await
+    .and_then(|value| serde_json::from_value::<Directory>(value).map_err(|e| e.to_string()));
     let mut current = state.write();
     current.loading.remove(&inode);
     match result {

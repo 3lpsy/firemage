@@ -1,5 +1,5 @@
 use crate::Runtime;
-use firemage_wire::{NetworkAttachment, VmSpec};
+use firemage_wire::{MonitoringSpec, NetworkAttachment, VmSpec};
 
 impl Runtime {
     pub(crate) async fn normalize_network(
@@ -15,10 +15,13 @@ impl Runtime {
         Ok(())
     }
 
+    /// Creates the TAP, filters and egress registration; `monitoring` is the effective
+    /// setting of this boot and starts a capture whose failure fails the start.
     pub(crate) async fn network_tap(
         &self,
         row: &firemage_orm::vms::Model,
         net: &NetworkAttachment,
+        monitoring: &MonitoringSpec,
     ) -> anyhow::Result<String> {
         let _guard = self.lock("networks").await;
         let definition = firemage_queries::network(&self.db, &row.owner_id, &net.network).await?;
@@ -45,11 +48,41 @@ impl Runtime {
         } else {
             None
         };
-        let tap = firemage_network::create_with_owner(&row.id, &network, net, &ports, uid).await?;
+        let plan = (!monitoring.is_off()).then(|| self.plan_monitor());
+        let tap = firemage_network::create_monitored(
+            &row.id,
+            &network,
+            net,
+            &ports,
+            uid,
+            plan.as_ref().map(|plan| plan.rules),
+        )
+        .await?;
         if let Err(error) = self.register_egress(row, &spec, &network).await {
             let _ = firemage_network::remove(&row.id).await;
             return Err(error);
         }
+        if let Some(plan) = plan {
+            let run = self.capture_run(row, &spec).await?;
+            let listeners = listeners(&network, &ports);
+            if let Err(error) = self
+                .start_capture(row, net, monitoring, plan, run, listeners)
+                .await
+            {
+                self.unregister_egress(&row.id).await;
+                let _ = firemage_network::remove(&row.id).await;
+                return Err(error);
+            }
+        }
         Ok(tap)
     }
+}
+
+/// Gateway endpoints of the VM's proxy and tunnel listeners, for the `proxied` flow verdict.
+pub(crate) fn listeners(
+    network: &firemage_wire::NetworkSpec,
+    ports: &[u16],
+) -> Vec<(std::net::IpAddr, u16)> {
+    let gateway = std::net::IpAddr::from(network.gateway);
+    ports.iter().map(|port| (gateway, *port)).collect()
 }

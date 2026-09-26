@@ -1,5 +1,5 @@
 use crate::Runtime;
-use firemage_wire::{BootFile, EnvironmentValue, FileEncoding, VmSpec};
+use firemage_wire::{BootFile, EnvironmentValue, FileEncoding, SeedEntry, VmSpec};
 
 impl Runtime {
     pub(crate) async fn seed_files(
@@ -13,10 +13,13 @@ impl Runtime {
         }
         files.extend(self.attachment_files(owner, spec).await?);
         files.extend(self.secret_attachment_files(owner, spec).await?);
-        if let Some(workload) = &spec.workload {
+        if spec.is_managed_oci() {
             files.push(file(
                 "firemage/workload.sh",
-                crate::workload::script(workload),
+                crate::workload::script(
+                    spec.kind(),
+                    spec.workload.as_ref().and_then(|w| w.command.as_deref()),
+                ),
             ));
         }
         let mut values = std::collections::BTreeMap::new();
@@ -74,6 +77,66 @@ impl Runtime {
         }
         Ok(files)
     }
+}
+/// Seed disk manifest in write order without contents; mirrors `seed_files` and is
+/// checked against it in tests. Assets and secrets appear by reference only.
+pub(crate) fn manifest(spec: &VmSpec, restricted: bool) -> Vec<SeedEntry> {
+    let entry = |path: String, destination: Option<String>, mode: u32, source: String| SeedEntry {
+        path,
+        destination,
+        mode,
+        source,
+    };
+    let generated = |path: &str| entry(path.into(), None, 0o600, "generated".into());
+    let mut entries: Vec<SeedEntry> = spec
+        .files
+        .iter()
+        .map(|file| {
+            entry(
+                file.path.clone(),
+                file.destination.clone(),
+                file.mode,
+                "inline".into(),
+            )
+        })
+        .collect();
+    if spec.web_terminal.is_some() {
+        entries.push(entry(
+            "firemage/firemage-guest".into(),
+            None,
+            0o700,
+            "guest helper".into(),
+        ));
+    }
+    for (index, attachment) in spec.attachments.iter().enumerate() {
+        entries.push(entry(
+            format!("firemage/attachments/{index}-{}", attachment.asset_id),
+            Some(attachment.destination.clone()),
+            attachment.mode,
+            format!("asset {}", attachment.asset_id),
+        ));
+    }
+    for (index, attachment) in spec.secret_attachments.iter().enumerate() {
+        entries.push(entry(
+            format!("firemage/secrets/{index}"),
+            Some(attachment.destination.clone()),
+            attachment.mode,
+            format!("secret {}", attachment.secret),
+        ));
+    }
+    if spec.is_managed_oci() {
+        entries.push(generated("firemage/workload.sh"));
+    }
+    if spec.network.is_some() {
+        entries.push(generated("firemage/network.sh"));
+        if restricted {
+            entries.push(generated("firemage/ca.pem"));
+        }
+    }
+    if !spec.environment.is_empty() || (spec.network.is_some() && restricted) {
+        entries.push(generated("firemage/environment.sh"));
+    }
+    entries
 }
 fn file(path: &str, content: String) -> BootFile {
     BootFile {

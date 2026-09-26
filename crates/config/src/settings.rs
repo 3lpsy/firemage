@@ -39,6 +39,15 @@ pub struct Server {
     pub allow_unrestricted_raw_api: Option<bool>,
     #[arg(long, env = "FIREMAGE_EGRESS_UPSTREAM", value_parser = parse_upstream)]
     pub egress_upstream: Option<firemage_egress_policy::UpstreamProxy>,
+    /// Network monitoring rows kept per run or Persistent VM before only totals continue.
+    #[arg(long, env = "FIREMAGE_NETWORK_MAX_ROWS")]
+    pub network_max_rows: Option<u64>,
+    /// Total pcap bytes kept per run or Persistent VM (two-file ring).
+    #[arg(long, env = "FIREMAGE_NETWORK_PCAP_MAX_BYTES")]
+    pub network_pcap_max_bytes: Option<u64>,
+    /// Keep full frame payload in pcap files instead of the first 128 bytes.
+    #[arg(long, env = "FIREMAGE_NETWORK_PCAP_FULL", num_args = 0..=1, default_missing_value = "true")]
+    pub network_pcap_full: Option<bool>,
     #[arg(long, env = "FIREMAGE_PUBLIC_URL")]
     pub public_url: Option<String>,
     #[arg(long, env = "FIREMAGE_OIDC_CLIENT_SECRET", hide_env_values = true)]
@@ -66,7 +75,7 @@ pub struct Server {
     pub unix_socket_gid: Option<u32>,
     #[arg(long, env = "FIREMAGE_DATABASE")]
     pub database: Option<String>,
-    #[arg(long, env = "FIREMAGE_DATA_DIR")]
+    #[arg(short = 'd', long, env = "FIREMAGE_DATA_DIR")]
     pub data_dir: Option<PathBuf>,
     #[arg(long, env = "FIREMAGE_FIRECRACKER")]
     pub firecracker: Option<PathBuf>,
@@ -109,6 +118,9 @@ impl Server {
                 .allow_unrestricted_raw_api
                 .or(file.allow_unrestricted_raw_api),
             egress_upstream: self.egress_upstream.or(file.egress_upstream),
+            network_max_rows: self.network_max_rows.or(file.network_max_rows),
+            network_pcap_max_bytes: self.network_pcap_max_bytes.or(file.network_pcap_max_bytes),
+            network_pcap_full: self.network_pcap_full.or(file.network_pcap_full),
             public_url: self.public_url.or(file.public_url),
             oidc_client_secret: self.oidc_client_secret.or(file.oidc_client_secret),
             oidc_ca_cert: self.oidc_ca_cert.or(file.oidc_ca_cert),
@@ -130,6 +142,25 @@ impl Server {
     }
     pub fn asset_max_bytes(&self) -> u64 {
         self.asset_max_bytes.unwrap_or(1024 * 1024 * 1024)
+    }
+    pub fn network_max_rows(&self) -> u64 {
+        self.network_max_rows.unwrap_or(256_000)
+    }
+    pub fn network_pcap_max_bytes(&self) -> u64 {
+        self.network_pcap_max_bytes.unwrap_or(256 * 1024 * 1024)
+    }
+    pub fn network_pcap_full(&self) -> bool {
+        self.network_pcap_full == Some(true)
+    }
+    /// Settings that keep a `direct` data directory self-contained: the kernel and asset
+    /// directories are the only defaults that otherwise point outside `dir`.
+    pub fn direct_defaults(dir: &std::path::Path) -> Self {
+        Self {
+            data_dir: Some(dir.to_path_buf()),
+            kernel_dir: Some(dir.join("kernels")),
+            asset_dir: Some(dir.join("assets/files")),
+            ..Default::default()
+        }
     }
     /// Reserve 128 MiB for inline files and generated guest configuration.
     pub fn seed_max_bytes(&self) -> u64 {
@@ -170,13 +201,27 @@ impl Server {
 pub struct Client {
     #[arg(long, env = "FIREMAGE_PASSWORD_STDIN", global = true, num_args = 0..=1, default_missing_value = "true")]
     pub password_stdin: Option<bool>,
-    #[arg(long, env = "FIREMAGE_USERNAME", global = true)]
+    /// Its id differs from the flag: subcommands have their own `username` arguments.
+    #[arg(
+        id = "login_username",
+        long = "username",
+        value_name = "USERNAME",
+        env = "FIREMAGE_USERNAME",
+        global = true
+    )]
     pub username: Option<String>,
     #[arg(long, env = "FIREMAGE_OIDC", global = true, num_args = 0..=1, default_missing_value = "true")]
     pub oidc: Option<bool>,
     #[arg(long, env = "FIREMAGE_CA_CERT", global = true)]
     pub ca_cert: Option<PathBuf>,
-    #[arg(long, env = "FIREMAGE_URL", global = true)]
+    /// Its id differs from the flag: subcommands have their own `url` arguments.
+    #[arg(
+        id = "server_url",
+        long = "url",
+        value_name = "URL",
+        env = "FIREMAGE_URL",
+        global = true
+    )]
     pub url: Option<String>,
     #[arg(long, env = "FIREMAGE_CLIENT_SOCKET", global = true)]
     pub client_socket: Option<PathBuf>,

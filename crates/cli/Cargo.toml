@@ -15,14 +15,23 @@ clap.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 toml.workspace = true
+ipnet.workspace = true
 tokio.workspace = true
 rpassword.workspace = true
 tracing-subscriber.workspace = true
 reqwest.workspace = true
+libc.workspace = true
 firemage-wire = { path = "../wire" }
 firemage-config = { path = "../config" }
 firemage-queries = { path = "../queries" }
 firemage-auth = { path = "../auth" }
 firemage-server = { path = "../server" }
 firemage-client = { path = "../client" }
+firemage-runtime = { path = "../runtime" }
+firemage-engine = { path = "../engine" }
+firemage-manifest = { path = "../manifest" }
+firemage-kernels = { path = "../kernels" }
 base64 = "0.22"
+
+[dev-dependencies]
+tempfile.workspace = true

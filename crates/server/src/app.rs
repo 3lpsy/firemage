@@ -67,7 +67,14 @@ pub fn router(app: App) -> Router {
             "/v1/assets/{id}",
             axum::routing::put(crate::file_assets::alias).delete(crate::file_assets::delete),
         )
-        .route("/v1/assets/{id}/content", get(crate::file_assets::content))
+        .route(
+            "/v1/assets/{id}/content",
+            get(crate::file_assets::content)
+                .put(crate::file_assets::replace)
+                .layer(DefaultBodyLimit::max(
+                    app.runtime.config.asset_max_bytes() as usize
+                )),
+        )
         .route("/v1/kernels", get(crate::kernels::list))
         .route("/v1/kernels/import", post(crate::kernels::import))
         .route(
@@ -152,6 +159,38 @@ pub fn router(app: App) -> Router {
             get(crate::guest_files::download),
         )
         .route("/v1/vms/{id}/logs", get(crate::logs::read))
+        .route("/v1/vms/{id}/runs", get(crate::runs::list))
+        .route("/v1/vms/{id}/runs/delete", post(crate::runs::delete_many))
+        .route(
+            "/v1/vms/{id}/runs/{run}",
+            get(crate::runs::get).delete(crate::runs::delete),
+        )
+        .route("/v1/vms/{id}/network", get(crate::network_monitor::list))
+        .route(
+            "/v1/vms/{id}/network/summary",
+            get(crate::network_monitor::summary),
+        )
+        .route(
+            "/v1/vms/{id}/network/clear",
+            post(crate::network_monitor::clear),
+        )
+        .route(
+            "/v1/vms/{id}/network/export",
+            get(crate::network_monitor::export),
+        )
+        .route(
+            "/v1/vms/{id}/network/pcap",
+            get(crate::network_monitor::pcap),
+        )
+        .route(
+            "/v1/network-events/clear",
+            post(crate::network_monitor::clear_all),
+        )
+        .route(
+            "/v1/networks/{name}/traffic",
+            get(crate::network_monitor::traffic),
+        )
+        .route("/v1/vms/{id}/launch-plan", get(crate::launch_plan::read))
         .route(
             "/v1/vms/{id}/terminal",
             get(crate::terminal::status)
@@ -175,7 +214,9 @@ pub fn router(app: App) -> Router {
         )
         .route(
             "/v1/networks/{name}",
-            axum::routing::delete(resources::delete_network).put(resources::update_network),
+            get(resources::get_network)
+                .delete(resources::delete_network)
+                .put(resources::update_network),
         )
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .layer(axum::middleware::map_response(crate::error::json_errors))
@@ -190,52 +231,22 @@ pub async fn serve(config: firemage_config::Server) -> anyhow::Result<()> {
     serve_managed(config.clone(), None, config).await
 }
 pub async fn serve_managed(
-    mut config: firemage_config::Server,
+    config: firemage_config::Server,
     path: Option<std::path::PathBuf>,
     overrides: firemage_config::Server,
 ) -> anyhow::Result<()> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    config.validate()?;
     let management = Arc::new(firemage_config::ManagedConfig::new(
         path,
         overrides,
         config.clone(),
     ));
-    tokio::fs::create_dir_all(config.data_dir()).await?;
-    config.data_dir = Some(tokio::fs::canonicalize(config.data_dir()).await?);
-    use std::os::unix::fs::PermissionsExt;
-    tokio::fs::set_permissions(config.data_dir(), std::fs::Permissions::from_mode(0o700)).await?;
-    use std::os::unix::fs::OpenOptionsExt;
-    let server_lock = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(config.data_dir().join("server.lock"))?;
-    server_lock
-        .try_lock()
-        .map_err(|_| anyhow::anyhow!("another Firemage server is using this data directory"))?;
-    let db = firemage_queries::connect(&config.database()).await?;
-    let runtime = firemage_runtime::Runtime::new(db, config.clone());
-    runtime.migrate_egress_catalog().await?;
-    runtime.recover_egress().await?;
-    let mut state = App::new(runtime.clone())?;
+    let engine = firemage_engine::Engine::open(config).await?;
+    engine.recover_egress().await?;
+    let mut state = App::new(engine.runtime.clone())?;
     state.management = management;
     let app = router(state);
-    tokio::spawn(async move {
-        loop {
-            if let Ok(rows) = firemage_queries::vms(&runtime.db, None).await {
-                for row in rows {
-                    let _guard = runtime.lock(&row.id).await;
-                    if let Ok(current) =
-                        firemage_queries::vm(&runtime.db, &row.owner_id, &row.id).await
-                    {
-                        let _ = runtime.refresh(current).await;
-                    }
-                }
-            }
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-        }
-    });
+    let _refresh = engine.spawn_refresh_loop(std::time::Duration::from_secs(5));
+    let config = engine.config().clone();
     crate::ensure!(
         config.tls_cert.is_some() == config.tls_key.is_some(),
         "tls-cert and tls-key must be set together"
@@ -245,7 +256,7 @@ pub async fn serve_managed(
             crate::socket::bind(path, config.unix_socket_mode()?, config.unix_socket_gid).await?;
         let (listener, _socket_guard) = socket;
         axum::serve(listener, app)
-            .with_graceful_shutdown(shutdown())
+            .with_graceful_shutdown(firemage_engine::shutdown_signal())
             .await?;
     } else {
         let address = config
@@ -258,7 +269,7 @@ pub async fn serve_managed(
             let handle = axum_server::Handle::new();
             let stop = handle.clone();
             tokio::spawn(async move {
-                shutdown().await;
+                firemage_engine::shutdown_signal().await;
                 stop.graceful_shutdown(Some(std::time::Duration::from_secs(10)));
             });
             axum_server::bind_rustls(address, tls)
@@ -271,14 +282,9 @@ pub async fn serve_managed(
                 "public listeners require TLS; bind loopback behind a reverse proxy"
             );
             axum::serve(tokio::net::TcpListener::bind(address).await?, app)
-                .with_graceful_shutdown(shutdown())
+                .with_graceful_shutdown(firemage_engine::shutdown_signal())
                 .await?;
         }
     }
     Ok(())
-}
-async fn shutdown() {
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .expect("signal handler");
-    tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term.recv() => {} }
 }

@@ -946,6 +946,12 @@ dependencies = [
 
 [[package]]
 name = "convert_case"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6245d59a3e82a7fc217c5828a6692dbc6dfb63a0c8c90495621f7b9d79704a0e"
+
+[[package]]
+name = "convert_case"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "baaaa0ecca5b51987b9423ccdc971514dd8b0bb7b4060b983d3664dad3f1f89f"
@@ -1255,6 +1261,19 @@ dependencies = [
 
 [[package]]
 name = "derive_more"
+version = "0.99.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6edb4b64a43d977b8e99788fe3a04d483834fba1215a7e02caa415b626497f7f"
+dependencies = [
+ "convert_case 0.4.0",
+ "proc-macro2",
+ "quote",
+ "rustc_version",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "derive_more"
 version = "2.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d751e9e49156b02b44f9c1815bcb94b984cdcc4396ecc32521c739452808b134"
@@ -1480,7 +1499,7 @@ dependencies = [
  "const-str",
  "const_format",
  "content_disposition",
- "derive_more",
+ "derive_more 2.1.1",
  "dioxus-asset-resolver",
  "dioxus-cli-config",
  "dioxus-core",
@@ -1893,6 +1912,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "etherparse"
+version = "0.21.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "17304d06addb3283cdc4bd528e42dd95e73c8ee2d6492ffce415e93660885449"
+dependencies = [
+ "arrayvec",
+]
+
+[[package]]
 name = "euclid"
 version = "0.22.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1935,7 +1963,7 @@ checksum = "d45db016d36b838f563236e9193d0ee6ce38f3f68b6c94e914b4929c96bbb890"
 
 [[package]]
 name = "firemage"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1943,14 +1971,21 @@ dependencies = [
  "firemage-auth",
  "firemage-client",
  "firemage-config",
+ "firemage-engine",
+ "firemage-kernels",
+ "firemage-manifest",
  "firemage-queries",
+ "firemage-runtime",
  "firemage-server",
  "firemage-tests-infra",
  "firemage-wire",
+ "ipnet",
+ "libc",
  "reqwest 0.12.28",
  "rpassword",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "toml",
  "tracing-subscriber",
@@ -1958,7 +1993,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-assets"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1975,7 +2010,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-auth"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "argon2",
@@ -1988,7 +2023,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-catalog-files"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "hex",
@@ -2001,7 +2036,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-client"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "reqwest 0.12.28",
@@ -2012,7 +2047,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-config"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "clap",
@@ -2027,18 +2062,19 @@ dependencies = [
 
 [[package]]
 name = "firemage-egress-policy"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "firemage-request-signing",
  "ipnet",
  "serde",
+ "serde_json",
  "url",
 ]
 
 [[package]]
 name = "firemage-egress-proxy"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2046,6 +2082,7 @@ dependencies = [
  "bytes",
  "firemage-egress-policy",
  "firemage-request-signing",
+ "firemage-wire",
  "hex",
  "http-body-util",
  "hyper",
@@ -2054,6 +2091,7 @@ dependencies = [
  "rcgen 0.13.2",
  "reqwest 0.12.28",
  "rustls-pemfile",
+ "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "tokio",
@@ -2065,8 +2103,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "firemage-engine"
+version = "0.16.8"
+dependencies = [
+ "anyhow",
+ "firemage-config",
+ "firemage-netmon",
+ "firemage-queries",
+ "firemage-runtime",
+ "firemage-wire",
+ "libc",
+ "rustls",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "firemage-firecracker"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "axum",
@@ -2078,7 +2133,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-guest"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "firemage-guest-protocol",
  "libc",
@@ -2087,11 +2142,11 @@ dependencies = [
 
 [[package]]
 name = "firemage-guest-bundle"
-version = "0.13.0"
+version = "0.16.8"
 
 [[package]]
 name = "firemage-guest-protocol"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -2100,7 +2155,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-kernels"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "firemage-catalog-files",
@@ -2111,16 +2166,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "firemage-manifest"
+version = "0.16.8"
+dependencies = [
+ "anyhow",
+ "firemage-wire",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "url",
+]
+
+[[package]]
 name = "firemage-migrations"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "sea-orm-migration",
  "serde_json",
 ]
 
 [[package]]
+name = "firemage-netmon"
+version = "0.16.8"
+dependencies = [
+ "anyhow",
+ "etherparse",
+ "firemage-wire",
+ "libc",
+ "netlink-packet-core",
+ "netlink-packet-netfilter",
+ "netlink-sys",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "firemage-network"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "firemage-wire",
@@ -2131,7 +2215,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-oci"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "axum",
@@ -2157,14 +2241,14 @@ dependencies = [
 
 [[package]]
 name = "firemage-orm"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "sea-orm",
 ]
 
 [[package]]
 name = "firemage-queries"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "firemage-migrations",
@@ -2178,7 +2262,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-request-signing"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2196,7 +2280,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-runtime"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "axum",
@@ -2210,6 +2294,7 @@ dependencies = [
  "firemage-guest-bundle",
  "firemage-guest-protocol",
  "firemage-kernels",
+ "firemage-netmon",
  "firemage-network",
  "firemage-orm",
  "firemage-queries",
@@ -2222,13 +2307,15 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "tokio-util",
  "toml",
+ "tracing",
  "uuid",
 ]
 
 [[package]]
 name = "firemage-secrets"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2246,7 +2333,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-server"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "axum",
@@ -2254,7 +2341,7 @@ dependencies = [
  "base64 0.22.1",
  "firemage-auth",
  "firemage-config",
- "firemage-firecracker",
+ "firemage-engine",
  "firemage-guest-protocol",
  "firemage-kernels",
  "firemage-orm",
@@ -2266,12 +2353,12 @@ dependencies = [
  "jsonwebtoken",
  "libc",
  "reqwest 0.12.28",
- "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "tokio-stream",
  "tokio-util",
  "tower",
  "tracing",
@@ -2279,7 +2366,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-snapshots"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "firemage-wire",
@@ -2293,7 +2380,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-tests-infra"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "clap",
@@ -2303,7 +2390,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-app"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2329,7 +2416,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-component-controls"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "js-sys",
@@ -2341,7 +2428,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-component-value-source"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2352,7 +2439,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-e2e"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "axum",
@@ -2377,7 +2464,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-page-activity"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2387,7 +2474,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-page-assets"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2399,7 +2486,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-page-config"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2410,7 +2497,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-page-host"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2420,7 +2507,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-page-kernels"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2431,7 +2518,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-page-login"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2441,19 +2528,20 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-page-networks"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
  "firemage-webui-provider-api",
  "firemage-webui-provider-auth",
  "ipnet",
+ "js-sys",
  "serde_json",
 ]
 
 [[package]]
 name = "firemage-webui-page-secrets"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2464,7 +2552,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-page-snapshots"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2479,7 +2567,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-page-tokens"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2491,7 +2579,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-page-users"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2502,7 +2590,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-page-vms"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2518,7 +2606,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-provider-api"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "gloo-net",
@@ -2530,7 +2618,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-provider-auth"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-provider-api",
@@ -2540,7 +2628,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-routes"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "serde_json",
@@ -2550,7 +2638,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-view-asset-attachments"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2561,7 +2649,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-view-boot"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "base64 0.22.1",
  "dioxus",
@@ -2575,7 +2663,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-view-egress"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2591,7 +2679,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-view-environment"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2603,7 +2691,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-view-guest-files"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2613,8 +2701,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "firemage-webui-view-run-start"
+version = "0.16.8"
+dependencies = [
+ "dioxus",
+ "firemage-webui-component-controls",
+ "firemage-webui-component-value-source",
+ "firemage-webui-provider-api",
+ "firemage-webui-provider-auth",
+ "firemage-wire",
+ "serde_json",
+]
+
+[[package]]
 name = "firemage-webui-view-security"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2626,7 +2727,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-view-serial"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2635,11 +2736,12 @@ dependencies = [
  "gloo-timers",
  "serde_json",
  "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
 name = "firemage-webui-view-vm-detail"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2651,16 +2753,20 @@ dependencies = [
  "firemage-webui-view-egress",
  "firemage-webui-view-environment",
  "firemage-webui-view-guest-files",
+ "firemage-webui-view-run-start",
  "firemage-webui-view-security",
  "firemage-webui-view-serial",
+ "firemage-webui-view-vm-network",
+ "firemage-webui-view-vm-runs",
  "firemage-webui-view-vm-transfer",
  "firemage-webui-view-web-shell",
+ "gloo-timers",
  "serde_json",
 ]
 
 [[package]]
 name = "firemage-webui-view-vm-editor"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2679,8 +2785,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "firemage-webui-view-vm-network"
+version = "0.16.8"
+dependencies = [
+ "dioxus",
+ "firemage-webui-component-controls",
+ "firemage-webui-provider-api",
+ "firemage-webui-provider-auth",
+ "firemage-webui-routes",
+ "gloo-timers",
+ "js-sys",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "firemage-webui-view-vm-runs"
+version = "0.16.8"
+dependencies = [
+ "dioxus",
+ "firemage-webui-component-controls",
+ "firemage-webui-provider-api",
+ "firemage-webui-provider-auth",
+ "firemage-webui-routes",
+ "gloo-timers",
+ "serde_json",
+ "web-sys",
+]
+
+[[package]]
 name = "firemage-webui-view-vm-transfer"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2691,7 +2826,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-view-web-shell"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -2703,7 +2838,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-wire"
-version = "0.13.0"
+version = "0.16.8"
 dependencies = [
  "anyhow",
  "firemage-egress-policy",
@@ -3942,6 +4077,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "netlink-packet-core"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d6e2daf9a8c2e21302714706860a0e6be02e03d17294ecc66b354ea7d4059dd"
+
+[[package]]
+name = "netlink-packet-netfilter"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c185c39f3e48167a2eec4f73138b0f24066d9300016e7df9fbb513ae85f706ed"
+dependencies = [
+ "bitflags",
+ "derive_more 0.99.20",
+ "libc",
+ "netlink-packet-core",
+ "zerocopy",
+]
+
+[[package]]
+name = "netlink-sys"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c99d38e00b420df49e940fe0826e667c3dad82ac68eb4c2bbf754c1c14a83a10"
+dependencies = [
+ "bytes",
+ "libc",
+ "log",
+]
+
+[[package]]
 name = "nix"
 version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5011,7 +5176,7 @@ dependencies = [
  "async-trait",
  "bigdecimal",
  "chrono",
- "derive_more",
+ "derive_more 2.1.1",
  "futures-util",
  "log",
  "mac_address",

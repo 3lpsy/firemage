@@ -9,6 +9,7 @@ pub fn ShellEditor(
     mut value: Signal<String>,
     #[props(default = 12)] rows: u32,
     #[props(default)] disabled: bool,
+    #[props(default = true)] show_label: bool,
 ) -> Element {
     let mut scroll = use_signal(|| (0, 0));
     let source = value();
@@ -17,9 +18,9 @@ pub fn ShellEditor(
     rsx! {
         style { {include_str!("style.css")} }
         label { class: "field", r#for: "{id}",
-            span { "{label}" }
+            if show_label { span { "{label}" } }
             div { class: "shell-editor",
-                pre { class: "shell-editor-paint", "aria-hidden": "true",
+                pre { class: "shell-editor-paint shell-syntax", "aria-hidden": "true",
                     code { style: "transform:translate({-scroll().0}px, {-scroll().1}px)",
                         for token in tokens {
                             span { class: token.class, "{token.text}" }
@@ -29,6 +30,7 @@ pub fn ShellEditor(
                 }
                 textarea {
                     class: "code-editor shell-editor-input", id: "{id}", rows, disabled,
+                    "aria-label": label,
                     spellcheck: "false", autocapitalize: "off", autocomplete: "off", wrap: "off",
                     value: source.clone(),
                     oninput: move |event| value.set(event.value()),

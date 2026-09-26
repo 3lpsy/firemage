@@ -14,9 +14,10 @@ use serde::Deserialize;
 pub struct DirectoryQuery {
     #[serde(default = "root_inode")]
     inode: u32,
+    run: Option<String>,
 }
 fn root_inode() -> u32 {
-    2
+    firemage_wire::GUEST_ROOT_INODE
 }
 
 #[derive(Deserialize)]
@@ -25,6 +26,7 @@ pub struct DownloadQuery {
     inode: u32,
     #[serde(default)]
     filename: String,
+    run: Option<String>,
 }
 
 pub async fn directory(
@@ -38,7 +40,12 @@ pub async fn directory(
         .owner_id;
     Ok(Json(
         app.runtime
-            .guest_directory(&owner, &id, query.inode)
+            .guest_directory(
+                &owner,
+                &id,
+                query.inode,
+                crate::runs::run_param(&query.run)?,
+            )
             .await?,
     ))
 }
@@ -53,7 +60,15 @@ pub async fn download(
         .await?
         .owner_id;
     let disposition = disposition(&query.filename, query.inode)?;
-    let (file, size) = app.runtime.guest_download(&owner, &id, query.inode).await?;
+    let (file, size) = app
+        .runtime
+        .guest_download(
+            &owner,
+            &id,
+            query.inode,
+            crate::runs::run_param(&query.run)?,
+        )
+        .await?;
     Ok((
         [
             (header::CONTENT_TYPE, "application/octet-stream".to_owned()),

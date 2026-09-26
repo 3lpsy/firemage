@@ -25,6 +25,8 @@ rustls-pemfile = "2"
 tokio-util = { version = "0.7", features = ["rt"] }
 
 firemage-request-signing = { path = "../request-signing" }
+firemage-wire = { path = "../wire" }
+serde_json.workspace = true
 
 [dev-dependencies]
 reqwest.workspace = true

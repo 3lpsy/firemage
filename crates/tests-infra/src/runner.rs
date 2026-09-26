@@ -13,6 +13,7 @@ pub enum Suite {
     Cli,
     Firecracker,
     Vm,
+    Direct,
 }
 
 #[derive(Args, Debug)]
@@ -76,6 +77,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
         Suite::Cli => &[("test-cli.py", false)],
         Suite::Firecracker => &[("test-firecracker.py", true)],
         Suite::Vm => &[("test-vm.py", true)],
+        Suite::Direct => &[("test-direct.py", true)],
     };
     let mut report = crate::report::Report::new(&results)?;
     for (script, privileged) in cases {

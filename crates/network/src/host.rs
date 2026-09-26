@@ -54,8 +54,19 @@ pub async fn create_with_owner(
     ports: &[u16],
     uid: Option<u32>,
 ) -> anyhow::Result<String> {
+    create_monitored(id, spec, attachment, ports, uid, None).await
+}
+/// TAP plus filters; `monitor` installs counters and nflog rules from the first packet on.
+pub async fn create_monitored(
+    id: &str,
+    spec: &NetworkSpec,
+    attachment: &NetworkAttachment,
+    ports: &[u16],
+    uid: Option<u32>,
+    monitor: Option<crate::MonitorRules>,
+) -> anyhow::Result<String> {
     let (tap, table) = identifiers(id)?;
-    let rules = crate::rules_with_ports(&tap, &table, spec, attachment, ports)?;
+    let rules = crate::rules_monitored(&tap, &table, spec, attachment, ports, monitor)?;
     if let firemage_wire::NetworkPolicy::HostOnly { address } = spec.policy
         && address != spec.gateway
     {

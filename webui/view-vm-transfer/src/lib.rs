@@ -28,7 +28,7 @@ pub fn Configuration(vm: Value, onchanged: EventHandler<()>) -> Element {
     rsx! {
         div { class: "heading compact vm-tab-heading",
             h3 { "Configuration" }
-            div { class: "actions wrap",
+            div { class: "actions",
                 if auth.is_admin() {
                     button { disabled: !editable, onclick: move |_| importing.set(true), Icon { name: "import", size: 16 } "Import" }
                 }
@@ -36,11 +36,13 @@ pub fn Configuration(vm: Value, onchanged: EventHandler<()>) -> Element {
                     a { class: "button", href: format!("data:application/toml;charset=utf-8,{}", encode(toml)), download: "vm-config.toml", Icon { name: "export", size: 16 } "Export" }
                 }
                 button { class: "icon-button", "aria-label": "Refresh export", title: "Refresh export", onclick: move |_| exported.restart(), Icon { name: "refresh", size: 16 } }
+                if let Some(toml) = &toml {
+                    CopyButton { source: CopySource::Text(toml.clone()), label: "Copy VM configuration" }
+                }
             }
         }
         match exported.read().as_ref() {
             Some(Ok(value)) => rsx! {
-                div { class: "actions end", CopyButton { source: CopySource::Text(text(value, "toml")), label: "Copy VM configuration" } }
                 pre { class: "config-export", "{text(value, \"toml\")}" }
                 p { class: "small muted", "Catalog references use aliases. Stored secrets remain name references. Configured literal values and userdata are included." }
             },

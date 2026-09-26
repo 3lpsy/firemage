@@ -300,6 +300,9 @@ ci-mirror ref="master":
 ci-mirror-publish-release ref="master":
     just fj-dispatch mirror-publish-release.yml "$1"
 
+ci-storage-publish ref="master":
+    just fj-dispatch storage-publish.yml "$1"
+
 docker-ui-build:
     bash ci/build/docker.sh recipe release ui-build
 

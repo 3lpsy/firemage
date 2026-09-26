@@ -3,6 +3,7 @@ mod editor;
 mod gateway;
 #[cfg(test)]
 mod tests;
+mod traffic;
 use dioxus::prelude::*;
 use editor::NetworkEditor;
 use firemage_webui_component_controls::*;
@@ -16,6 +17,7 @@ pub fn Networks() -> Element {
     let mut editor = use_signal(|| None::<Value>);
     let mut deleting = use_signal(|| None::<Value>);
     let mut error = use_signal(String::new);
+    let mut expanded = use_signal(|| None::<String>);
     let rows = use_resource(move || {
         let _ = refresh();
         async { get("/v1/networks").await }
@@ -63,13 +65,20 @@ pub fn Networks() -> Element {
                                 th { "GATEWAY" }
                                 th { "POLICY" }
                                 th { "" }
+                                th { "aria-label": "Traffic" }
                             }
                         }
                         tbody {
                             for row in value.as_array().into_iter().flatten() {
-                                tr {
+                                {
+                                let id = text(row, "id");
+                                let name = text(row, "name");
+                                let open = expanded().as_deref() == Some(id.as_str());
+                                let toggle_id = id.clone();
+                                rsx! {
+                                tr { key: "{id}", class: if open { "vm-row selected" } else { "vm-row" },
                                     td {
-                                        strong { r#"{row["name"].as_str().unwrap_or_default()}"# }
+                                        strong { "{name}" }
                                     }
                                     td { class: "mono", r#"{row["subnet"].as_str().unwrap_or_default()}"# }
                                     td { class: "mono", r#"{row["gateway"].as_str().unwrap_or_default()}"# }
@@ -102,6 +111,20 @@ pub fn Networks() -> Element {
                                             }
                                         }
                                     }
+                                    td { class: "vm-row-chevron",
+                                        button { class: "icon-button", r#type: "button", title: "Toggle traffic details",
+                                            "aria-label": "Toggle {name} details", "aria-expanded": "{open}",
+                                            onclick: move |_| expanded.set(if open { None } else { Some(toggle_id.clone()) }),
+                                            Icon { name: "chevron-right", size: 16 }
+                                        }
+                                    }
+                                }
+                                if open {
+                                    tr { key: "{id}-traffic", class: "network-traffic-row",
+                                        td { colspan: "6", traffic::Traffic { id: id.clone(), name: name.clone() } }
+                                    }
+                                }
+                                }
                                 }
                             }
                         }

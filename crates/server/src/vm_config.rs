@@ -3,18 +3,20 @@ use axum::{
     Json,
     extract::{Path, State},
 };
-use firemage_wire::{Vm, VmConfigImport, VmConfigPreview};
-use serde_json::{Value, json};
+use firemage_wire::{Vm, VmConfigExport, VmConfigImport, VmConfigPreview};
 
 pub async fn export(
     identity: Identity,
     State(app): State<App>,
     Path(id): Path<String>,
-) -> Result<Json<Value>> {
+) -> Result<Json<VmConfigExport>> {
     let row = crate::resources::owned_vm(&app, &identity, &id).await?;
-    Ok(Json(
-        json!({"toml": app.runtime.export_vm_config(&row.owner_id, &id).await?}),
-    ))
+    Ok(Json(VmConfigExport {
+        toml: app
+            .runtime
+            .export_vm_config(&row.owner_id, &id, false)
+            .await?,
+    }))
 }
 pub async fn preview(
     identity: Identity,
@@ -35,11 +37,10 @@ pub async fn import(
     Json(input): Json<VmConfigImport>,
 ) -> Result<Json<Vm>> {
     identity.ensure_admin()?;
-    let (spec, _) = app
+    let vm = app
         .runtime
-        .resolve_vm_config(&identity.user.id, &input, None)
+        .import_vm_config(&identity.user.id, &input, None)
         .await?;
-    let vm = app.runtime.define(&identity.user.id, spec).await?;
     app.record(&identity, "vm.import", &vm.id).await?;
     Ok(Json(vm))
 }
@@ -66,11 +67,10 @@ pub async fn import_existing(
 ) -> Result<Json<Vm>> {
     identity.ensure_admin()?;
     let row = crate::resources::owned_vm(&app, &identity, &id).await?;
-    let (spec, _) = app
+    let vm = app
         .runtime
-        .resolve_vm_config(&row.owner_id, &input, Some(&id))
+        .import_vm_config(&row.owner_id, &input, Some(&id))
         .await?;
-    let vm = app.runtime.update(&row.owner_id, &id, spec).await?;
     app.record(&identity, "vm.import-config", &id).await?;
     Ok(Json(vm))
 }

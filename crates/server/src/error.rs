@@ -10,6 +10,7 @@ impl From<anyhow::Error> for Error {
             if error.is::<firemage_config::RevisionConflict>()
                 || error.is::<firemage_queries::CatalogRevisionConflict>()
                 || error.is::<firemage_queries::CatalogInUse>()
+                || error.is::<firemage_runtime::CaptureActive>()
             {
                 StatusCode::CONFLICT
             } else if error.is::<firemage_queries::NotFound>() {

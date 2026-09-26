@@ -66,7 +66,10 @@ async fn portable_roundtrip_resolves_owner_aliases_without_exporting_secret_valu
         "environment":{"LANG":"C.UTF-8"}, "terminal":true, "web_terminal":{"command":["/bin/bash","-i"]}
     })).unwrap();
     let vm = runtime.define(&owner, spec).await.unwrap();
-    let encoded = runtime.export_vm_config(&owner, &vm.id).await.unwrap();
+    let encoded = runtime
+        .export_vm_config(&owner, &vm.id, false)
+        .await
+        .unwrap();
     assert!(encoded.contains("kernel_alias = \"linux\""));
     assert!(!encoded.contains("vmlinux-test"));
     assert!(!encoded.contains(&asset.id));
@@ -78,6 +81,7 @@ async fn portable_roundtrip_resolves_owner_aliases_without_exporting_secret_valu
     let input = VmConfigImport {
         toml: encoded,
         name: Some("copy".into()),
+        keep_address: false,
     };
     let (restored, preview) = runtime
         .resolve_vm_config(&owner, &input, None)
@@ -112,7 +116,12 @@ async fn portable_roundtrip_resolves_owner_aliases_without_exporting_secret_valu
         .await
         .unwrap();
     assert_eq!(restored.attachments[0].asset_id, other_asset.id);
-    assert!(runtime.export_vm_config(&other, &vm.id).await.is_err());
+    assert!(
+        runtime
+            .export_vm_config(&other, &vm.id, false)
+            .await
+            .is_err()
+    );
     assert!(
         runtime
             .resolve_vm_config(&other, &input, Some(&vm.id))
@@ -125,7 +134,7 @@ async fn portable_roundtrip_resolves_owner_aliases_without_exporting_secret_valu
         .unwrap();
     assert!(
         runtime
-            .export_vm_config(&owner, &vm.id)
+            .export_vm_config(&owner, &vm.id, false)
             .await
             .unwrap()
             .contains("kernel_alias = \"vmlinux-test\"")
@@ -137,38 +146,6 @@ async fn portable_roundtrip_resolves_owner_aliases_without_exporting_secret_valu
             .is_err()
     );
 }
-mod validation {
-    use super::super::validation::ensure_portable;
-    use super::*;
-    use firemage_wire::Asset;
-    #[test]
-    fn rejects_raw_catalog_ids_host_paths_and_unknown_versions() {
-        let make = || {
-            serde_json::from_value::<VmConfigDocument>(
-                serde_json::json!({"version":1,"kernel_alias":"linux","vm":{"name":"test"}}),
-            )
-            .unwrap()
-        };
-        let mut doc = make();
-        ensure_portable(&doc).unwrap();
-        doc.version = 2;
-        assert!(ensure_portable(&doc).is_err());
-        doc = make();
-        doc.vm.kernel = Some(Asset::Kernel {
-            name: "kernel-file".into(),
-        });
-        assert!(ensure_portable(&doc).is_err());
-        doc = make();
-        doc.vm.rootfs = Some(Asset::Local {
-            path: "/secret/disk".into(),
-        });
-        assert!(ensure_portable(&doc).is_err());
-        doc = make();
-        doc.vm.socket = Some("/run/private.sock".into());
-        assert!(ensure_portable(&doc).is_err());
-    }
-}
-
 #[tokio::test]
 async fn imports_choose_free_addresses_and_edits_keep_their_own_reservation() {
     let (_dir, runtime, owner, other) = fixture().await;
@@ -212,8 +189,12 @@ async fn imports_choose_free_addresses_and_edits_keep_their_own_reservation() {
             .is_err()
     );
     let input = VmConfigImport {
-        toml: runtime.export_vm_config(&owner, &vm.id).await.unwrap(),
+        toml: runtime
+            .export_vm_config(&owner, &vm.id, false)
+            .await
+            .unwrap(),
         name: Some("second".into()),
+        keep_address: false,
     };
     let (imported, preview) = runtime
         .resolve_vm_config(&owner, &input, None)

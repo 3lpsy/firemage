@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+/// Inode of the guest root directory in every ext4 image.
+pub const GUEST_ROOT_INODE: u32 = 2;
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GuestFileKind {

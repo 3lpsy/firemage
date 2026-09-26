@@ -50,7 +50,9 @@ impl Runtime {
         self.validate_asset_attachments(owner, spec).await?;
         let mut files = Vec::new();
         for (index, attachment) in spec.attachments.iter().enumerate() {
-            let bytes = self.file_asset_content(owner, &attachment.asset_id).await?;
+            let bytes = self
+                .file_asset_content_locked(owner, &attachment.asset_id)
+                .await?;
             files.push(BootFile {
                 path: format!("firemage/attachments/{index}-{}", attachment.asset_id),
                 content: base64::engine::general_purpose::STANDARD.encode(bytes),

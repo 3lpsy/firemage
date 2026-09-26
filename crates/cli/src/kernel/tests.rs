@@ -11,7 +11,7 @@ fn aliases_are_required_for_catalog_mutations() {
         vec![
             "firemage",
             "kernel",
-            "download",
+            "import",
             "vmlinux",
             "https://example.com/kernel",
             "--sha256",
@@ -24,7 +24,7 @@ fn aliases_are_required_for_catalog_mutations() {
         crate::args::Cli::try_parse_from([
             "firemage",
             "kernel",
-            "download",
+            "import",
             "vmlinux",
             "https://example.com/kernel",
             "--alias",
@@ -35,15 +35,20 @@ fn aliases_are_required_for_catalog_mutations() {
     let parsed =
         crate::args::Cli::try_parse_from(["firemage", "kernel", "alias", "vmlinux", "stable"])
             .unwrap();
-    assert!(
-        matches!(parsed.command, crate::args::Command::Kernel(Command::Alias { alias, .. }) if alias == "stable")
-    );
-    assert!(
-        crate::args::Cli::try_parse_from([
-            "firemage", "kernel", "upload", "vmlinux", "--alias", "stable"
-        ])
-        .is_ok()
-    );
+    assert!(matches!(
+        parsed.command,
+        crate::args::Command::Resource(crate::args::Resource::Kernel(Command::Alias { alias, .. })) if alias == "stable"
+    ));
+    // The same verbs parse under direct, after the data directory flag.
+    let parsed = crate::args::Cli::try_parse_from([
+        "firemage", "direct", "-d", "/tmp/x", "kernel", "upload", "vmlinux", "--alias", "stable",
+    ])
+    .unwrap();
+    assert!(matches!(
+        parsed.command,
+        crate::args::Command::Direct(direct)
+            if matches!(direct.command, crate::args::DirectCommand::Resource(crate::args::Resource::Kernel(Command::Upload { .. })))
+    ));
 }
 
 #[test]

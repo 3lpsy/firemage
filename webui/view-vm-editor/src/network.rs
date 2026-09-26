@@ -9,6 +9,7 @@ pub fn NetworkFields(fields: Fields, vm_id: String) -> Element {
         mut network,
         mut address,
         mut mac,
+        mut monitoring,
         ..
     } = fields;
     let networks = use_resource(|| async { get("/v1/networks").await });
@@ -75,6 +76,15 @@ pub fn NetworkFields(fields: Fields, vm_id: String) -> Element {
                 Field { label: "MAC address", id: "vm-mac", value: mac, required: true }
             }
             p { class: "small muted", "Available addresses are filled in from the selected network. You can change them. Jailed VMs with a network interface also need a guest address." }
+            fieldset { legend { "Monitoring" }
+                div { class: "radio-group", role: "radiogroup", "aria-label": "Monitoring",
+                    for (value, label) in [("off", "Off"), ("metadata", "Metadata"), ("pcap", "Metadata + pcap")] {
+                        label { input { r#type: "radio", name: "vm-monitoring", id: "vm-monitoring-{value}", value, checked: monitoring() == value,
+                            onchange: move |_| monitoring.set(value.into()) } "{label}" }
+                    }
+                }
+            }
+            p { class: "small muted", "Records flows, proxy requests and denied traffic for this VM. Pcap keeps the first 128 bytes of each frame." }
         } else {
             p { class: "small muted", "No network interface or guest IP address will be configured." }
         }

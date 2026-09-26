@@ -1,4 +1,5 @@
 use super::*;
+use firemage_wire::VmSpec;
 
 #[tokio::test]
 async fn browsing_requires_owner_stopped_state_and_regular_root_disk() {
@@ -19,11 +20,26 @@ async fn browsing_requires_owner_stopped_state_and_regular_root_disk() {
         serde_json::from_value(serde_json::json!({"name":"files", "security":{"mode":"trusted"}}))
             .unwrap();
     let vm = runtime.define(&user.id, spec).await.unwrap();
-    assert!(runtime.guest_directory("other", &vm.id, 2).await.is_err());
-    assert!(runtime.guest_download("other", &vm.id, 2).await.is_err());
-    assert!(runtime.guest_directory(&user.id, &vm.id, 0).await.is_err());
+    assert!(
+        runtime
+            .guest_directory("other", &vm.id, 2, None)
+            .await
+            .is_err()
+    );
+    assert!(
+        runtime
+            .guest_download("other", &vm.id, 2, None)
+            .await
+            .is_err()
+    );
+    assert!(
+        runtime
+            .guest_directory(&user.id, &vm.id, 0, None)
+            .await
+            .is_err()
+    );
     let error = runtime
-        .guest_directory(&user.id, &vm.id, 2)
+        .guest_directory(&user.id, &vm.id, 2, None)
         .await
         .unwrap_err();
     assert!(error.to_string().contains("stopped VM"), "{error}");
@@ -36,7 +52,17 @@ async fn browsing_requires_owner_stopped_state_and_regular_root_disk() {
     let target = directory.path().join("outside");
     std::fs::write(&target, b"private host file").unwrap();
     std::os::unix::fs::symlink(&target, &disk).unwrap();
-    assert!(runtime.guest_directory(&user.id, &vm.id, 2).await.is_err());
-    assert!(runtime.guest_download(&user.id, &vm.id, 2).await.is_err());
+    assert!(
+        runtime
+            .guest_directory(&user.id, &vm.id, 2, None)
+            .await
+            .is_err()
+    );
+    assert!(
+        runtime
+            .guest_download(&user.id, &vm.id, 2, None)
+            .await
+            .is_err()
+    );
     assert_eq!(std::fs::read(target).unwrap(), b"private host file");
 }

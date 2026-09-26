@@ -7,7 +7,9 @@ pub fn ActionsHelp() -> Element {
         Info { title: "VM actions",
             dl { class: "key-values",
                 dt { "Start" }
-                dd { "Prepares as needed, then boots the guest." }
+                dd { "Prepares as needed, then boots the guest. A Job boots a fresh clone of its base disk and records the run in History." }
+                dt { "Start with overrides" }
+                dd { "Jobs only: change the command, environment, userdata, metadata or resources for this run. Environment overrides merge over the VM's variables." }
                 dt { "Prepare" }
                 dd { "Sets up disks and Firecracker without booting the guest." }
                 dt { "Launch" }
@@ -25,9 +27,11 @@ pub fn ActionsHelp() -> Element {
                 dt { "Duplicate VM" }
                 dd { "Copies configuration into a new VM, with fresh addresses if networked. Disks and outputs are not copied." }
                 dt { "Delete VM" }
-                dd { "Removes the VM, managed disks, and outputs. Snapshots are kept unless you choose to delete them too." }
+                dd { "Removes the VM, managed disks, runs and outputs. Snapshots are kept unless you choose to delete them too." }
+                dt { "Delete run" }
+                dd { "Removes one finished run's disk and logs from History. The VM and its base disk are kept." }
                 dt { "Save snapshot" }
-                dd { "Saves a paused managed VM's state, memory, and disks. It stays paused." }
+                dd { "Saves a paused Persistent VM's state, memory, and disks. It stays paused. Jobs have no snapshots." }
                 dt { "Restore snapshot" }
                 dd { "Replaces a compatible stopped VM's disks and restores saved state. Use Resume to continue." }
             }

@@ -33,7 +33,6 @@ pub async fn create(
     Json(input): Json<CreateUser>,
 ) -> Result<Json<User>> {
     identity.ensure_admin()?;
-    identity.ensure_session()?;
     firemage_wire::ensure_name(&input.username)?;
     crate::ensure!(
         input.password.is_some() || input.oidc_subject.is_some(),
@@ -82,7 +81,6 @@ pub async fn update(
     Json(input): Json<UpdateUser>,
 ) -> Result<Json<User>> {
     identity.ensure_admin()?;
-    identity.ensure_session()?;
     firemage_wire::ensure_name(&input.username)?;
     let _guard = app.runtime.lock("users").await;
     let mut user = firemage_queries::user(&app.runtime.db, &id).await?;
@@ -122,7 +120,6 @@ pub async fn delete(
     Path(id): Path<String>,
 ) -> Result<StatusCode> {
     identity.ensure_admin()?;
-    identity.ensure_session()?;
     let _guard = app.runtime.lock("users").await;
     firemage_queries::remove_user(&app.runtime.db, &id).await?;
     app.record(&identity, "user.delete", &id).await?;

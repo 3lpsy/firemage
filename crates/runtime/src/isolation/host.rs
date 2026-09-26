@@ -15,7 +15,8 @@ pub(crate) fn ensure_trusted_path(path: &Path) -> anyhow::Result<PathBuf> {
     }
     Ok(path)
 }
-pub(crate) fn executable(path: &Path) -> anyhow::Result<PathBuf> {
+/// Resolves a VMM executable (bare name = PATH lookup) and requires a root-owned, protected path.
+pub fn executable(path: &Path) -> anyhow::Result<PathBuf> {
     let path = if path.components().count() == 1 {
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
             .map(|p| p.join(path))

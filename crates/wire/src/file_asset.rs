@@ -13,6 +13,7 @@ pub struct FileAsset {
     pub size_bytes: u64,
     pub sha256: String,
     pub created_at: i64,
+    pub updated_at: i64,
     pub vm_count: usize,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -25,6 +26,25 @@ pub struct FileAssetAlias {
 pub struct FileAssetUpload {
     pub alias: String,
     pub filename: String,
+}
+// Replace an asset's bytes in place; the optional filename updates the display name only.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileAssetReplace {
+    #[serde(default)]
+    pub filename: Option<String>,
+}
+impl FileAssetReplace {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        if let Some(filename) = &self.filename {
+            FileAssetUpload {
+                alias: "replace".into(),
+                filename: filename.clone(),
+            }
+            .validate()?;
+        }
+        Ok(())
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

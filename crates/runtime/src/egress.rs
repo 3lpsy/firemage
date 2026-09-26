@@ -14,7 +14,12 @@ impl Runtime {
     pub async fn egress(&self) -> anyhow::Result<&firemage_egress_proxy::EgressManager> {
         self.egress
             .get_or_try_init(|| {
-                firemage_egress_proxy::EgressManager::new(self.config.data_dir().join("egress"))
+                firemage_egress_proxy::EgressManager::new_with_sink(
+                    self.config.data_dir().join("egress"),
+                    Arc::new(crate::netmon::RuntimeSink {
+                        captures: self.captures.clone(),
+                    }),
+                )
             })
             .await
     }

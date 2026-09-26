@@ -64,6 +64,16 @@ impl Directory {
         PathBuf::from(format!("/proc/self/fd/{}", self.directory.as_raw_fd()))
     }
     pub fn file(&self, name: &str) -> anyhow::Result<File> {
+        let file = self.open_file(name)?;
+        let size = file.metadata()?.len();
+        anyhow::ensure!(
+            size >= self.minimum && size <= self.maximum,
+            "file size is outside catalog limits"
+        );
+        Ok(file)
+    }
+    // Open a managed file without applying size limits, so oversized files stay replaceable.
+    fn open_file(&self, name: &str) -> anyhow::Result<File> {
         ensure_filename(name)?;
         let name = CString::new(name)?;
         let fd = unsafe {
@@ -81,10 +91,6 @@ impl Directory {
         anyhow::ensure!(
             metadata.is_file() && metadata.nlink() == 1,
             "catalog file must be a regular file without symbolic or hard links"
-        );
-        anyhow::ensure!(
-            metadata.len() >= self.minimum && metadata.len() <= self.maximum,
-            "file size is outside catalog limits"
         );
         Ok(file)
     }
@@ -113,34 +119,57 @@ impl Directory {
             .prefix(".import-")
             .tempfile_in(self.path())?)
     }
-    pub fn publish(&self, name: &str, mut file: tempfile::NamedTempFile) -> anyhow::Result<()> {
+    pub fn publish(&self, name: &str, file: tempfile::NamedTempFile) -> anyhow::Result<()> {
+        self.persist(name, file, false)
+    }
+    // Atomically swap the bytes of an existing managed file; readers see old or new, never both.
+    pub fn replace(&self, name: &str, file: tempfile::NamedTempFile) -> anyhow::Result<()> {
+        self.open_file(name)?;
+        self.persist(name, file, true)
+    }
+    fn persist(
+        &self,
+        name: &str,
+        mut file: tempfile::NamedTempFile,
+        clobber: bool,
+    ) -> anyhow::Result<()> {
         ensure_filename(name)?;
+        let size = file.as_file().metadata()?.len();
         anyhow::ensure!(
-            file.as_file().metadata()?.len() >= self.minimum
-                && file.as_file().metadata()?.len() <= self.maximum,
+            size >= self.minimum && size <= self.maximum,
             "file size is outside catalog limits"
         );
         file.flush()?;
         file.as_file().sync_all()?;
-        file.persist_noclobber(self.path().join(name))
-            .map_err(|e| {
+        let target = self.path().join(name);
+        if clobber {
+            file.persist(target)
+                .map_err(|e| anyhow::anyhow!("cannot replace catalog file: {}", e.error))?;
+        } else {
+            file.persist_noclobber(target).map_err(|e| {
                 anyhow::anyhow!(
                     "cannot publish catalog file; name may already exist: {}",
                     e.error
                 )
             })?;
+        }
         self.directory.sync_all()?;
         Ok(())
     }
     pub fn upload(&self, name: &str, bytes: &[u8]) -> anyhow::Result<()> {
-        ensure_filename(name)?;
+        self.publish(name, self.staged(bytes)?)
+    }
+    pub fn overwrite(&self, name: &str, bytes: &[u8]) -> anyhow::Result<()> {
+        self.replace(name, self.staged(bytes)?)
+    }
+    fn staged(&self, bytes: &[u8]) -> anyhow::Result<tempfile::NamedTempFile> {
         anyhow::ensure!(
             bytes.len() as u64 >= self.minimum && bytes.len() as u64 <= self.maximum,
             "file size is outside catalog limits"
         );
         let mut file = self.temporary()?;
         file.write_all(bytes)?;
-        self.publish(name, file)
+        Ok(file)
     }
     pub fn remove(&self, name: &str) -> anyhow::Result<()> {
         let _file = self.file(name)?;

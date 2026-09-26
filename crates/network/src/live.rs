@@ -7,6 +7,8 @@ pub struct RulesReplacement {
     pub network: NetworkSpec,
     pub attachment: NetworkAttachment,
     pub ports: Vec<u16>,
+    /// Keeps counters and the nflog group of a monitored VM; replacing zeroes the counters.
+    pub monitor: Option<crate::MonitorRules>,
 }
 
 /// Replace all affected filters in one nft transaction without changing TAP identity.
@@ -19,12 +21,13 @@ pub async fn replace_rules(updates: &[RulesReplacement]) -> anyhow::Result<()> {
     for update in updates {
         let (tap, table) = crate::identifiers(&update.id)?;
         anyhow::ensure!(seen.insert(table.clone()), "duplicate VM firewall update");
-        let next = crate::rules_with_ports(
+        let next = crate::rules_monitored(
             &tap,
             &table,
             &update.network,
             &update.attachment,
             &update.ports,
+            update.monitor,
         )?;
         rules.push_str(&format!("delete table netdev {table}\n{next}"));
     }

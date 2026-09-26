@@ -43,6 +43,9 @@ class Harness:
         self.cgroup_parent = f"firemage-ci-{os.getpid()}"
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("FIREMAGE_")}
         self.env["XDG_CONFIG_HOME"] = str(self.directory / "config")
+        # A small full-payload pcap ring lets the VM suite fill and verify the cap quickly.
+        self.env["FIREMAGE_NETWORK_PCAP_MAX_BYTES"] = "2097152"
+        self.env["FIREMAGE_NETWORK_PCAP_FULL"] = "true"
         self.server = None
         self.token = None
         self.vms = []
@@ -155,12 +158,21 @@ class Harness:
             return current if current["state"] == state else None
         return wait_for(f"{vm} state {state}", reached, timeout)
 
-    def output(self, vm, name):
-        value = self.request("GET", f"/v1/vms/{vm}/files?path=firemage/output/{name}")
+    def output(self, vm, name, run=None):
+        query = f"&run={run}" if run else ""
+        value = self.request("GET", f"/v1/vms/{vm}/files?path=firemage/output/{name}{query}")
         return base64.b64decode(value["base64"], validate=True)
 
-    def console(self, vm):
-        path = self.data / "vms" / vm / "serial.log"
+    def runs(self, vm):
+        return self.request("GET", f"/v1/vms/{vm}/runs")["runs"]
+
+    def console(self, vm, run=None):
+        # Jobs log per run; the latest run is read unless one is named.
+        directory = self.data / "vms" / vm
+        if run is None:
+            runs = self.runs(vm) if self.request("GET", f"/v1/vms/{vm}")["spec"].get("kind") == "job" else []
+            run = runs[0]["id"] if runs else None
+        path = (directory / "runs" / run if run else directory) / "serial.log"
         return path.read_text(errors="replace") if path.exists() else ""
 
     def __exit__(self, *_):

@@ -13,7 +13,8 @@ pub async fn connection(h: &Harness, id: &str) -> Result<()> {
     h.driver.goto(format!("{}#vms/{id}", h.url)).await?;
     h.button("Web Shell").await?;
     h.text("Connection failed").await?;
-    h.button("Reconnect").await?;
+    h.click(By::Css("button[aria-label='Reconnect Web Shell']"))
+        .await?;
     h.text("Connected").await?;
     h.element(By::Css(".web-shell-terminal .xterm-fg-1"))
         .await?;
@@ -49,15 +50,28 @@ pub async fn connection(h: &Harness, id: &str) -> Result<()> {
             .any(|frame| frame["type"] == "resize"),
         "shell size was not sent"
     );
+    let control = h
+        .element(By::Css(
+            ".vm-tab-heading button[aria-label='Disconnect Web Shell']",
+        ))
+        .await?;
+    anyhow::ensure!(
+        control.text().await?.trim().is_empty(),
+        "shell connection control is not icon-only"
+    );
+    super::clipboard::copy(h, "Copy Web Shell output", "guest-shell-ready\n$ ").await?;
     h.screenshot("web-shell-connected").await?;
-    h.button("Disconnect").await?;
+    h.click(By::Css("button[aria-label='Disconnect Web Shell']"))
+        .await?;
     h.text("Disconnected").await?;
     h.element(By::Css(".web-shell-terminal .xterm-fg-1"))
         .await?;
     pending_connection(h, false).await?;
-    h.button("Reconnect").await?;
+    h.click(By::Css("button[aria-label='Reconnect Web Shell']"))
+        .await?;
     h.text("Connected").await?;
-    h.button("Disconnect").await?;
+    h.click(By::Css("button[aria-label='Disconnect Web Shell']"))
+        .await?;
     pending_connection(h, true).await?;
     h.absent(By::Css(".web-shell-terminal")).await?;
     let closed = h
@@ -77,12 +91,14 @@ async fn pending_connection(h: &Harness, leave_tab: bool) -> Result<()> {
     h.driver
         .execute("window.__webShell.deferNext = true", vec![])
         .await?;
-    h.button("Reconnect").await?;
+    h.click(By::Css("button[aria-label='Reconnect Web Shell']"))
+        .await?;
     h.text("Connecting…").await?;
     if leave_tab {
         h.button("Overview").await?;
     } else {
-        h.button("Disconnect").await?;
+        h.click(By::Css("button[aria-label='Disconnect Web Shell']"))
+            .await?;
         h.text("Disconnected").await?;
     }
     let safe = h.driver.execute_async(

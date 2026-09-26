@@ -1,4 +1,4 @@
-use crate::{EgressPolicy, HttpRule};
+use crate::{EgressPolicy, HttpRule, RuleAction};
 use anyhow::{Result, ensure};
 use std::{collections::HashSet, net::IpAddr};
 
@@ -56,10 +56,14 @@ impl HttpRule {
     fn validate(&self) -> Result<()> {
         firemage_request_signing::validate(&self.headers, self.signing.as_ref())?;
         ensure!(
-            is_host(&self.host),
-            "HTTP rules require an exact hostname or IP address"
+            self.action == RuleAction::Allow || (self.headers.is_empty() && self.signing.is_none()),
+            "deny rules cannot inject headers or sign requests"
         );
-        ensure!(self.port > 0, "HTTP rule port must be nonzero");
+        ensure!(
+            is_host_pattern(&self.host),
+            "HTTP rules require a hostname, IP address or * pattern"
+        );
+        ensure!(self.port != Some(0), "HTTP rule port must be nonzero");
         ensure!(
             self.path_prefix.starts_with('/')
                 && self.path_prefix.len() <= 2048
@@ -71,38 +75,32 @@ impl HttpRule {
                 && !self.path_prefix.split('/').any(|p| p == "." || p == ".."),
             "invalid HTTP path prefix"
         );
+        ensure!(
+            self.methods.len() <= 16,
+            "at most 16 method patterns per rule"
+        );
         for method in &self.methods {
             ensure!(
-                matches!(
-                    method.as_str(),
-                    "GET" | "HEAD" | "POST" | "PUT" | "DELETE" | "OPTIONS" | "PATCH"
-                ),
-                "unsupported HTTP method"
+                !method.is_empty()
+                    && method.len() <= 16
+                    && method.bytes().all(|b| b.is_ascii_uppercase() || b == b'*'),
+                "HTTP method patterns use upper-case letters and * only"
             );
         }
         Ok(())
     }
+}
 
-    pub fn is_match(
-        &self,
-        scheme: crate::HttpScheme,
-        host: &str,
-        port: u16,
-        method: &str,
-        path: &str,
-    ) -> bool {
-        self.scheme == scheme
-            && self.host.eq_ignore_ascii_case(host)
-            && self.port == port
-            && (self.methods.is_empty() || self.methods.iter().any(|m| m == method))
-            && path.starts_with(&self.path_prefix)
-    }
+/// Exact hostnames and IPs; hostname labels may also contain `*` (`*.example.com`, `*`).
+fn is_host_pattern(host: &str) -> bool {
+    host.parse::<IpAddr>().is_ok() || is_host_labels(host, true)
 }
 
 fn is_host(host: &str) -> bool {
-    if host.parse::<IpAddr>().is_ok() {
-        return true;
-    }
+    host.parse::<IpAddr>().is_ok() || is_host_labels(host, false)
+}
+
+fn is_host_labels(host: &str, wildcards: bool) -> bool {
     !host.is_empty()
         && host.len() <= 253
         && host.split('.').all(|label| {
@@ -112,7 +110,7 @@ fn is_host(host: &str) -> bool {
                 && !label.ends_with('-')
                 && label
                     .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || (wildcards && b == b'*'))
         })
 }
 

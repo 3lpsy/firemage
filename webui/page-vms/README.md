@@ -2,7 +2,8 @@
 
 VM inventory, selected-machine sidebar, and full detail, Create and Edit pages.
 
-- Hosted by the authenticated shell at `#vms`, `#vms/{id}/{tab}`, `#vms/new` and `#vms/{id}/edit`.
+- Hosted by the authenticated shell at `#vms`, `#vms/{id}/{tab}`, `#vms/{id}/runs/{run}/{tab}`, `#vms/new` and `#vms/{id}/edit`.
+- The inventory table has a TYPE column (Persistent or Job) and a type filter; run-scoped pages add the run to the breadcrumb.
 - Create and Edit share one form; saving opens the VM detail page.
 - Only administrators edit definitions, and only while defined, stopped or failed.
 - Import resolves portable config references before creating a definition.

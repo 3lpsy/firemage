@@ -17,8 +17,14 @@ firemage-webui-view-environment = { path = "../view-environment" }
 firemage-webui-view-boot = { path = "../view-boot" }
 firemage-webui-view-security = { path = "../view-security" }
 firemage-webui-view-serial = { path = "../view-serial" }
+firemage-webui-view-vm-network = { path = "../view-vm-network" }
 firemage-webui-view-vm-transfer = { path = "../view-vm-transfer" }
 
 firemage-webui-view-guest-files = { path = "../view-guest-files" }
 
 firemage-webui-view-web-shell = { path = "../view-web-shell" }
+
+firemage-webui-view-vm-runs = { path = "../view-vm-runs" }
+firemage-webui-view-run-start = { path = "../view-run-start" }
+
+gloo-timers = { version = "0.3", features = ["futures"] }

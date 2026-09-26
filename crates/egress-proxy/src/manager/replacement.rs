@@ -75,6 +75,7 @@ impl EgressManager {
                 key,
                 self.inner.state.clone(),
                 self.inner.ca.clone(),
+                self.inner.sink.clone(),
                 cancel.clone(),
             ));
             state.listeners.insert(key, Listener { cancel, task });

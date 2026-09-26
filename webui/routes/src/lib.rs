@@ -38,8 +38,8 @@ impl Page {
 
 mod navigation;
 pub use navigation::{
-    navigate, navigate_vm, navigate_vm_editor, navigate_vm_tab, use_egress_path, use_page,
-    use_snapshot_id, use_vm_id,
+    ensure_canonical_vm_tab, navigate, navigate_vm, navigate_vm_editor, navigate_vm_tab,
+    use_egress_path, use_page, use_snapshot_id, use_vm_id,
 };
 
 impl Page {
@@ -78,4 +78,4 @@ impl Page {
 }
 
 mod vm;
-pub use vm::{VmPath, VmTab, parse_vm_path};
+pub use vm::{AdvancedTab, NetworkTab, OverviewTab, VmPath, VmTab, parse_vm_path, vm_tab_path};

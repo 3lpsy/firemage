@@ -134,7 +134,7 @@ async fn login_rotation_and_revocation() {
 }
 
 #[tokio::test]
-async fn api_tokens_are_expiring_owned_and_cannot_mint_credentials() {
+async fn api_tokens_are_expiring_owned_and_act_as_their_user() {
     let f = Fixture::new().await;
     let alice = f.login("alice").await;
     let bob = f.login("bob").await;
@@ -165,14 +165,26 @@ async fn api_tokens_are_expiring_owned_and_cannot_mint_credentials() {
             .0,
         StatusCode::FORBIDDEN
     );
+    // A token is its user: it may mint further tokens, owned by that user and no longer-lived.
     assert_eq!(
         f.request("POST", "/v1/apitokens", Some(api), input).await.0,
-        StatusCode::FORBIDDEN
+        StatusCode::OK
+    );
+    assert_eq!(
+        f.request(
+            "POST",
+            "/v1/apitokens",
+            Some(api),
+            json!({"name":"forever","expires_at":firemage_queries::now() + 7200})
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
     );
     let (_, list) = f
         .request("GET", "/v1/apitokens", Some(&alice), Value::Null)
         .await;
-    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list.as_array().unwrap().len(), 2);
     assert!(list[0].get("token").is_none());
     assert!(list[0].get("token_hash").is_none());
     let path = format!("/v1/apitokens/{}", list[0]["id"].as_str().unwrap());
@@ -247,6 +259,22 @@ async fn vm_ownership_and_host_permissions_are_enforced() {
         ("GET", "/files/download?inode=12", Value::Null),
         ("POST", "/actions", json!({"action":"stop"})),
         ("POST", "/firecracker", json!({"method":"GET","path":"/"})),
+        ("GET", "/runs", Value::Null),
+        (
+            "GET",
+            "/runs/10000000-0000-4000-8000-000000000001",
+            Value::Null,
+        ),
+        (
+            "DELETE",
+            "/runs/10000000-0000-4000-8000-000000000001",
+            Value::Null,
+        ),
+        (
+            "POST",
+            "/runs/delete",
+            json!({"ids":["10000000-0000-4000-8000-000000000001"]}),
+        ),
     ] {
         let (status, body) = f
             .request(method, &format!("{path}{suffix}"), Some(&reader), body)
@@ -448,7 +476,7 @@ async fn activity_visibility_follows_user_id_when_names_are_reused() {
 }
 
 #[tokio::test]
-async fn secrets_are_write_only_owner_scoped_and_session_only() {
+async fn secrets_are_write_only_owner_scoped_and_token_usable() {
     let f = Fixture::new().await;
     let alice = f.login("alice").await;
     let bob = f.login("bob").await;
@@ -493,11 +521,39 @@ async fn secrets_are_write_only_owner_scoped_and_session_only() {
             json!({"name":"automation","expires_at":firemage_queries::now()+3600}),
         )
         .await;
+    // An administrator API token is that administrator: it sets, lists and deletes secrets.
     assert_eq!(
-        f.request("GET", "/v1/secrets", token["token"].as_str(), Value::Null)
-            .await
-            .0,
-        StatusCode::FORBIDDEN
+        f.request(
+            "PUT",
+            "/v1/secrets/ci-key",
+            token["token"].as_str(),
+            json!({"value":"from-ci"})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let (status, listed) = f
+        .request("GET", "/v1/secrets", token["token"].as_str(), Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "ci-key")
+    );
+    assert_eq!(
+        f.request(
+            "DELETE",
+            "/v1/secrets/ci-key",
+            token["token"].as_str(),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
     );
     assert_eq!(
         f.request("GET", "/v1/secrets/service-key", Some(&alice), Value::Null)
@@ -804,5 +860,154 @@ async fn guest_browser_authenticates_owner_and_requires_stopped_vm() {
             assert!(status.is_client_error(), "{status} {value}");
             assert_eq!(value["error"], "guest browsing requires a stopped VM");
         }
+    }
+}
+
+#[tokio::test]
+async fn run_routes_are_owner_scoped_and_only_jobs_take_overrides() {
+    let f = Fixture::new().await;
+    let alice = f.login("alice").await;
+    let bob = f.login("bob").await;
+    let reader = f.login("reader").await;
+    let (_, me) = f.request("GET", "/v1/me", Some(&reader), Value::Null).await;
+    let owner = me["id"].as_str().unwrap();
+    let oci = json!({"kind":"oci","image":"example/runner:stable"});
+    let job = f
+        .runtime
+        .define(
+            owner,
+            serde_json::from_value(json!({"name":"job","kind":"job","rootfs":oci})).unwrap(),
+        )
+        .await
+        .unwrap();
+    let run = firemage_queries::insert_run(&f.runtime.db, owner, &job.id, None)
+        .await
+        .unwrap();
+    firemage_queries::set_run_state(
+        &f.runtime.db,
+        run.clone(),
+        firemage_wire::RunState::Stopped,
+        None,
+        Some(3),
+        Some(1),
+        None,
+    )
+    .await
+    .unwrap();
+    let runs = format!("/v1/vms/{}/runs", job.id);
+    let (status, list) = f.request("GET", &runs, Some(&reader), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["runs"][0]["id"], run.id);
+    assert_eq!(list["runs"][0]["exit_code"], 3);
+    let one = format!("{runs}/{}", run.id);
+    assert_eq!(
+        f.request("GET", &one, Some(&reader), Value::Null).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        f.request("GET", &one, Some(&bob), Value::Null).await.0,
+        StatusCode::OK,
+        "administrators read any VM's runs"
+    );
+    for (method, path, body) in [
+        ("DELETE", one.clone(), Value::Null),
+        ("POST", format!("{runs}/delete"), json!({"ids":[run.id]})),
+    ] {
+        let (status, value) = f.request(method, &path, Some(&reader), body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{value}");
+    }
+    // Alice's Job never resolves the reader's run: by id, or as a log/file selector.
+    let (_, foreign) = f
+        .request(
+            "POST",
+            "/v1/vms",
+            Some(&alice),
+            json!({"name":"other","kind":"job","rootfs":oci}),
+        )
+        .await;
+    let foreign = foreign["id"].as_str().unwrap();
+    for suffix in [
+        format!("/runs/{}", run.id),
+        format!("/logs?run={}", run.id),
+        format!("/directory?inode=2&run={}", run.id),
+        format!("/files?path=result&run={}", run.id),
+    ] {
+        let (status, value) = f
+            .request(
+                "GET",
+                &format!("/v1/vms/{foreign}{suffix}"),
+                Some(&alice),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{suffix}: {value}");
+        assert_eq!(value["error"], "run not found");
+    }
+    let (status, logs) = f
+        .request(
+            "GET",
+            &format!("/v1/vms/{}/logs?run={}", job.id, run.id),
+            Some(&reader),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{logs}");
+    assert_eq!(logs["text"], "");
+    assert_eq!(
+        f.request(
+            "GET",
+            &format!("/v1/vms/{}/logs?run=../etc", job.id),
+            Some(&reader),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (_, persistent) = f
+        .request("POST", "/v1/vms", Some(&alice), json!({"name":"keep"}))
+        .await;
+    assert_eq!(persistent["spec"]["kind"], "persistent");
+    let (status, value) = f
+        .request(
+            "POST",
+            &format!("/v1/vms/{}/actions", persistent["id"].as_str().unwrap()),
+            Some(&alice),
+            json!({"action":"start","overrides":{"vcpus":2}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(value["error"], "run overrides require a Job VM");
+    let (status, value) = f
+        .request(
+            "POST",
+            &format!("/v1/vms/{foreign}/actions"),
+            Some(&alice),
+            json!({"action":"start","overrides":{"vcpus":0}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{value}");
+    assert_eq!(value["error"], "vcpus must be 1-32");
+    assert_eq!(
+        f.request(
+            "GET",
+            &format!("/v1/vms/{foreign}"),
+            Some(&alice),
+            Value::Null
+        )
+        .await
+        .1["state"],
+        "defined"
+    );
+    for action in ["prepare", "launch"] {
+        let (_, value) = f
+            .request(
+                "POST",
+                &format!("/v1/vms/{foreign}/actions"),
+                Some(&alice),
+                json!({"action":action}),
+            )
+            .await;
+        assert_eq!(value["error"], "Job VMs run only through start");
     }
 }

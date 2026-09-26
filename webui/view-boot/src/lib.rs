@@ -2,6 +2,7 @@
 mod editor;
 pub use editor::BootEditor;
 mod files;
+mod launch_plan;
 use dioxus::prelude::*;
 use firemage_webui_component_controls::*;
 use firemage_webui_provider_auth::use_auth;
@@ -39,12 +40,22 @@ pub fn Boot(vm: Value, onchanged: EventHandler<()>) -> Element {
             }
         }
         if vm["spec"]["files"].as_array().is_none_or(Vec::is_empty) && vm["spec"]["attachments"].as_array().is_none_or(Vec::is_empty) { p { class: "small muted", "No boot files configured." } }
-        h3 { class: "egress-section", "Userdata script" }
+        div { class: "egress-section",
+            div { class: "heading compact vm-tab-heading",
+                h3 { "Userdata script" }
+                if let Some(script) = vm["spec"]["userdata"].as_str() {
+                    div { class: "actions", CopyButton { source: CopySource::Text(script.to_owned()), label: "Copy userdata script" } }
+                }
+            }
+        }
         if let Some(script) = vm["spec"]["userdata"].as_str() {
-            pre { class: "console", "{script}" }
+            ShellCode { source: script.to_owned(), id: "boot-userdata-script" }
         } else { p { class: "small muted", "No userdata script configured." } }
         if auth.is_admin() {
             p { class: "small muted", "Stop the VM before changing boot inputs." }
+        }
+        for id in [vm["id"].as_str().unwrap_or_default().to_owned()] {
+            launch_plan::LaunchPlan { key: "plan-{id}", id }
         }
         if editing() {
             editor::BootEditor { vm: vm.clone(), onclose: move |_| editing.set(false), onsaved: move |_| { editing.set(false); onchanged.call(()); } }

@@ -86,3 +86,19 @@ async fn snapshot_catalog_and_guest_files() -> anyhow::Result<()> {
     let result = Harness::guarded(journeys::snapshots(&harness)).await;
     harness.complete(result).await
 }
+
+#[tokio::test]
+#[ignore = "requires the built UI, Firemage binary, Chromium and chromedriver; run just test-e2e"]
+async fn job_type_history_and_overrides() -> anyhow::Result<()> {
+    let harness = Harness::new("job-runs").await?;
+    let result = Harness::guarded(journeys::job_runs(&harness)).await;
+    harness.complete(result).await
+}
+
+#[tokio::test]
+#[ignore = "requires the built UI, Firemage binary, Chromium and chromedriver; run just test-e2e"]
+async fn network_monitoring_tab_form_and_networks() -> anyhow::Result<()> {
+    let harness = Harness::new("network-monitoring").await?;
+    let result = Harness::guarded(journeys::network_monitoring(&harness)).await;
+    harness.complete(result).await
+}

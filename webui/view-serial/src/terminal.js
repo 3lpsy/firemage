@@ -119,9 +119,12 @@ export function mountTerminal(containerId, statusId, actionId, id, csrf) {
       if (!isCurrent(current)) return;
       if (output.reset) terminal.reset();
       const data = Uint8Array.from(atob(output.base64), character => character.charCodeAt(0));
+      // The first page lands at the end; later writes follow it unless the reader scrolled up.
+      const fresh = offset === undefined || output.reset;
       offset = output.offset;
       if (data.length) await new Promise(resolve => terminal.write(data, resolve));
       if (!isCurrent(current)) return;
+      if (fresh) terminal.scrollToBottom();
       show(available ? "connected" : "waiting", message, "Disconnect", detail);
       current.timer = setTimeout(() => poll(current), 500);
     } catch (error) { fail(current, error); }

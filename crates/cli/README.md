@@ -1,8 +1,14 @@
-The `firemage` server and remote-management command line.
+The `firemage` binary: server, remote client, and daemonless `direct` mode.
 
-- Server/client options resolve from CLI, environment, and TOML.
-- Remote commands share the authenticated JSON API; credentials stay separate from config.
+- One clap tree, one `Backend` enum: every resource verb (`kernel`, `asset`, `network`, `egress`, `upstream-proxy`, `secret`, `snapshot`, `vm`, `activity`, `host`) runs over the API (`Remote`) or in-process against a data directory (`Direct`). `<resource>/command.rs` parses and prints, `<resource>/backend.rs` holds the two arms per verb.
+- `inputs/` holds the argument forms of the resource documents: every create verb takes `--file DOC.toml` or field flags (`network create --name --subnet --gateway --policy`, `upstream-proxy create --alias --endpoint --proxy-username --password-secret`, `egress create --alias --upstream-proxy --rule "[deny] METHODS SCHEME://HOST[:PORT]/PATH [Name=bearer:SECRET]"`, `vm create --name --image --kernel --network ...`).
+- `resolve.rs` turns a name or alias into an id for every verb (`vm get NAME`, `egress get ALIAS`, `asset get ALIAS`, `vm egress assign VM POLICY`), and `--run` on run-scoped verbs takes an id, a run number, `latest` or `first`.
+- `upsert.rs` is create-or-replace by name or alias, shared by `direct apply` and the `--replace` flag of the create verbs and `vm import`.
+- Per-VM relations are `vm egress assign|clear|status`, `vm snapshot save|restore|export|import`, `vm attachment list|add|remove`, `vm run list|get|delete`, `vm file ls|cp|download`; `vm file` and outputs walk guest paths by inode (`guest.rs`).
+- Server-only: `serve`, `login`, `authtoken`, `logout`, `whoami`, `apitoken`, `user` (including `user bootstrap`), `config`, `vm api`, `vm wait`, pause/resume/shutdown/prepare/launch/metadata and every `vm snapshot` verb.
+- `direct -d DIR <verb>`: `init`, `check`, `apply MANIFEST`, `dispose`, plus the shared resources under the fixed direct owner. `vm start` runs in the foreground, echoes serial, mirrors the Job exit code (255 when absent, 130 on Ctrl-C) and copies declared `--output` files.
+- `manifest init|add|remove|validate|export` builds and checks manifests offline (`export` reads a data directory).
+- Ids embedded in URL paths are checked before any request; other validation lives in wire and the runtime.
 - Production builds omit `tests-infra`; opt-in development builds expose its confirmed test command.
-- Named secrets use a hidden terminal prompt or stdin; VM input uploads remain independent of guest networking.
-- `kernel list/upload/download/alias/delete` manages the server catalog by filename. Upload/download require `--alias`; downloads accept optional SHA-256 verification. Writes require an administrator.
-- `asset list/upload/download/alias/delete` manages your reusable VM input files; upload requires a unique `--alias`.
+- Output: reads and creating or updating mutations print the JSON response; body-less mutations (deletes, logout) print nothing and exit 0.
+- `vm network events|summary|clear|export|pcap ID [--run]` (`events` and `export` share the route's `--kind --verdict --q --port --since --until` filters), `network traffic NAME [--since --until]`, `network clear-events --yes` and `--monitor off|metadata|pcap` on `vm start`, `vm create --start` and `direct vm start` cover network monitoring in both backends; the direct summary line adds `network_rows` and `denied` when monitoring was on.

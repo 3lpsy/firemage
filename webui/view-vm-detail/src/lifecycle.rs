@@ -1,9 +1,59 @@
+use crate::actions_help::ActionsHelp;
+use dioxus::prelude::*;
 use serde_json::Value;
 
+/// Lifecycle row: state-driven actions, Start with overrides for Jobs, Duplicate, Configure,
+/// Delete VM and the actions help. `onaction` runs a VM action; `confirm` names one to confirm.
+#[component]
+pub fn LifecycleBar(
+    vm: Value,
+    networks: Value,
+    busy: Signal<bool>,
+    confirm: Signal<String>,
+    delete_snapshots: Signal<bool>,
+    duplicating: Signal<bool>,
+    overriding: Signal<bool>,
+    onaction: EventHandler<String>,
+    onedit: EventHandler<()>,
+) -> Element {
+    let (mut confirm, mut delete_snapshots, mut duplicating, mut overriding) =
+        (confirm, delete_snapshots, duplicating, overriding);
+    let editable = matches!(vm["state"].as_str(), Some("defined" | "stopped" | "failed"));
+    let is_job = vm["spec"]["kind"] == "job";
+    rsx! {
+        div { class: "actions wrap",
+            for (label, command, enabled) in controls(&vm, &networks) {
+                if enabled {
+                    button { disabled: busy(), class: if command == "start" { "primary" } else if command == "stop" { "danger subtle" } else { "" },
+                        onclick: move |_| if command == "stop" { confirm.set("stop".into()) } else { onaction.call(command.into()) },
+                        "{label}"
+                    }
+                }
+                if command == "start" && enabled && is_job {
+                    button { disabled: busy(), onclick: move |_| overriding.set(true), "Start with overrides" }
+                }
+            }
+            button { disabled: busy() || vm["spec"]["socket"].is_string(), onclick: move |_| duplicating.set(true), "Duplicate VM" }
+            div { class: "actions",
+                button { disabled: busy() || !editable, onclick: move |_| onedit.call(()), "Configure" }
+                button { class: "danger subtle", disabled: busy() || !editable,
+                    title: "Stop the VM before deleting its managed disks and files",
+                    onclick: move |_| { delete_snapshots.set(false); confirm.set("delete".into()); },
+                    "Delete VM"
+                }
+                ActionsHelp {}
+            }
+        }
+    }
+}
+
+/// Lifecycle actions as (label, command, enabled) for the VM's state, type and network policy.
 pub fn controls(vm: &Value, networks: &Value) -> Vec<(&'static str, &'static str, bool)> {
     let state = vm["state"].as_str().unwrap_or_default();
     let spec = &vm["spec"];
     let editable = matches!(state, "defined" | "stopped" | "failed");
+    // Jobs run only through Start: no prepared (ready) state and no manual launch.
+    let is_job = spec["kind"] == "job";
     let unrestricted_network = spec["network"].is_null()
         || networks
             .as_array()
@@ -22,8 +72,8 @@ pub fn controls(vm: &Value, networks: &Value) -> Vec<(&'static str, &'static str
     ) && unrestricted_network;
     vec![
         ("Start", "start", editable || state == "ready"),
-        ("Prepare", "prepare", editable),
-        ("Launch", "launch", editable && manual),
+        ("Prepare", "prepare", editable && !is_job),
+        ("Launch", "launch", editable && manual && !is_job),
         ("Pause", "pause", state == "running"),
         ("Resume", "resume", state == "paused"),
         ("Shut down", "shutdown", state == "running"),
@@ -87,6 +137,12 @@ mod tests {
             );
         }
         assert!(enabled("failed", "jailed", Value::Null, "stop"));
+        let job = controls(
+            &json!({"state":"stopped","spec":{"kind":"job","security":{"mode":"trusted"}}}),
+            &Value::Null,
+        );
+        let job_enabled = |action: &str| job.iter().find(|(_, c, _)| *c == action).unwrap().2;
+        assert!(job_enabled("start") && !job_enabled("prepare") && !job_enabled("launch"));
         let external = controls(
             &json!({"state":"running", "spec":{"socket":"/run/external.sock", "security":{"mode":"external"}}}),
             &Value::Null,

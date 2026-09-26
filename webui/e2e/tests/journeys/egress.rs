@@ -59,12 +59,14 @@ pub async fn egress(h: &Harness) -> Result<()> {
         .await?
         .click()
         .await?;
-    h.button("OpenAI preset").await?;
+    h.button("+ Add HTTP rule").await?;
+    h.fill("egress-rule-0-host", "api.openai.com").await?;
     super::egress_controls::folded_http_switch(h).await?;
     h.element(By::Css(".egress-credentials summary"))
         .await?
         .click()
         .await?;
+    h.button("+ Add injected header").await?;
     h.select_value("rule-0-header-0-secret", "cloud-token")
         .await?;
     h.radio("rule-0-signing", "HMAC SHA-256").await?;

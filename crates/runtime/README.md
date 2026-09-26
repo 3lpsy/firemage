@@ -1,6 +1,7 @@
 VM lifecycle, assets, seed inputs, and managed guest networking.
 
 - Persists VM definitions and observed state in SQLite; serializes operations per VM.
+- Owner-scoped list/get take `Option<&str>` (`None` = every owner) for networks and egress catalog views; `read_log`, `egress_status`, `attachments`/`edit_attachments`, `firecracker_request` and `import_vm_document` serve both the server and the CLI. `dispose_host_state`/`stop_orphans` clean a host without a VM row.
 - Owns Firecracker processes and verifies persisted process identity during recovery.
 - Resolves reusable egress policies/proxies, applies shared changes to running VMs, and recovers interrupted updates after daemon restart.
 - Resolves owner-scoped secrets for boot inputs, outbound proxy requests and OCI pulls; registry dependencies are checked on define/edit/prepare and stored VM documents contain references only.
@@ -9,5 +10,7 @@ VM lifecycle, assets, seed inputs, and managed guest networking.
 - Verifies jail identity during recovery and uses an isolated helper to extract guest output. Portable snapshots live in the configured snapshot library and include private disk copies. Uploaded snapshots require administrator trust before restore.
 - Kernel catalog references use stable filenames and unique aliases. Directory files receive persisted aliases automatically; catalog changes and VM references share a lifecycle lock.
 
-- Guest file browsing requires a stopped VM and holds its lifecycle lock while reading the root disk; downloads use private temporary files.
+- Guest file browsing requires a stopped VM (or a finished Job run) and holds its lifecycle lock while reading the root disk; downloads use private temporary files.
+- Jobs (`runs` module) clone the base and writable drives into `runs/<run>/` per start, stamp the base inputs so edits rebuild it, mirror the VM state onto the active run and finalize it with the guest exit code and disk size; Persistent VMs keep today's single live disk and are the only snapshot sources.
 - Optional Web Terminal injects the embedded static helper into the seed and manages a private vsock device; `firemage_guest_bin_path` overrides the payload.
+- Network monitoring (`netmon` module): `network_tap` takes the boot's effective `MonitoringSpec`, plans an nflog group, installs counted rules and starts a `firemage-netmon` session whose writer batches rows into SQLite with cap, drop, boot and stop markers; `teardown_network` stops it before removing the TAP on every stop path; `recover_captures` re-attaches after a restart; `network_events|summary|clear_network|network_pcap|network_traffic` serve the server and the CLI, and the proxy's `EgressSink` routes to the VM's capture.

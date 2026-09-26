@@ -1,4 +1,3 @@
-use super::view;
 use crate::{App, error::Result, identity::Identity};
 use axum::{
     Json,
@@ -13,16 +12,9 @@ pub async fn list(
     identity: Identity,
     State(app): State<App>,
 ) -> Result<Json<Vec<CatalogEgressPolicy>>> {
-    let rows = firemage_queries::egress_policies(
-        &app.runtime.db,
-        (!identity.user.admin).then_some(identity.user.id.as_str()),
-    )
-    .await?;
-    let mut result = Vec::with_capacity(rows.len());
-    for row in rows {
-        result.push(view::policy(&app, row).await?);
-    }
-    Ok(Json(result))
+    Ok(Json(
+        app.runtime.catalog_policies(identity.owner_scope()).await?,
+    ))
 }
 pub async fn get(
     identity: Identity,
@@ -30,7 +22,9 @@ pub async fn get(
     Path(id): Path<String>,
 ) -> Result<Json<CatalogEgressPolicy>> {
     Ok(Json(
-        view::policy(&app, view::owned_policy(&app, &identity, &id).await?).await?,
+        app.runtime
+            .catalog_policy(identity.owner_scope(), &id)
+            .await?,
     ))
 }
 pub async fn create(
@@ -39,14 +33,13 @@ pub async fn create(
     Json(input): Json<EgressPolicyInput>,
 ) -> Result<Json<CatalogEgressPolicy>> {
     identity.ensure_admin()?;
-    input.validate()?;
     let row = app
         .runtime
         .create_egress_policy(&identity.user.id, input)
         .await?;
     app.record(&identity, "egress.policy.create", &row.id)
         .await?;
-    Ok(Json(view::policy(&app, row).await?))
+    Ok(Json(app.runtime.policy_view(row).await?))
 }
 pub async fn update(
     identity: Identity,
@@ -55,13 +48,13 @@ pub async fn update(
     Json(input): Json<EgressPolicyUpdate>,
 ) -> Result<Json<CatalogEgressPolicy>> {
     identity.ensure_admin()?;
-    let row = view::owned_policy(&app, &identity, &id).await?;
+    let row = app.runtime.policy_row(identity.owner_scope(), &id).await?;
     let row = app
         .runtime
         .update_egress_policy(&row.owner_id, &id, input)
         .await?;
     app.record(&identity, "egress.policy.update", &id).await?;
-    Ok(Json(view::policy(&app, row).await?))
+    Ok(Json(app.runtime.policy_view(row).await?))
 }
 pub async fn delete(
     identity: Identity,
@@ -69,7 +62,7 @@ pub async fn delete(
     Path(id): Path<String>,
 ) -> Result<StatusCode> {
     identity.ensure_admin()?;
-    let row = view::owned_policy(&app, &identity, &id).await?;
+    let row = app.runtime.policy_row(identity.owner_scope(), &id).await?;
     app.runtime.delete_egress_policy(&row.owner_id, &id).await?;
     app.record(&identity, "egress.policy.delete", &id).await?;
     Ok(StatusCode::NO_CONTENT)

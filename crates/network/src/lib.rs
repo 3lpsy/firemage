@@ -1,6 +1,8 @@
+mod counters;
 mod host;
 mod live;
 mod policy;
+pub use counters::*;
 pub use host::*;
 pub use live::{RulesReplacement, quiesce, replace_rules, resume};
 pub use policy::*;

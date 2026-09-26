@@ -63,10 +63,15 @@ pub fn BootEditor(
                     p { class: "small muted", "Copy files into the guest. No host directories are shared." }
                     for index in 0..files.read().len() { FileFields { files, index, error } }
                     button { r#type: "button", onclick: move |_| files.write().push(json!({"path":"","destination":"","content":"","encoding":"utf8","uid":0,"gid":0,"_mode":"0644"})), "+ Add boot file" }
-                    h3 { class: "egress-section", "Userdata"
-                        Info { title: "Userdata execution order", "Userdata is a shell script run after networking, environment variables, and file copies are ready. The OCI guest runs it using /bin/sh. Custom images must implement the seed initialization sequence. Use secret environment references instead of putting credentials in this script." }
+                    div { class: "egress-section",
+                        div { class: "heading compact vm-tab-heading",
+                            h3 { label { r#for: "boot-userdata", "Userdata" }
+                                Info { title: "Userdata execution order", "Userdata is a shell script run after networking, environment variables, and file copies are ready. The OCI guest runs it using /bin/sh. Custom images must implement the seed initialization sequence. Use secret environment references instead of putting credentials in this script." }
+                            }
+                            div { class: "actions", CopyButton { source: CopySource::Text(userdata()), label: "Copy userdata input" } }
+                        }
                     }
-                    ShellEditor { label: "Post-setup script", id: "boot-userdata", value: userdata, rows: 8 }
+                    ShellEditor { label: "Userdata", show_label: false, id: "boot-userdata", value: userdata, rows: 8 }
                 }
                 if onapply.is_some() { p { class: "small muted", "Applied changes are saved when you submit the VM form." } }
                 div { class: "actions end",

@@ -10,3 +10,6 @@ serde.workspace = true
 ipnet.workspace = true
 firemage-request-signing = { path = "../request-signing", default-features = false }
 url.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

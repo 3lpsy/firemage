@@ -47,6 +47,7 @@ impl Runtime {
                         network: network.clone(),
                         attachment: attachment.clone(),
                         ports: policy.as_ref().map(EgressPolicy::ports).unwrap_or_default(),
+                        monitor: self.monitor_rules_for_replace(&row.id).await,
                     }])
                     .await?;
                     firemage_network::resume(&row.id, &network, attachment).await?;
@@ -56,14 +57,8 @@ impl Runtime {
                         return Err(error.into());
                     }
                     if row.error.as_deref().is_some_and(is_egress_error) {
-                        firemage_queries::set_vm_state(
-                            &self.db,
-                            row.clone(),
-                            &row.state,
-                            None,
-                            row.pid,
-                        )
-                        .await?;
+                        self.set_state(row.clone(), &row.state, None, row.pid)
+                            .await?;
                     }
                 }
                 anyhow::Ok(())
@@ -87,14 +82,8 @@ impl Runtime {
                         " Could not persist egress recovery marker: {error}"
                     ));
                 }
-                firemage_queries::set_vm_state(
-                    &self.db,
-                    row.clone(),
-                    &row.state,
-                    Some(message),
-                    row.pid,
-                )
-                .await?;
+                self.set_state(row.clone(), &row.state, Some(message), row.pid)
+                    .await?;
             }
         }
         Ok(())

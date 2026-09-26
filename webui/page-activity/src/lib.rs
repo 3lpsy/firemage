@@ -14,7 +14,6 @@ pub fn Activity() -> Element {
             div {
                 div { class: "eyebrow", "OBSERVABILITY" }
                 h1 { "Activity" }
-                p { class: "muted", "Recent operations recorded by this server." }
             }
             button { class: "icon-button", title: "Refresh activity", "aria-label": "Refresh activity", onclick: move |_| refresh += 1, Icon { name: "refresh", size: 16 } }
         }

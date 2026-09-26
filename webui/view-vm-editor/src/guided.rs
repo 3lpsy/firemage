@@ -27,6 +27,14 @@ pub fn Guided(
         .and_then(|row| row["name"].as_str())
         .unwrap_or("Selected network")
         .to_owned();
+    let workload_summary: String = if (fields.source)() != "oci" {
+        "Guest managed"
+    } else if (fields.command)().trim().is_empty() {
+        "Image command"
+    } else {
+        "Command override"
+    }
+    .into();
     let mut terminal = fields.terminal;
     let attachments = fields.attachments;
     let count = |key: &str| base.read()[key].as_array().map_or(0, Vec::len);
@@ -42,13 +50,13 @@ pub fn Guided(
         div { class: "vm-form-layout",
             crate::sections::SectionIndex {}
             div { class: "vm-form-sections",
-                Section { id: "machine", title: "Machine", summary: format!("{} · {}", (fields.mode)(), (fields.isolation)()), expanded: true,
+                Section { id: "machine", title: "Machine", summary: format!("{} · {} · {}", kind_label(crate::spec::effective_kind(&(fields.kind)(), &(fields.source)(), &(fields.mode)())), (fields.mode)(), (fields.isolation)()), expanded: true,
                     crate::machine::Machine { fields, existing }
                 }
                 Section { id: "storage", title: "Image and disks", summary: format!("{} · {} additional drives", (fields.source)(), count("drives")), expanded: true,
                     crate::storage::Storage { fields, existing, onconfigure }
                 }
-                Section { id: "workload", title: "Workload", summary: if (fields.source)() == "oci" { (fields.workload_mode)() } else { "Guest managed".into() },
+                Section { id: "workload", title: "Workload", summary: workload_summary,
                     crate::workload::Workload { fields }
                 }
                 Section { id: "network", title: "Network", summary: if (fields.network)().is_empty() { "No network".into() } else { format!("{} · {}", network_name, (fields.address)()) },
@@ -91,4 +99,8 @@ pub fn Guided(
             }
         }
     }
+}
+
+fn kind_label(kind: &str) -> &'static str {
+    if kind == "job" { "Job" } else { "Persistent" }
 }

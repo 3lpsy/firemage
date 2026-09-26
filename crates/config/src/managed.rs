@@ -16,7 +16,7 @@ pub struct ConfigView {
     pub writable: bool,
     pub host_only: Vec<String>,
 }
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigEdit {
     pub toml: String,
@@ -235,6 +235,9 @@ fn normalized(config: &Server) -> anyhow::Result<serde_json::Value> {
     config.asset_max_bytes = Some(config.asset_max_bytes());
     config.snapshot_dir = Some(config.snapshot_dir());
     config.snapshot_max_bytes = Some(config.snapshot_max_bytes());
+    config.network_max_rows = Some(config.network_max_rows());
+    config.network_pcap_max_bytes = Some(config.network_pcap_max_bytes());
+    config.network_pcap_full = Some(config.network_pcap_full());
     config.session_ttl = Some(config.session_ttl()? as u64);
     if config.unix_socket.is_none() && config.listen.is_none() {
         config.listen = Some("127.0.0.1:8080".into());

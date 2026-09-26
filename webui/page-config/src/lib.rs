@@ -92,7 +92,6 @@ pub fn Config() -> Element {
             div {
                 div { class: "eyebrow", "ADMINISTRATION" }
                 h1 { "Configuration" }
-                p { class: "muted", "Server TOML, effective settings, and active overrides." }
             }
             div { class: "actions",
                 button {

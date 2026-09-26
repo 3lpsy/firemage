@@ -153,12 +153,19 @@ printf 'native-private-oci-ok\\n' > /firemage/output/result
                       userdata=userdata + '[ "$UPDATED_ENV" = after-stop ]\n')
         assert harness.request("PUT", f"/v1/vms/{vm}", edited)["state"] == "stopped"
         assert harness.action(vm, "refresh")["state"] == "stopped"
-        assert harness.action(vm, "prepare")["state"] == "ready"
+        assert returned["spec"]["kind"] == "job", "managed OCI images default to Job"
+        try:
+            harness.action(vm, "prepare")
+        except AssertionError as error:
+            assert "Job VMs run only through start" in str(error), error
+        else:
+            raise AssertionError("Job accepted prepare")
         assert harness.action(vm, "start")["state"] == "running"
         harness.state(vm, "stopped")
         assert harness.output(vm, "exit-code") == b"0\n", harness.console(vm)
         assert harness.output(vm, "result") == b"native-private-oci-ok\n"
-        print("PASS stopped environment edit: preserves stopped state, prepare regenerates seed, next boot reads updated environment", flush=True)
+        assert [run["number"] for run in harness.runs(vm)] == [2, 1]
+        print("PASS stopped environment edit: preserves stopped state, Jobs reject prepare, next run reads updated environment", flush=True)
         rootfs = returned["spec"]["rootfs"]
         verify_web_shell(harness, rootfs)
         no_command_manifest, no_command_config = commandless_fixture(directory, manifest, config)
@@ -167,37 +174,57 @@ printf 'native-private-oci-ok\\n' > /firemage/output/result
             f"/v2/test/image/blobs/{digest(no_command_config)}": (no_command_config, "application/vnd.oci.image.config.v1+json"),
         })
         commandless_rootfs = dict(rootfs, image=f"127.0.0.1:{server.server_port}/test/image@{digest(no_command_manifest)}")
+        # A commandless image is a Job by default; Jobs reject prepare and the missing command surfaces from start.
         rejected = harness.define("oci-no-command", "exit 99", rootfs=commandless_rootfs)
         try:
             harness.action(rejected, "prepare")
         except AssertionError as error:
+            assert "Job VMs run only through start" in str(error), error
+        else:
+            raise AssertionError("Job accepted prepare")
+        try:
+            harness.action(rejected, "start")
+        except AssertionError as error:
             assert "OCI image has no command" in str(error), error
         else:
-            raise AssertionError("commandless OCI image prepared without an override")
+            raise AssertionError("commandless OCI image started without an override")
         assert not (harness.data / "vms" / rejected / "rootfs.ext4").exists()
-        for mode, code in [("one-shot", 7), ("keep-alive", 0)]:
-            command = ["/bin/sh", "-c", "set -eu; [ \"$(sha256sum /root/auth.json | cut -d ' ' -f 1)\" = " + file_digest + " ]; [ \"$(stat -c '%a' /root/auth.json)\" = 600 ]; [ \"$(cat /firemage/output/userdata-result)\" = ready ]; printf 'override-ok\\n' > /firemage/output/result; echo FIREMAGE_MAIN_DONE; exit " + str(code)]
-            worker = harness.define("oci-" + mode, "exit 99", rootfs=commandless_rootfs if mode == "one-shot" else rootfs,
+        assert harness.runs(rejected) == [], "a failed base build recorded a run"
+        for kind, code in [("job", 7), ("persistent", 0)]:
+            # The Job marks its disk on the first run only; a fresh clone must not carry it.
+            command = ["/bin/sh", "-c", "set -eu; [ \"$(sha256sum /root/auth.json | cut -d ' ' -f 1)\" = " + file_digest + " ]; [ \"$(stat -c '%a' /root/auth.json)\" = 600 ]; [ \"$(cat /firemage/output/userdata-result)\" = ready ]; printf 'override-ok\\n' > /firemage/output/result; [ -e /firemage/output/marker ] || printf 'first\\n' > /firemage/output/marker; echo FIREMAGE_MAIN_DONE; exit " + str(code)]
+            worker = harness.define("oci-" + kind, "exit 99", rootfs=commandless_rootfs if kind == "job" else rootfs,
                 boot_args="console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw", userdata=userdata,
-                workload={"mode": mode, "command": command},
+                kind=kind, workload={"command": command},
                 secret_attachments=[{"secret": "guest-file", "destination": "/root/auth.json"}])
             harness.action(worker, "start")
-            if mode == "keep-alive":
-                wait_for("keep-alive main completion", lambda: "main program will not restart; guest remains running" in harness.console(worker))
+            if kind == "persistent":
+                wait_for("persistent main completion", lambda: "main program will not restart; guest remains running" in harness.console(worker))
                 assert harness.request("GET", f"/v1/vms/{worker}")["state"] == "running"
                 harness.action(worker, "stop")
             else:
                 harness.state(worker, "stopped")
-            if mode == "one-shot":
-                completed = harness.console(worker).count("FIREMAGE_MAIN_DONE")
+            if kind == "job":
+                first = harness.runs(worker)
+                assert len(first) == 1 and first[0]["state"] == "stopped" and first[0]["exit_code"] == code, first
+                assert harness.console(worker, first[0]["id"]).count("FIREMAGE_MAIN_DONE") == 1
+                assert harness.output(worker, "marker", first[0]["id"]) == b"first\n"
                 harness.action(worker, "start")
                 harness.state(worker, "stopped")
-                assert harness.console(worker).count("FIREMAGE_MAIN_DONE") == completed + 1, "one-shot restart did not rerun the workload"
+                runs = harness.runs(worker)
+                assert [run["number"] for run in runs] == [2, 1] and all(run["exit_code"] == code for run in runs), runs
+                assert harness.console(worker).count("FIREMAGE_MAIN_DONE") == 1, "run logs were not separated"
+                assert harness.output(worker, "marker", runs[0]["id"]) == b"first\n", "run 2 did not start from the unchanged base"
+                assert harness.output(worker, "result", runs[1]["id"]) == b"override-ok\n"
+                assert all(run["disk_bytes"] > 0 for run in runs)
+                harness.request("DELETE", f"/v1/vms/{worker}/runs/{runs[1]['id']}")
+                assert not (harness.data / "vms" / worker / "runs" / runs[1]["id"]).exists(), "deleted run directory remains"
+                assert [run["number"] for run in harness.runs(worker)] == [2]
             assert harness.output(worker, "exit-code") == f"{code}\n".encode(), harness.console(worker)
             assert harness.output(worker, "result") == b"override-ok\n"
             assert file_credential not in json.dumps(harness.request("GET", f"/v1/vms/{worker}"))
         assert server.authorized == set(server.files), "commandless OCI manifest was not pulled"
-        print("PASS OCI workload: commandless image override and missing-command rejection, userdata before main, secret files, nonzero one-shot exit, restart without Stop, and keep-alive", flush=True)
+        print("PASS OCI workload: commandless image override and missing-command rejection, userdata before main, secret files, nonzero Job exit, fresh disk per run with kept history, run deletion, and Persistent", flush=True)
         print("PASS native OCI: private TLS registry, vault authentication, image command/environment, userdata, offline guest", flush=True)
     finally:
         server.shutdown()

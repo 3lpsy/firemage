@@ -80,9 +80,11 @@ impl Runtime {
         &self,
         row: &firemage_orm::vms::Model,
         spec: &VmSpec,
+        disks: &crate::runs::RunDisks,
     ) -> anyhow::Result<()> {
         self.resource_path(row, "kernel", false).await?;
-        self.resource_path(row, "rootfs.ext4", true).await?;
+        self.resource_path_from(row, spec, &disks.root, "rootfs.ext4", true)
+            .await?;
         if spec.initrd.is_some() {
             self.resource_path(row, "initrd", false).await?;
         }
@@ -90,7 +92,13 @@ impl Runtime {
             self.resource_path(row, "seed.ext4", false).await?;
         }
         for drive in &spec.drives {
-            self.resource_path(row, &format!("drive-{}.img", drive.id), !drive.read_only)
+            let name = crate::runs::drive_file(&drive.id);
+            let source = disks
+                .drives
+                .get(&drive.id)
+                .cloned()
+                .unwrap_or_else(|| self.directory(&row.id).join(&name));
+            self.resource_path_from(row, spec, &source, &name, !drive.read_only)
                 .await?;
         }
         Ok(())

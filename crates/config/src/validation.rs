@@ -60,6 +60,14 @@ impl Server {
                 )),
             "asset_dir must be an absolute directory without traversal"
         );
+        anyhow::ensure!(
+            (1_000..=10_000_000).contains(&self.network_max_rows()),
+            "network_max_rows must be 1000-10000000"
+        );
+        anyhow::ensure!(
+            (1024 * 1024..=64 * 1024 * 1024 * 1024).contains(&self.network_pcap_max_bytes()),
+            "network_pcap_max_bytes must be 1 MiB-64 GiB"
+        );
         self.validate_unix_socket()?;
         anyhow::ensure!(
             self.jailer_uid_base.is_some() == self.jailer_uid_count.is_some(),

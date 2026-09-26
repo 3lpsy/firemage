@@ -1,7 +1,13 @@
-use crate::{ca::Authority, http, resolve};
+use crate::{
+    ca::Authority,
+    counting::Counted,
+    http, resolve,
+    sink::{EgressSink, NoopSink, ProxyEvent, ProxyKind},
+};
 use anyhow::{Result, ensure};
 use firemage_egress_policy::EgressPolicy;
 use firemage_request_signing::SecretResolver;
+use firemage_wire::Verdict;
 use std::{
     collections::HashMap,
     net::{Ipv4Addr, SocketAddrV4},
@@ -27,6 +33,7 @@ struct Inner {
     state: Arc<RwLock<State>>,
     mutation: Mutex<()>,
     shutdown: CancellationToken,
+    sink: Arc<dyn EgressSink>,
 }
 #[derive(Default)]
 struct State {
@@ -56,12 +63,20 @@ impl Drop for Inner {
 
 impl EgressManager {
     pub async fn new(directory: impl AsRef<Path>) -> Result<Self> {
+        Self::new_with_sink(directory, Arc::new(NoopSink)).await
+    }
+    /// One sink per manager receives every proxy and tunnel outcome, keyed by VM id.
+    pub async fn new_with_sink(
+        directory: impl AsRef<Path>,
+        sink: Arc<dyn EgressSink>,
+    ) -> Result<Self> {
         Ok(Self {
             inner: Arc::new(Inner {
                 ca: Arc::new(Authority::load(directory.as_ref())?),
                 state: Arc::default(),
                 mutation: Mutex::new(()),
                 shutdown: CancellationToken::new(),
+                sink,
             }),
         })
     }
@@ -127,6 +142,7 @@ impl EgressManager {
                 key,
                 self.inner.state.clone(),
                 self.inner.ca.clone(),
+                self.inner.sink.clone(),
                 cancel.clone(),
             ));
             state.listeners.insert(key, Listener { cancel, task });
@@ -175,6 +191,7 @@ async fn listen(
     key: ListenerKey,
     state: Arc<RwLock<State>>,
     ca: Arc<Authority>,
+    sink: Arc<dyn EgressSink>,
     cancel: CancellationToken,
 ) {
     loop {
@@ -183,29 +200,36 @@ async fn listen(
         let state = state.read().await;
         let entry = state
             .registrations
-            .values()
-            .find(|v| {
+            .iter()
+            .find(|(_, v)| {
                 std::net::IpAddr::V4(v.guest) == peer.ip()
                     && v.gateway == *key.ip()
                     && v.policy.ports().contains(&key.port())
             })
-            .cloned();
-        if let Some(entry) = entry
+            .map(|(id, v)| (id.clone(), v.clone()));
+        if let Some((vm, entry)) = entry
             && let Ok(permit) = entry.connections.clone().try_acquire_owned()
         {
-            entry
-                .tasks
-                .clone()
-                .spawn(connection(stream, key.port(), entry, ca.clone(), permit));
+            entry.tasks.clone().spawn(connection(
+                stream,
+                key.port(),
+                vm,
+                entry,
+                ca.clone(),
+                sink.clone(),
+                permit,
+            ));
         }
     }
 }
 
 async fn connection(
-    mut stream: TcpStream,
+    stream: TcpStream,
     port: u16,
+    vm: String,
     entry: Registration,
     ca: Arc<Authority>,
+    sink: Arc<dyn EgressSink>,
     permit: OwnedSemaphorePermit,
 ) {
     if let Some(policy) = entry.policy.http.filter(|p| p.port == port) {
@@ -219,10 +243,18 @@ async fn connection(
                 tasks: entry.tasks,
                 secrets: entry.secrets,
                 upstream: entry.policy.upstream,
+                vm,
+                sink,
             }),
         )
         .await;
     } else if let Some(tunnel) = entry.policy.tunnels.iter().find(|t| t.listen_port == port) {
+        let started = std::time::Instant::now();
+        let kind = ProxyKind::Tunnel {
+            name: tunnel.name.clone(),
+            target: (tunnel.target_host.clone(), tunnel.target_port),
+        };
+        let (mut stream, guest) = Counted::new(stream);
         let work = async {
             let target = resolve::destination(
                 &tunnel.target_host,
@@ -231,7 +263,7 @@ async fn connection(
                 false,
             )
             .await?;
-            let mut upstream = tokio::time::timeout(
+            let upstream = tokio::time::timeout(
                 std::time::Duration::from_secs(10),
                 crate::transport::connect(
                     target,
@@ -240,9 +272,31 @@ async fn connection(
                 ),
             )
             .await??;
+            // Counts survive an aborted copy, which returns no totals of its own.
+            let (mut upstream, _) = Counted::new(upstream);
             tokio::io::copy_bidirectional(&mut stream, &mut upstream).await?;
             Ok::<_, anyhow::Error>(())
         };
-        tokio::select! {_ = entry.cancel.cancelled() => {}, _ = work => {}}
+        let result =
+            tokio::select! {_ = entry.cancel.cancelled() => Ok(()), result = work => result};
+        let mut event = ProxyEvent::new(&vm, kind, Verdict::Allowed);
+        event.host = Some(tunnel.target_host.clone());
+        event.port = Some(tunnel.target_port);
+        event.rule = Some(tunnel.name.clone());
+        event.bytes_out = guest.read.load(std::sync::atomic::Ordering::Relaxed);
+        event.bytes_in = guest.written.load(std::sync::atomic::Ordering::Relaxed);
+        event.duration_ms = started.elapsed().as_millis() as u64;
+        if let Err(error) = result {
+            event.verdict = Verdict::Failed;
+            event.reason = Some(short_reason(&error));
+        }
+        sink.emit(event);
     }
+}
+
+/// First line of an error, bounded; upstream detail never leaks credentials this way.
+pub(crate) fn short_reason(error: &anyhow::Error) -> String {
+    let text = error.to_string();
+    let line = text.lines().next().unwrap_or_default();
+    line.chars().take(160).collect()
 }

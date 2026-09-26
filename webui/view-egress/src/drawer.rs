@@ -52,7 +52,7 @@ pub fn Drawer(
                     rsx! {
                         Notice { message: error() }
                         if auth.is_admin() { button { class: "primary", onclick: move |_| onedit.call(edit_value.clone()), if kind == "proxies" { "Edit proxy" } else { "Edit policy" } } }
-                        dl { class: "egress-facts",
+                        dl { class: "key-values",
                             dt { "Alias" } dd { "{text(&value,\"alias\")}" }
                             dt { "Revision" } dd { "{value[\"revision\"]}" }
                             dt { "Owner" } dd { "{text(&value,\"owner_id\")}" }
@@ -105,7 +105,7 @@ fn PolicyDetails(value: Value) -> Element {
         }
     });
     rsx! {
-        dl { class: "egress-facts",
+        dl { class: "key-values",
             dt { "Upstream" } dd {
                 if value["upstream_proxy_id"].is_string() {
                     a { href: "#egress/proxies/{text(&value,\"upstream_proxy_id\")}", "{upstream.read().as_ref().and_then(|v|v.as_ref().ok()).map(|v|text(v,\"alias\")).unwrap_or_else(||\"View proxy\".into())}" }
@@ -116,8 +116,8 @@ fn PolicyDetails(value: Value) -> Element {
         h3 { "HTTP rules" }
         for rule in policy["http"]["rules"].as_array().into_iter().flatten() {
             div { class: "egress-rule-summary",
-                strong { "{text(rule,\"host\")}:{rule[\"port\"]}" }
-                p { class: "small", "{text(rule,\"scheme\")} · {crate::model::string(rule,\"methods\")} · {text(rule,\"path_prefix\")}" }
+                strong { if crate::model::is_deny(rule) { "deny " } "{crate::model::rule_target(rule)}" }
+                p { class: "small", if crate::model::string(rule,"methods").is_empty() { "all methods" } else { "{crate::model::string(rule,\"methods\")}" } " · {text(rule,\"path_prefix\")}" }
                 for (name,source) in rule["headers"].as_object().into_iter().flatten() {
                     p { class: "small muted", "{name}: " if source["secret"].is_string() { "secret {text(source,\"secret\")}" } else { "configured value" } }
                 }
@@ -134,7 +134,7 @@ fn PolicyDetails(value: Value) -> Element {
 #[component]
 fn ProxyDetails(value: Value) -> Element {
     rsx! {
-        dl { class: "egress-facts",
+        dl { class: "key-values",
             dt { "Endpoint" } dd { "{text(&value[\"proxy\"],\"url\")}" }
             dt { "Username" } dd { if value["proxy"]["username"]["secret"].is_string() { "Secret: {text(&value[\"proxy\"][\"username\"],\"secret\")}" } else { "{text(&value[\"proxy\"],\"username\")}" } }
             dt { "Password" } dd { if value["proxy"]["password"]["secret"].is_string() { "Secret: {text(&value[\"proxy\"][\"password\"],\"secret\")}" } else if value["proxy"]["password"].is_null() { "Not configured" } else { "Configured" } }

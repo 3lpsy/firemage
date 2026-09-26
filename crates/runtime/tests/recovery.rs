@@ -87,7 +87,7 @@ async fn failed_launch_persists_error() {
     let vm = runtime.define(&user.id, spec).await.unwrap();
     assert!(
         runtime
-            .action(&user.id, &vm.id, VmAction::Start)
+            .action(&user.id, &vm.id, VmAction::start())
             .await
             .is_err()
     );

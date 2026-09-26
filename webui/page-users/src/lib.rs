@@ -22,7 +22,6 @@ pub fn Users() -> Element {
             div {
                 div { class: "eyebrow", "ADMINISTRATION" }
                 h1 { "Users" }
-                p { class: "muted", "Manage local and OpenID Connect accounts." }
             }
             button {
                 class: "primary",

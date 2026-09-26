@@ -33,6 +33,7 @@ impl Runtime {
         );
         self.ensure_stopped_process(&row).await?;
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
+        anyhow::ensure!(!spec.kind().is_job(), "snapshots require a Persistent VM");
         self.ensure_isolation_policy(&spec)?;
         let directory = self.directory(id);
         tokio::fs::create_dir_all(&directory).await?;
@@ -49,7 +50,7 @@ impl Runtime {
             .await?;
         let mut swap = DiskSwap::install(&directory, stage.path(), &manifest)?;
         let attempt = async {
-            let starting = firemage_queries::set_vm_state(&self.db, row.clone(), "starting", None, None).await?;
+            let starting = self.set_state(row.clone(), "starting", None, None).await?;
             super::restore_files::preserve_diagnostics(&directory)?;
             self.launch_snapshot_with_assets(&starting, &manifest.spec).await?;
             let fc = Firecracker::new(std::path::Path::new(&row.socket))?;
@@ -57,7 +58,7 @@ impl Runtime {
             anyhow::ensure!(version["firecracker_version"] == manifest.firecracker_version, "snapshot Firecracker version differs from this host");
             let mut overrides = Vec::new();
             if let Some(net) = &spec.network {
-                let tap = self.network_tap(&starting, net).await?;
+                let tap = self.network_tap(&starting, net, &spec.monitoring).await?;
                 firemage_network::set_tap_mac(id, manifest.gateway_mac.as_deref().context("missing snapshot gateway MAC")?).await?;
                 overrides.push(json!({"iface_id":"eth0","host_dev_name":tap}));
             }
@@ -80,7 +81,7 @@ impl Runtime {
             self.ensure_jail_process(&starting, true).await?;
             let current = firemage_queries::vm(&self.db, owner, id).await?;
             let pid = current.pid;
-            view(firemage_queries::set_vm_state(&self.db, current, "paused", None, pid).await?)
+            view(self.set_state(current, "paused", None, pid).await?)
         }.await;
         match attempt {
             Ok(vm) => {
@@ -96,12 +97,11 @@ impl Runtime {
                 if stopped {
                     self.unregister_egress(id).await;
                     if spec.network.is_some() {
-                        let _ = firemage_network::remove(id).await;
+                        let _ = self.teardown_network(id).await;
                     }
                     let _ = self.cleanup_cgroup(&current).await;
                     if let Err(rollback) = swap.rollback() {
-                        firemage_queries::set_vm_state(
-                            &self.db,
+                        self.set_state(
                             current,
                             "unknown",
                             Some(format!("{error}; resource rollback failed: {rollback}")),
@@ -112,8 +112,7 @@ impl Runtime {
                     }
                 }
                 let retained_pid = if stopped { None } else { current.pid };
-                firemage_queries::set_vm_state(
-                    &self.db,
+                self.set_state(
                     current,
                     if stopped { "failed" } else { "unknown" },
                     Some(error.to_string()),

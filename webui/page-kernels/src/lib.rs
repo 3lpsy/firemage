@@ -48,7 +48,7 @@ pub fn Kernels() -> Element {
                         Empty { title: if search().is_empty() { "No kernels available" } else { "No matching kernels" }, description: "Add a kernel or refresh after placing one in the server's kernel directory." }
                     } else {
                         table { class: "kernel-table",
-                            thead { tr { th { "KERNEL" } th { "ALIAS" } th { "SIZE" } th { "ACTIONS" } } }
+                            thead { tr { th { "KERNEL" } th { "ALIAS" } th { "SIZE" } th { "aria-label": "Actions" } } }
                             tbody {
                                 for row in filtered {
                                     tr { key: r#"{text(row, "name")}"#,

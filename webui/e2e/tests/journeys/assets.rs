@@ -190,6 +190,29 @@ pub async fn assets(h: &Harness) -> Result<()> {
         renamed[0]["spec"]["attachments"][0] == *attachment,
         "asset alias edit changed the VM attachment"
     );
+    let original = h.api("/v1/assets").await?[0].clone();
+    h.row_button("worker-config", "Replace file").await?;
+    h.element(By::Id("asset-replace-section")).await?;
+    h.text("asset-review (defined)").await?;
+    h.text("keep the current file until they stop").await?;
+    let replacement = tempfile::NamedTempFile::new()?;
+    std::fs::write(replacement.path(), b"review configuration, second revision")?;
+    h.element(By::Id("asset-replace-file"))
+        .await?
+        .send_keys(replacement.path().to_string_lossy().as_ref())
+        .await?;
+    h.screenshot("asset-replace-dialog").await?;
+    h.modal_button("Replace file").await?;
+    h.absent(By::Id("asset-replace-section")).await?;
+    let replaced = h.api("/v1/assets").await?[0].clone();
+    anyhow::ensure!(
+        replaced["id"] == id
+            && replaced["alias"] == "worker-config"
+            && replaced["size_bytes"] == 37
+            && replaced["sha256"] != original["sha256"]
+            && replaced["updated_at"].as_i64() >= original["updated_at"].as_i64(),
+        "replacing the file changed identity or kept the old fingerprint"
+    );
     let delete = h
         .driver
         .find(By::XPath(

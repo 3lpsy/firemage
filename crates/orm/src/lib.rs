@@ -18,3 +18,7 @@ pub mod upstream_proxies;
 pub mod egress_policies;
 
 pub mod vm_egress_policies;
+
+pub mod vm_runs;
+
+pub mod network_events;

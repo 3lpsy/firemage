@@ -1,7 +1,14 @@
-use crate::{authority, ca::Authority, forwarding};
+use crate::{
+    authority,
+    ca::Authority,
+    denied::Denied,
+    forwarding, redact,
+    sink::{EgressSink, ProxyEvent, ProxyKind},
+};
 use bytes::Bytes;
-use firemage_egress_policy::{HttpProxy, HttpScheme};
+use firemage_egress_policy::HttpProxy;
 use firemage_request_signing::SecretResolver;
+use firemage_wire::Verdict;
 use http_body_util::{BodyExt, Full};
 use hyper::{
     Request, Response, StatusCode, body::Incoming, server::conn::http1, service::service_fn,
@@ -35,6 +42,8 @@ pub(crate) struct Context {
     pub tasks: tokio_util::task::TaskTracker,
     pub secrets: Arc<dyn SecretResolver>,
     pub upstream: Option<firemage_egress_policy::UpstreamProxy>,
+    pub vm: String,
+    pub sink: Arc<dyn EgressSink>,
 }
 
 pub(crate) async fn serve(stream: TcpStream, context: Arc<Context>) {
@@ -74,20 +83,23 @@ async fn handle(
             "CONNECT body denied"
         );
         anyhow::ensure!(
-            context
-                .policy
-                .rules
-                .iter()
-                .any(|r| r.scheme == HttpScheme::Https
-                    && r.host.eq_ignore_ascii_case(&target.0)
-                    && r.port == target.1),
+            context.policy.is_connect_allowed(&target.0, target.1),
             "CONNECT destination denied"
         );
         let acceptor = context.ca.acceptor(&target.0)?;
         Ok((target, acceptor))
     })();
-    let Ok((target, acceptor)) = checked else {
-        return Ok(response(StatusCode::FORBIDDEN, "CONNECT denied\n"));
+    let (target, acceptor) = match checked {
+        Ok(checked) => checked,
+        Err(error) => {
+            let mut event = ProxyEvent::new(&context.vm, ProxyKind::Connect, Verdict::Denied);
+            event.reason = Some(crate::manager::short_reason(&error));
+            event.host = request.uri().host().map(str::to_owned);
+            event.port = request.uri().port_u16();
+            event.method = Some("CONNECT".into());
+            context.sink.emit(event);
+            return Ok(response(StatusCode::FORBIDDEN, "CONNECT denied\n"));
+        }
     };
     let upgrade = hyper::upgrade::on(&mut request);
     context.tasks.clone().spawn(async move {
@@ -131,16 +143,60 @@ async fn serve_intercepted<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         .await;
 }
 
+/// Denials and upstream failures both answer 403; the event tells them apart.
 async fn forward_or_deny(
     request: Request<Incoming>,
     context: Arc<Context>,
     target: Option<(String, u16)>,
 ) -> Response<Body> {
-    match forwarding::forward(request, context, target).await {
-        Ok(response) => response,
-        Err(_) => response(
-            StatusCode::FORBIDDEN,
-            "Request denied or upstream unavailable\n",
-        ),
+    let started = std::time::Instant::now();
+    let mut event = ProxyEvent::new(&context.vm, ProxyKind::Http, Verdict::Allowed);
+    event.method = Some(request.method().as_str().to_owned());
+    event.scheme = Some(if target.is_some() { "https" } else { "http" }.into());
+    event.host = target
+        .as_ref()
+        .map(|t| t.0.clone())
+        .or_else(|| request.uri().host().map(str::to_owned));
+    event.port = target
+        .as_ref()
+        .map(|t| t.1)
+        .or_else(|| request.uri().port_u16());
+    event.path = request
+        .uri()
+        .path_and_query()
+        .map(|p| redact::path_with_query_names(p.as_str()));
+    let sink = context.sink.clone();
+    match forwarding::forward(request, context, target, &mut event).await {
+        Ok(response) => {
+            event.status = Some(response.status().as_u16());
+            let (parts, body) = response.into_parts();
+            let mut detail = serde_json::Map::new();
+            for name in ["content-type", "content-length"] {
+                if let Some(value) = parts.headers.get(name).and_then(|v| v.to_str().ok()) {
+                    detail.insert(name.into(), value.into());
+                }
+            }
+            event.detail = Some(serde_json::Value::Object(detail));
+            let body = crate::counting::CountedBody::new(body, move |bytes| {
+                event.bytes_in = bytes;
+                event.duration_ms = started.elapsed().as_millis() as u64;
+                sink.emit(event);
+            });
+            Response::from_parts(parts, BodyExt::boxed(body))
+        }
+        Err(error) => {
+            event.verdict = if error.is::<Denied>() {
+                Verdict::Denied
+            } else {
+                Verdict::Failed
+            };
+            event.reason = Some(crate::manager::short_reason(&error));
+            event.duration_ms = started.elapsed().as_millis() as u64;
+            sink.emit(event);
+            response(
+                StatusCode::FORBIDDEN,
+                "Request denied or upstream unavailable\n",
+            )
+        }
     }
 }

@@ -10,3 +10,4 @@
 /data/tmp
 
 __pycache__/
+ci/internal/example/assets/
