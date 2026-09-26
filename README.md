@@ -1,54 +1,32 @@
 # Firemage
 
-Firemage runs [Firecracker](https://firecracker-microvm.github.io/) microVMs from OCI images and disk images as a service. One binary is the server with an HTTP API and a web UI, the CLI, and a serverless direct mode for CI and single hosts.
+**Status**: Work In Progress / Proof of Concept
 
-**Status**: work in progress. The server has not had a third-party security review; do not expose it on adversarial networks.
+Firemage manages Firecracker microVMs through one binary, an HTTP JSON API, a CLI, and a desktop web UI.
 
-## Features
+- Launch OCI images or local and remote VM assets with TOML configuration.
+- Control VM lifecycle, snapshots, boot files, environment, and userdata.
+- Restrict guest networking with HTTP/TLS policies, credential injection, and TCP tunnels.
+- Use jailed host isolation by default, with explicit opt-in for trusted workloads.
 
-- **Jobs and persistent VMs**: a job boots a fresh clone of its image on every start and records the exit code; a persistent VM keeps its disk and can be paused and snapshotted.
-- **Egress policy**: guests reach only the hosts, methods and paths a policy allows, through a proxy that injects or signs credentials the guest never holds.
-- **Network monitoring**: every connection gets a verdict and a redacted proxy record, with optional packet capture, per VM or per network.
-- **Secrets, assets and kernels**: an owner catalog of vault secrets, uploaded or downloaded files and kernels that VM documents reference by name.
-- **Jailed by default**: each VM runs under the Firecracker jailer with its own UID, cgroup and TAP device; trusted workloads opt out.
-- **Direct mode**: the same verbs run without a server against a self-contained data directory, so a CI step can boot a VM and exit with its status.
+Documentation: [CLI](docs/CLI.md), [server configuration](docs/CONFIG.md), [direct mode](docs/DIRECT.md), [VMs](docs/VMS.md), [Jobs](docs/JOBS.md), [assets](docs/ASSETS.md), [snapshots](docs/SNAPSHOTS.md), [networks](docs/NETWORKS.md), [egress](docs/EGRESS.md), [kernels](docs/KERNELS.md), [monitoring](docs/MONITORING.md), [guest agent](docs/GUEST_AGENT.md), [jailer](docs/JAILER.md), [userdata](docs/USERDATA.md).
 
-## Quickstart
+Linux with KVM is required to run VMs. Jailed operation also requires the Firecracker jailer, cgroup v2, and a reserved host UID/GID range.
 
-Linux with KVM is required; jailed operation also needs the Firecracker jailer, cgroup v2 and a reserved UID range, see [Jailer](docs/JAILER.md).
-
-### Direct Mode Example
-
-Direct mode offers the same engine and VM ergonomics without having to spin up a server:
+To build, copy `.env.example` to `.env` and set `FIREMAGE_DEPENDENCY_INDEX` to your Cargo dependency proxy's HTTPS sparse index. Install `just` and Docker or Podman, then run:
 
 ```sh
-# Download firemage from the latest release and put it on PATH, then:
-sudo firemage direct -d ./lab init
-sudo firemage direct -d ./lab kernel import vmlinux-6.1.155 \
-  https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.15/x86_64/vmlinux-6.1.155 \
-  --sha256 <digest> --alias linux
-sudo firemage direct -d ./lab vm create --name hello --kernel linux \
-  --image docker.io/library/alpine:3 --size-mib 512 \
-  --command '["/bin/sh","-c","echo hello from a microVM"]' --start
+just docker-build
+just docker-verify
+just docker-release
 ```
 
-`vm create --start` boots the job in the foreground, echoes its console and exits with the guest's status. `firemage direct -d ./lab dispose` removes everything. For a shared server, `firemage user bootstrap NAME` then `firemage serve` and open the web UI, see [Configuration](docs/CONFIG.md).
+Builds reuse `target/podman` and copy the binary to `dist/firemage`. Release builds embed the web UI. Public source snapshots omit private deployment workflows and their checks.
 
-## Documentation
+**Security Warning**: This application has not undergone a third party security review. It is not recommended to deploy the server on adversarial or public networks.
 
-- Running VMs: [VM](docs/VM.md), [Jobs](docs/JOBS.md), [Persistent VMs](docs/VMS.md), [Userdata](docs/USERDATA.md), [Guest agent](docs/GUEST_AGENT.md), [Snapshots](docs/SNAPSHOTS.md)
-- Networking: [Networks](docs/NETWORKS.md), [Egress](docs/EGRESS.md), [Monitoring](docs/MONITORING.md)
-- Catalog: [Assets](docs/ASSETS.md), [Kernels](docs/KERNELS.md)
-- Operating: [CLI](docs/CLI.md), [Direct mode](docs/DIRECT.md), [Configuration](docs/CONFIG.md), [Jailer](docs/JAILER.md)
-
-## Building
-
-Copy `.env.example` to `.env` and set `FIREMAGE_DEPENDENCY_INDEX` to a Cargo sparse index (crates.io or a proxy). With `just` and Docker or Podman installed:
-
-```sh
-just docker-build      # debug binary in dist/firemage
-just docker-verify     # format, lint and tests
-just docker-release    # release binary with the embedded web UI
-```
-
-Native builds need static libc development libraries (`glibc-static` on Fedora) for the `firemage-guest` helper that the host embeds; `just` builds it first, and direct Cargo commands take it from `FIREMAGE_GUEST_BIN_PATH` after `just guest-build`.
+The host embeds the static `firemage-guest` helper for optional Web Terminal
+sessions. Release downloads also provide the helper for custom guest images.
+Native builds need static libc development libraries, such as `glibc-static`
+on Fedora. `just` builds the helper before the host; for direct Cargo commands,
+run `just guest-build` and export its output as `FIREMAGE_GUEST_BIN_PATH`.
