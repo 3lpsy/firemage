@@ -24,7 +24,7 @@ A server listens on TCP or on the socket, not both. Behind a reverse proxy, keep
 
 | Key | Default | Notes |
 | --- | --- | --- |
-| `data_dir` | `data` | Databases, VM directories, run disks, egress state; at most 81 bytes so VM socket paths fit, 49 when trusted VMs use the [web shell](GUEST_AGENT.md#web-shell). Restart. |
+| `data_dir` | `data` | Databases, VM directories, run disks, egress state; at most 81 bytes so VM socket paths fit. Restart. |
 | `database` | SQLite in `data_dir` | A SQLite URL such as `sqlite:///var/lib/firemage/firemage.db?mode=rwc`. Restart. |
 | `kernel_dir` | `/var/lib/firemage/kernels` | Kernel catalog; files placed here are picked up by name, see [Kernels](KERNELS.md). |
 | `asset_dir` | `/var/lib/firemage/assets/files` | Uploaded file assets, see [Assets](ASSETS.md). |

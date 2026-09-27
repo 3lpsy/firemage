@@ -39,7 +39,7 @@ sudo firemage direct -d ./lab vm create --name hello --kernel linux \
 - Running VMs: [VM](docs/VM.md), [Jobs](docs/JOBS.md), [Persistent VMs](docs/VMS.md), [Userdata](docs/USERDATA.md), [Guest agent](docs/GUEST_AGENT.md), [Snapshots](docs/SNAPSHOTS.md)
 - Networking: [Networks](docs/NETWORKS.md), [Egress](docs/EGRESS.md), [Monitoring](docs/MONITORING.md)
 - Catalog: [Assets](docs/ASSETS.md), [Kernels](docs/KERNELS.md)
-- Operating: [CLI](docs/CLI.md), [Direct mode](docs/DIRECT.md), [Manifests](docs/MANIFESTS.md), [Configuration](docs/CONFIG.md), [Jailer](docs/JAILER.md)
+- Operating: [CLI](docs/CLI.md), [Direct mode](docs/DIRECT.md), [Configuration](docs/CONFIG.md), [Jailer](docs/JAILER.md)
 
 ## Building
 

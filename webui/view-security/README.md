@@ -1,5 +1,5 @@
 Host isolation view in the VM inspector's Isolation tab.
 
-- Shows jailed, trusted, or externally managed host process ownership separately from guest privileges; the Isolation tab lists the limits with the deck's labels and units (MiB, %).
+- Shows jailed, trusted, or externally managed host process ownership separately from guest privileges.
 - Provides the guided creation mode selector and edits jailed process limits while preserving the full VM spec.
 - Isolation mode is fixed at creation; the server enforces deployment policy and validates limits.

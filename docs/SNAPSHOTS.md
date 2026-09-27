@@ -17,7 +17,7 @@ Job VMs cannot be snapshotted; every run starts from the base disk instead. The 
 | Verb | Effect |
 | --- | --- |
 | `vm snapshot save ID ALIAS` | Save the paused VM into the library under an alias |
-| `vm snapshot restore ID SNAPSHOT` | Load a library snapshot, by alias or id, into the stopped VM |
+| `vm snapshot restore ID SNAPSHOT_ID` | Load a library snapshot into the stopped VM |
 | `vm snapshot export ID --snapshot-path FILE --memory-path FILE` | Write raw Firecracker state and memory files |
 | `vm snapshot import ID --snapshot-path FILE --memory-path FILE` | Load raw files into a fresh VMM |
 
@@ -46,11 +46,11 @@ The builder VM from [Persistent VMs](VMS.md) is paused after its first build, sa
 ```sh
 firemage vm pause builder
 firemage vm snapshot save builder warm-cache
-firemage snapshot download warm-cache warm-cache.fmsnap
+firemage snapshot download <SNAPSHOT_ID> warm-cache.fmsnap
 
 # On the second host, with a stopped VM of the same shape.
 firemage snapshot upload warm-cache.fmsnap --alias warm-cache --trusted
-firemage vm snapshot restore builder warm-cache
+firemage vm snapshot restore builder <SNAPSHOT_ID>
 firemage vm resume builder
 ```
 

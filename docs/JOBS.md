@@ -9,7 +9,6 @@ A Job is a VM whose every start is a new run on a fresh clone of its base disk, 
 | Verb | Effect |
 | --- | --- |
 | `vm start ID [overrides]` | Start a run |
-| `vm start ID --wait [--timeout S] --exit-code` | Start a run, follow it and exit with the guest code |
 | `vm wait ID --exit-code` | Block until the run finishes and exit with the guest code |
 | `vm run list ID` | Runs, newest first |
 | `vm run get ID RUN` | One run |

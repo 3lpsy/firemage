@@ -20,7 +20,6 @@ web_terminal = { command = ["/bin/bash", "-i"] }
 | --- | --- |
 | Helper | Static Linux x86_64 binary embedded in the `firemage` binary, injected as `firemage/firemage-guest` (mode 0700) |
 | Transport | vsock port 1024; only the host, CID 2, may connect |
-| Host socket | Inside the jail for jailed VMs; `data_dir/vms/<id>/shell/vsock.sock` for trusted VMs, so `data_dir` is at most 49 bytes (checked when the VM is defined or updated) |
 | Sessions | At most 8 at a time, one PTY each with resize |
 | Command | `web_terminal.command`, default `/bin/sh -i` |
 | Framing | 4-byte big-endian length, then JSON up to 64 KiB; terminal bytes are base64, input at most 16 KiB per frame |

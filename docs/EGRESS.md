@@ -83,7 +83,7 @@ firemage vm egress assign builder build-egress
 firemage vm egress status builder
 ```
 
-A `--rule` is `[deny] METHODS SCHEME://HOST[:PORT]/PATH` followed by optional `Name=bearer:SECRET` or `Name=secret:SECRET[:PREFIX]` headers (percent escapes allowed in the prefix), `ips=CIDR[,CIDR]` for private destinations, and `timeout=SECS` to change the 120 second wait for upstream response headers; deny rules take none of these. `--file POLICY.toml` takes the document above, `--replace` updates an existing alias, and `--upstream-proxy` names a proxy by alias. Assigning a policy to a running VM switches its routes in place; `vm egress clear` removes the binding and `vm egress status` shows the effective proxy and tunnel endpoints.
+A `--rule` is `[deny] METHODS SCHEME://HOST[:PORT]/PATH` followed by optional `Name=bearer:SECRET` or `Name=secret:SECRET[:PREFIX]` headers (percent escapes allowed in the prefix), `ips=CIDR[,CIDR]` for private destinations, and `timeout=SECS` to change the 120 second wait for upstream response headers. `--file POLICY.toml` takes the document above, `--replace` updates an existing alias, and `--upstream-proxy` names a proxy by alias. Assigning a policy to a running VM switches its routes in place; `vm egress clear` removes the binding and `vm egress status` shows the effective proxy and tunnel endpoints.
 
 ## Related
 

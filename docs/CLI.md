@@ -7,7 +7,7 @@ The `firemage` command drives a server over its HTTP API; the same verbs run wit
 - Every argument that names a resource accepts its id or the name people know it by: a VM name, a network name, a kernel name, an asset, policy, proxy or snapshot alias. An ambiguous name is an error.
 - `--run` on run-scoped verbs takes a run id, a run number, `latest` or `first`.
 - Create verbs take field flags or `--file DOC.toml`. `--replace` converges on an existing name or alias instead of failing, so a script can rerun; without it, an existing name is an error.
-- Output is JSON on stdout, errors on stderr, exit 1 on failure. `vm wait --exit-code`, `vm start --wait --exit-code` and direct `vm start` exit with the guest's own exit code, see [Jobs](JOBS.md).
+- Output is JSON on stdout, errors on stderr, exit 1 on failure. `vm wait --exit-code` and direct `vm start` exit with the guest's own exit code, see [Jobs](JOBS.md).
 - Mutations that destroy data take `--yes`.
 
 ## Authentication
@@ -57,7 +57,7 @@ A token acts as its user everywhere, including administrator verbs and minting f
 
 `activity`: recent management actions. `host`: host summary; `host ca [OUT]` downloads the egress interception CA.
 
-`manifest`: `init [-f FILE]`, `add [-f FILE] kernel --name N --alias A (--path FILE | --download URL --sha256 H)`, `add asset --alias A (--path FILE | --download URL --sha256 H --filename F)`, `add network|upstream-proxy|egress FILE [--inline]`, `add secret NAME --env VAR`, `add vm FILE [--inline] [--output P] [--optional-output P] [overrides]`, `remove SECTION KEY`, `validate FILE` and `export -d DIR -o OUT` work offline; `apply MANIFEST [--no-run] [--from NAME] [--quiet] [--output-dir DIR] [--timeout SECS]` (administrator) uploads file-backed inputs, pushes secrets, posts the document and follows each VM, exiting with the guest's code and copying declared outputs. See [Manifests](MANIFESTS.md).
+`manifest`: `init`, `add kernel|asset|network|upstream-proxy|egress|secret|vm`, `remove SECTION KEY`, `validate FILE` and `export -d DIR -o OUT` work offline; `apply MANIFEST [--no-run] [--from NAME] [--quiet] [--output-dir DIR] [--timeout SECS]` (administrator) uploads file-backed inputs, pushes secrets, posts the document and follows each VM, exiting with the guest's code and copying declared outputs. See [Manifests](MANIFESTS.md).
 
 ## VMs
 

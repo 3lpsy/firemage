@@ -11,7 +11,7 @@ A manifest is one TOML file describing kernels, assets, secrets, networks, upstr
 
 Both upsert every resource by name or alias, then run the VMs in manifest order, stop at the first non-zero exit and make it their own exit code (the table in [Direct mode](DIRECT.md#running)); `--from NAME` resumes after a fix and `--no-run` only converges the catalog. Rerunning is safe: kernels keep their bytes (only the alias is aligned), assets are replaced in place, networks, proxies and policies are updated at their current revision, and a VM of the same name is replaced through the edit rules, keeping its id, address and run history.
 
-`manifest init`, `manifest add kernel|asset|network|upstream-proxy|egress|secret|vm`, `manifest remove SECTION KEY` and `manifest validate` build and check a manifest without a data directory or server (`add kernel|asset` take `--path FILE` or `--download URL --sha256 HASH`, fetched at apply time, and a downloaded asset also needs `--filename`; `--inline` copies a document into the manifest); `manifest export -d DIR -o OUT` writes a manifest plus `kernels/`, `assets/` and `vms/` from a data directory, without secret values.
+`manifest init`, `manifest add kernel|asset|network|upstream-proxy|egress|secret|vm`, `manifest remove SECTION KEY` and `manifest validate` build and check a manifest without a data directory or server (`add kernel|asset --download URL --sha256 HASH` fetch at apply time; `--inline` copies a document into the manifest); `manifest export -d DIR -o OUT` writes a manifest plus `kernels/`, `assets/` and `vms/` from a data directory, without secret values.
 
 ## Schema
 
@@ -102,7 +102,7 @@ Networks, upstream proxies and egress policies may also be `{ file = "relative.t
 
 ## Applying through a server
 
-`manifest apply` loads and validates the manifest, pushes every `[[secrets]]` value with the secret API, uploads `file =` kernels (kept when the name exists) and assets (replaced in place), then posts the resolved document to `POST /v1/manifests/apply` with `start: []`. The server preflights every reference against the caller's own library and applies in dependency order. The CLI then starts each VM in order through the actions route and follows it: it echoes the serial console (`--quiet` disables), waits until the VM stops or `--timeout` passes, and copies the declared outputs. Ctrl-C stops the running VM and exits 130; during a start it waits for the start to settle, then stops the VM.
+`manifest apply` loads and validates the manifest, pushes every `[[secrets]]` value with the secret API, uploads `file =` kernels (kept when the name exists) and assets (replaced in place), then posts the resolved document to `POST /v1/manifests/apply` with `start: []`. The server preflights every reference against the caller's own library and applies in dependency order. The CLI then starts each VM in order through the actions route and follows it: it echoes the serial console (`--quiet` disables), waits until the VM stops or `--timeout` passes, and copies the declared outputs. Ctrl-C stops the running VM and exits 130.
 
 What the server takes by reference and what it creates from the document:
 
@@ -126,7 +126,7 @@ Response `200`: per section (`kernels`, `assets`, `networks`, `upstream_proxies`
 
 | Status | When |
 | --- | --- |
-| 400 | invalid document, unknown key, a `start` name that is unknown or listed twice, a resource the runtime refuses (a running VM, a referenced network changing definition) |
+| 400 | invalid document, unknown key or `start` name, a resource the runtime refuses (a running VM, a referenced network changing definition) |
 | 401, 403 | no credentials, not an administrator |
 | 404 | a referenced secret, asset, kernel or upstream proxy is not in the caller's library (nothing applied) |
 | 409 | catalog revision conflict |
