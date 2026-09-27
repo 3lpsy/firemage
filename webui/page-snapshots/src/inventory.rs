@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use firemage_webui_component_controls::Icon;
+use firemage_webui_component_controls::{Icon, size};
 use firemage_webui_provider_api::{text, timestamp};
 use serde_json::Value;
 
@@ -32,7 +32,7 @@ pub fn Inventory(
                             onclick: move |event| event.stop_propagation(), "{text(&snapshot, \"alias\")}" } }
                         if !vm_scope { td { "{text(&snapshot, \"source_vm_name\")}" } }
                         td { "{timestamp(&snapshot[\"created_at\"])}" }
-                        td { "{crate::model::size(snapshot[\"size_bytes\"].as_u64().unwrap_or(0))}" }
+                        td { "{size(snapshot[\"size_bytes\"].as_u64().unwrap_or(0))}" }
                         td { class: "vm-row-chevron",
                             button { class: "icon-button", title: "Toggle snapshot details", "aria-label": format!("Toggle {} details", text(&snapshot, "alias")),
                                 "aria-expanded": (text(&snapshot, "id") == selected).to_string(),

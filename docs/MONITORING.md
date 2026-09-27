@@ -17,7 +17,7 @@ Set `monitoring = { network = true, level = "metadata" }` on the VM, or `--monit
 | `drop` | Denied 5-tuple per minute | Packets nftables dropped, reported through nflog |
 | `marker` | Event | `boot` and `stop` for Persistent VMs, `row-cap`, `sampling`, `dropped`, `nflog-unavailable` |
 
-Verdicts: `allowed`, `denied`, `failed` (a proxy could not reach the upstream), `proxied` (a flow into the gateway's proxy or tunnel port; the request's own verdict is its `http` or `tunnel` row) and `unknown` (nflog unavailable, so denials could not be observed). What each [network](NETWORKS.md) mode can show follows from what it lets through: an isolated VM produces only drops and counters, a firemage-only VM produces proxy and tunnel rows plus drops for everything else.
+Verdicts: `allowed`, `denied`, `failed` (a proxy could not reach the upstream, or it did not answer within the rule's timeout), `proxied` (a flow into the gateway's proxy or tunnel port; the request's own verdict is its `http` or `tunnel` row) and `unknown` (nflog unavailable, so denials could not be observed). What each [network](NETWORKS.md) mode can show follows from what it lets through: an isolated VM produces only drops and counters, a firemage-only VM produces proxy and tunnel rows plus drops for everything else.
 
 ## Limits
 

@@ -26,6 +26,9 @@ allow_trusted_vms = false
 allow_external_vms = false
 allow_unrestricted_raw_api = false
 session_ttl = 86400
+# Guest disk reads run debugfs in a bubblewrap sandbox; namespaces drops its seccomp
+# filter, none runs the host debugfs. Host-only; see docs/CONFIG.md.
+# extraction_isolation = "full"
 
 # Jailed VMs require a host-reserved UID/GID range; choose unused IDs first.
 # jailer = "/usr/local/bin/jailer"

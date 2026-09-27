@@ -49,7 +49,7 @@ pub enum User {
         disabled: bool,
         #[arg(long)]
         password: bool,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "clear_oidc")]
         oidc_subject: Option<String>,
         #[arg(long)]
         clear_oidc: bool,

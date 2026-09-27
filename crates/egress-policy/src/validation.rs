@@ -87,6 +87,13 @@ impl HttpRule {
                 "HTTP method patterns use upper-case letters and * only"
             );
         }
+        ensure!(
+            self.timeout_secs
+                .is_none_or(|secs| crate::UPSTREAM_TIMEOUT_SECS.contains(&secs)),
+            "HTTP rule timeout_secs must be between {} and {}",
+            crate::UPSTREAM_TIMEOUT_SECS.start(),
+            crate::UPSTREAM_TIMEOUT_SECS.end()
+        );
         Ok(())
     }
 }

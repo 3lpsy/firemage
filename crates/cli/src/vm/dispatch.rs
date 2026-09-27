@@ -24,7 +24,7 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
                 input.is_empty() || vm.file.is_some(),
                 "--input applies to --file specs"
             );
-            let vm = match (vm.file.clone(), vm.name.is_some()) {
+            let vm = match (vm.file.clone(), vm.is_by_fields()) {
                 // A raw spec is defined as is; ids inside it are the caller's business.
                 (Some(file), false) => {
                     anyhow::ensure!(!replace, "--replace applies to VMs defined by name");
@@ -58,6 +58,9 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
         Command::Start {
             id,
             overrides,
+            wait,
+            timeout,
+            exit_code,
             flags,
         } => {
             super::start::start(
@@ -65,9 +68,9 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
                 &crate::resolve::vm(backend, &id).await?,
                 overrides.build()?,
                 &flags,
-                false,
-                0,
-                false,
+                wait,
+                timeout,
+                exit_code,
             )
             .await
         }

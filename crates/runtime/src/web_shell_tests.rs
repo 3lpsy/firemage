@@ -58,3 +58,48 @@ async fn connection_uses_assigned_socket_and_saved_command() {
         .unwrap();
     assert!(runtime.connect_web_shell(&owner.id, &row.id).await.is_err());
 }
+
+/// A data directory that fits the API socket budget can still be too deep for the socket a
+/// trusted VMM binds; define and update refuse that instead of the start failing later.
+#[tokio::test]
+async fn define_refuses_trusted_web_terminal_when_shell_socket_path_is_too_long() {
+    let db = firemage_queries::connect("sqlite::memory:").await.unwrap();
+    let owner = firemage_queries::add_user(&db, "owner".into(), None, true, None)
+        .await
+        .unwrap();
+    let runtime = Runtime::new(
+        db,
+        firemage_config::Server {
+            data_dir: Some(format!("/{}", "d".repeat(60)).into()),
+            allow_trusted_vms: Some(true),
+            ..Default::default()
+        },
+    );
+    let spec = |mode: &str, terminal: bool| -> VmSpec {
+        let mut value = serde_json::json!({"name":"shell","security":{"mode":mode}});
+        if terminal {
+            value["web_terminal"] = serde_json::json!({"command":["/bin/sh"]});
+        }
+        serde_json::from_value(value).unwrap()
+    };
+    let error = runtime
+        .define(&owner.id, spec("trusted", true))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Web Terminal socket"), "{error}");
+    runtime
+        .define(&owner.id, spec("jailed", true))
+        .await
+        .unwrap();
+    let plain = runtime
+        .define(&owner.id, spec("trusted", false))
+        .await
+        .unwrap();
+    let error = runtime
+        .update(&owner.id, &plain.id, spec("trusted", true))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Web Terminal socket"), "{error}");
+}

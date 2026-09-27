@@ -21,11 +21,20 @@ fn job(extra: serde_json::Value) -> VmSpec {
 }
 
 fn runtime(dir: &std::path::Path, db: firemage_queries::DatabaseConnection) -> Runtime {
+    runtime_at(dir, db, firemage_wire::ExtractionIsolation::Full)
+}
+
+fn runtime_at(
+    dir: &std::path::Path,
+    db: firemage_queries::DatabaseConnection,
+    isolation: firemage_wire::ExtractionIsolation,
+) -> Runtime {
     Runtime::new(
         db,
         firemage_config::Server {
             data_dir: Some(dir.into()),
             allow_trusted_vms: Some(true),
+            extraction_isolation: Some(isolation),
             ..Default::default()
         },
     )
@@ -153,7 +162,7 @@ async fn fresh_base_adopts_unstamped_disks_and_regenerates_on_change() {
 
 /// Needs e2fsprogs; skipped where `mkfs.ext4` or `debugfs` are unavailable.
 #[tokio::test]
-async fn finalize_records_exit_code_and_disk_size_from_the_run_disk() {
+async fn finalize_reads_the_exit_code_with_host_debugfs_at_isolation_none() {
     let tools_present = ["mkfs.ext4", "debugfs"]
         .iter()
         .all(|tool| std::process::Command::new(tool).arg("-V").output().is_ok());
@@ -166,7 +175,11 @@ async fn finalize_records_exit_code_and_disk_size_from_the_run_disk() {
     let user = firemage_queries::add_user(&db, "owner".into(), None, true, None)
         .await
         .unwrap();
-    let runtime = runtime(dir.path(), db.clone());
+    let runtime = runtime_at(
+        dir.path(),
+        db.clone(),
+        firemage_wire::ExtractionIsolation::None,
+    );
     let vm = runtime.define(&user.id, job(json!({}))).await.unwrap();
     let row = firemage_queries::vm(&db, &user.id, &vm.id).await.unwrap();
     let run = firemage_queries::insert_run(&db, &user.id, &vm.id, None)
@@ -190,4 +203,42 @@ async fn finalize_records_exit_code_and_disk_size_from_the_run_disk() {
     assert_eq!(disk_bytes(&run_dir), 16 * 1024 * 1024 + 4096);
     assert!(finished.finished_at.is_some());
     assert!(!run_dir.join("exit-code").exists());
+}
+
+#[tokio::test]
+async fn finalize_records_why_an_exit_code_could_not_be_read() {
+    if std::process::Command::new("debugfs")
+        .arg("-V")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipping: e2fsprogs unavailable");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let db = firemage_queries::connect("sqlite::memory:").await.unwrap();
+    let user = firemage_queries::add_user(&db, "owner".into(), None, true, None)
+        .await
+        .unwrap();
+    let runtime = runtime_at(
+        dir.path(),
+        db.clone(),
+        firemage_wire::ExtractionIsolation::None,
+    );
+    let vm = runtime.define(&user.id, job(json!({}))).await.unwrap();
+    let row = firemage_queries::vm(&db, &user.id, &vm.id).await.unwrap();
+    let run = firemage_queries::insert_run(&db, &user.id, &vm.id, None)
+        .await
+        .unwrap();
+    let run_dir = runtime.run_directory(&vm.id, &run.id);
+    std::fs::create_dir_all(&run_dir).unwrap();
+    // Not an ext4 image at all: the parser fails, and the run says so.
+    std::fs::write(run_dir.join("disk.ext4"), vec![0; 1 << 20]).unwrap();
+    let finished = runtime
+        .finalize_run(&row, run, RunState::Stopped, None)
+        .await
+        .unwrap();
+    assert_eq!(finished.exit_code, None);
+    let error = finished.error.unwrap_or_default();
+    assert!(error.starts_with("exit code unreadable: "), "{error}");
 }

@@ -111,6 +111,7 @@ async fn http_events_carry_redacted_headers_status_bytes_and_reasons() {
         allowed_ips: vec!["127.0.0.0/8".parse().unwrap()],
         headers: BTreeMap::new(),
         signing: None,
+        timeout_secs: None,
     };
     rule.headers.insert(
         "Authorization".into(),
@@ -225,6 +226,7 @@ async fn upstream_refusal_is_failed_connect_denial_has_reason_and_noop_manager_e
         allowed_ips: vec!["127.0.0.0/8".parse().unwrap()],
         headers: BTreeMap::new(),
         signing: None,
+        timeout_secs: None,
     };
     let recorder = Arc::new(Recorder::default());
     let (_manager, _dir) = manager(

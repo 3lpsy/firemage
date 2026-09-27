@@ -68,3 +68,92 @@ async fn jail_verification_racing_exit_stops_but_live_unverified_process_stays_u
         server.abort();
     }
 }
+
+/// A restart mid-start leaves `starting` rows with no child and often no pid; refresh must
+/// settle them (`failed`, the run closed) instead of parking them in `unknown`. A dead
+/// socket with nothing recorded is `stopped`; an attached VM keeps its `unknown`.
+#[tokio::test]
+async fn dead_vm_without_recorded_process_is_finalized_not_unknown() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = firemage_queries::connect("sqlite::memory:").await.unwrap();
+    let user = firemage_queries::add_user(&db, "operator".into(), None, true, None)
+        .await
+        .unwrap();
+    let runtime = Runtime::new(
+        db.clone(),
+        firemage_config::Server {
+            data_dir: Some(directory.path().into()),
+            allow_trusted_vms: Some(true),
+            ..Default::default()
+        },
+    );
+    let job = runtime
+        .define(
+            &user.id,
+            serde_json::from_value(
+                json!({"name":"job","kind":"job","security":{"mode":"trusted"}}),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let row = firemage_queries::vm(&db, &user.id, &job.id).await.unwrap();
+    let row = firemage_queries::set_vm_state(&db, row, "starting", None, None)
+        .await
+        .unwrap();
+    firemage_queries::insert_run(&db, &user.id, &job.id, None)
+        .await
+        .unwrap();
+    let refreshed = runtime.refresh(row).await.unwrap();
+    assert_eq!(refreshed.state, "failed");
+    assert!(refreshed.error.unwrap().contains("start did not complete"));
+    let runs = firemage_queries::runs(&db, &user.id, &job.id)
+        .await
+        .unwrap();
+    assert_eq!(runs[0].state, "failed");
+    assert!(runs[0].finished_at.is_some());
+
+    // `starting` with a recorded pid that has since exited is a failed start as well.
+    let vm = runtime
+        .define(
+            &user.id,
+            serde_json::from_value(json!({"name":"persistent"})).unwrap(),
+        )
+        .await
+        .unwrap();
+    let mut child = tokio::process::Command::new("true").spawn().unwrap();
+    let pid = child.id().unwrap() as i32;
+    let identity = crate::process::identity(pid).unwrap();
+    child.wait().await.unwrap();
+    firemage_queries::set_process(&db, &vm.id, pid, identity)
+        .await
+        .unwrap();
+    let row = firemage_queries::vm(&db, &user.id, &vm.id).await.unwrap();
+    let row = firemage_queries::set_vm_state(&db, row, "starting", None, Some(pid))
+        .await
+        .unwrap();
+    assert_eq!(runtime.refresh(row).await.unwrap().state, "failed");
+
+    // Other states with nothing recorded stay unverified; Stop is the operator's way out.
+    let row = firemage_queries::vm(&db, &user.id, &vm.id).await.unwrap();
+    let row = firemage_queries::set_vm_state(&db, row, "running", None, None)
+        .await
+        .unwrap();
+    assert_eq!(runtime.refresh(row).await.unwrap().state, "unknown");
+
+    // An attached VM has no process of ours to observe; it stays unknown.
+    let socket = directory.path().join("external.sock");
+    let row = firemage_queries::insert_vm(
+        &db,
+        &user.id,
+        "external",
+        json!({"name":"external","socket":socket,"security":{"mode":"external"}}).to_string(),
+        socket.to_str().unwrap().into(),
+    )
+    .await
+    .unwrap();
+    let row = firemage_queries::set_vm_state(&db, row, "running", None, None)
+        .await
+        .unwrap();
+    assert_eq!(runtime.refresh(row).await.unwrap().state, "unknown");
+}

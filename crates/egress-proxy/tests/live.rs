@@ -89,6 +89,7 @@ fn http(port: u16, origin: u16) -> EgressPolicy {
                 allowed_ips: vec!["127.0.0.0/8".parse().unwrap()],
                 headers: Default::default(),
                 signing: None,
+                timeout_secs: None,
             }],
         }),
         tunnels: vec![],

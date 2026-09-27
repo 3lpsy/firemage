@@ -54,7 +54,7 @@ pub fn Kernels() -> Element {
                                     tr { key: r#"{text(row, "name")}"#,
                                         td { class: "mono", r#"{text(row, "name")}"# }
                                         td { if text(row, "alias").is_empty() { "None" } else { r#"{text(row, "alias")}"# } }
-                                        td { class: "mono", {format!("{:.1} MiB", row["size_bytes"].as_u64().unwrap_or(0) as f64 / 1_048_576.0)} }
+                                        td { class: "mono", {size(row["size_bytes"].as_u64().unwrap_or(0))} }
                                         td {
                                             if auth.is_admin() {
                                                 div { class: "actions end",

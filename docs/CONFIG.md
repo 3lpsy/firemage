@@ -24,7 +24,7 @@ A server listens on TCP or on the socket, not both. Behind a reverse proxy, keep
 
 | Key | Default | Notes |
 | --- | --- | --- |
-| `data_dir` | `data` | Databases, VM directories, run disks, egress state. Restart. |
+| `data_dir` | `data` | Databases, VM directories, run disks, egress state; at most 81 bytes so VM socket paths fit, 49 when trusted VMs use the [web shell](GUEST_AGENT.md#web-shell). Restart. |
 | `database` | SQLite in `data_dir` | A SQLite URL such as `sqlite:///var/lib/firemage/firemage.db?mode=rwc`. Restart. |
 | `kernel_dir` | `/var/lib/firemage/kernels` | Kernel catalog; files placed here are picked up by name, see [Kernels](KERNELS.md). |
 | `asset_dir` | `/var/lib/firemage/assets/files` | Uploaded file assets, see [Assets](ASSETS.md). |
@@ -58,8 +58,9 @@ The first administrator is created offline with `firemage -c CONFIG user bootstr
 | `allow_trusted_vms` | `false` | Permit `security.mode = "trusted"` VMs, which run the VMM unjailed. |
 | `allow_external_vms` | `false` | Permit VMs whose VMM is managed outside Firemage through a socket. |
 | `allow_unrestricted_raw_api` | `false` | Permit every operation on `vm api`, the raw Firecracker passthrough. |
+| `extraction_isolation` | `full` | Sandbox around `debugfs` for exit codes, outputs and `vm file`: `full` is bubblewrap namespaces plus a seccomp filter, `namespaces` drops the filter, `none` runs the host `debugfs` directly. Anything but `full` is a preflight warning and is logged on every read. Restart. |
 
-Jailed is the default and needs root, the jailer, cgroup v2 and the UID range. Without a range, only trusted VMs can run, and only when allowed.
+Jailed is the default and needs root, the jailer, cgroup v2 and the UID range. Without a range, only trusted VMs can run, and only when allowed. Every mode reads guest disks through bubblewrap unless `extraction_isolation = "none"`.
 
 ## Networking
 

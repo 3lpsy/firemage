@@ -3,10 +3,10 @@ use firemage_wire::VmConfigDocument;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
-/// `--file DOCUMENT.toml`, or the fields of a portable VM document as flags.
+/// `--file SPEC.toml`, or the fields of a portable VM document as flags.
 #[derive(Args, Clone, Default)]
 pub struct VmArgs {
-    /// A portable VM document (aliases instead of ids) instead of the field flags.
+    /// A raw VM spec TOML file (ids, not aliases) instead of the field flags.
     #[arg(short, long)]
     pub file: Option<PathBuf>,
     #[arg(long)]
@@ -59,14 +59,57 @@ pub struct VmArgs {
 }
 
 impl VmArgs {
+    /// Whether any field flag was given; `--file` and the field flags are alternatives.
+    pub fn is_by_fields(&self) -> bool {
+        let VmArgs {
+            file: _,
+            name,
+            kind,
+            image,
+            size_mib,
+            kernel,
+            egress_policy,
+            network,
+            address,
+            mac,
+            attachments,
+            monitor,
+            vcpus,
+            memory,
+            command,
+            userdata,
+            environment,
+            security,
+        } = self;
+        name.is_some()
+            || kind.is_some()
+            || image.is_some()
+            || size_mib.is_some()
+            || kernel.is_some()
+            || egress_policy.is_some()
+            || network.is_some()
+            || address.is_some()
+            || mac.is_some()
+            || !attachments.is_empty()
+            || monitor.is_some()
+            || vcpus.is_some()
+            || memory.is_some()
+            || command.is_some()
+            || userdata.is_some()
+            || !environment.is_empty()
+            || security.is_some()
+    }
     /// The document as TOML text, which both backends import with alias resolution.
     pub fn document(self) -> anyhow::Result<String> {
-        super::ensure_exclusive(self.file.is_some(), self.name.is_some(), "vm")?;
+        super::ensure_exclusive(self.file.is_some(), self.is_by_fields(), "vm")?;
         if let Some(file) = self.file {
             return Ok(std::fs::read_to_string(file)?);
         }
         let mut vm = Map::new();
-        vm.insert("name".into(), json!(self.name.expect("checked")));
+        let name = self
+            .name
+            .ok_or_else(|| anyhow::anyhow!("--name is required"))?;
+        vm.insert("name".into(), json!(name));
         vm.insert("kind".into(), json!(self.kind.as_deref().unwrap_or("job")));
         if let Some(image) = self.image {
             let mut rootfs = json!({"kind": "oci", "image": image});
@@ -104,9 +147,7 @@ impl VmArgs {
         if !self.environment.is_empty() {
             let mut environment = Map::new();
             for entry in &self.environment {
-                let (key, value) = entry
-                    .split_once('=')
-                    .ok_or_else(|| anyhow::anyhow!("--env needs KEY=VALUE"))?;
+                let (key, value) = crate::overrides::split(entry)?;
                 environment.insert(key.into(), json!(value));
             }
             vm.insert("environment".into(), Value::Object(environment));

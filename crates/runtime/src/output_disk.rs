@@ -1,3 +1,5 @@
+use crate::Runtime;
+use firemage_wire::{ExtractionIsolation, IsolationMode};
 use std::{
     fs::File,
     os::{
@@ -6,6 +8,32 @@ use std::{
     },
     path::Path,
 };
+
+impl Runtime {
+    /// The host's extraction level; anything below `full` is logged on every read.
+    pub(crate) fn extraction_isolation(&self, vm: &str) -> ExtractionIsolation {
+        let level = self.config.extraction_isolation();
+        if !level.is_full() {
+            tracing::warn!(vm, %level, "guest disk read with reduced extraction isolation");
+        }
+        level
+    }
+
+    /// One guest file from a stopped disk, reclaiming a jailed disk's ownership first.
+    pub(crate) async fn extract_output(
+        &self,
+        vm: &str,
+        mode: IsolationMode,
+        disk: &Path,
+        guest_path: &str,
+        destination: &Path,
+    ) -> anyhow::Result<()> {
+        let _claimed = (mode == IsolationMode::Jailed)
+            .then(|| claim_stopped_disk(disk))
+            .transpose()?;
+        firemage_assets::extract(disk, guest_path, destination, self.extraction_isolation(vm)).await
+    }
+}
 
 // Called under the VM lock after stop; the next jailed start reassigns the disk UID.
 pub(crate) fn claim_stopped_disk(path: &Path) -> anyhow::Result<File> {

@@ -63,7 +63,7 @@ fn Http(mut draft: Signal<model::Draft>) -> Element {
         if draft.read().http {
             p { class: "small muted", "Deny rules override allow rules; anything no allow rule matches is denied. The VM keeps its existing guest-facing proxy port." }
             div { class: "heading compact", h3 { "Rules"
-                Info { title: "HTTP rules", "Hosts and methods accept * wildcards (*.example.com, P*). A rule covers HTTP and HTTPS unless narrowed; HTTPS is inspected using the Firemage CA. Empty destination CIDRs allow public IPs only." }
+                Info { title: "HTTP rules", "Hosts and methods accept * wildcards (*.example.com, P*). A rule covers HTTP and HTTPS unless narrowed; HTTPS is inspected using the Firemage CA. Empty destination CIDRs allow public IPs only, or let an upstream proxy resolve the name." }
             }
                 button { r#type: "button", onclick: move |_| draft.write().rules.push(model::new_rule()), "+ Add HTTP rule" }
             }

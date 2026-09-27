@@ -27,7 +27,9 @@ mod workload;
 mod snapshot;
 
 mod isolation;
-pub use isolation::{ensure_reserved_range, executable};
+pub use isolation::{ensure_reserved_range, ensure_trusted_path, executable};
+mod sockets;
+pub use sockets::{ensure_socket_path_fits, socket_path};
 
 mod launch;
 mod registry;

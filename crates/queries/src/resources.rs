@@ -40,6 +40,20 @@ pub async fn vms(db: &DatabaseConnection, owner: Option<&str>) -> anyhow::Result
     }
     Ok(query.all(db).await?)
 }
+/// The owner's VMs called `name`; more than one row means the name is ambiguous.
+pub async fn vms_by_name(
+    db: &DatabaseConnection,
+    owner: &str,
+    name: &str,
+) -> anyhow::Result<Vec<vms::Model>> {
+    firemage_wire::ensure_asset_id(owner)?;
+    firemage_wire::ensure_name(name)?;
+    Ok(vms::Entity::find()
+        .filter(vms::Column::OwnerId.eq(owner))
+        .filter(vms::Column::Name.eq(name))
+        .all(db)
+        .await?)
+}
 pub async fn set_vm_state(
     db: &DatabaseConnection,
     model: vms::Model,
@@ -108,6 +122,15 @@ pub async fn network(
         return Ok(row);
     }
     network_by_name(db, owner, name).await
+}
+/// Who holds a network name; names are unique across accounts.
+pub async fn network_owner(db: &DatabaseConnection, name: &str) -> anyhow::Result<Option<String>> {
+    firemage_wire::ensure_name(name)?;
+    Ok(networks::Entity::find()
+        .filter(networks::Column::Name.eq(name))
+        .one(db)
+        .await?
+        .map(|row| row.owner_id))
 }
 pub async fn network_by_name(
     db: &DatabaseConnection,

@@ -32,6 +32,12 @@ impl Runtime {
                 .is_some_and(|name| name == "firecracker"),
             "jailed Firecracker executable must be named firecracker"
         );
+        // A VMM still in the cgroup keeps its jail (and the socket inside it) so Stop can reach it.
+        self.cleanup_cgroup(row).await?;
+        anyhow::ensure!(
+            Path::new("/sys/fs/cgroup/cgroup.controllers").is_file(),
+            "jailed VMs require cgroup v2"
+        );
         if root.exists() {
             tokio::fs::remove_dir_all(&root).await?;
         }
@@ -40,11 +46,6 @@ impl Runtime {
         let log = root.join("firecracker.log");
         std::fs::hard_link(logs.join("firecracker.log"), &log)?;
         super::own(&log, uid, 0o600)?;
-        self.cleanup_cgroup(row).await?;
-        anyhow::ensure!(
-            Path::new("/sys/fs/cgroup/cgroup.controllers").is_file(),
-            "jailed VMs require cgroup v2"
-        );
         let socket = Path::new(&row.socket);
         if tokio::fs::symlink_metadata(socket).await.is_ok() {
             tokio::fs::remove_file(socket).await?;

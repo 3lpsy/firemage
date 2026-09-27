@@ -3,7 +3,8 @@ use std::{
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
 };
-pub(crate) fn ensure_trusted_path(path: &Path) -> anyhow::Result<PathBuf> {
+/// Canonicalizes `path` and requires it and every ancestor to be root-owned and protected.
+pub fn ensure_trusted_path(path: &Path) -> anyhow::Result<PathBuf> {
     let path = std::fs::canonicalize(path)?;
     for parent in path.ancestors() {
         let meta = std::fs::metadata(parent)?;

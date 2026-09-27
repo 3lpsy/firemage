@@ -184,12 +184,8 @@ impl Runtime {
             .directory(id)
             .join(format!("extract-{}", uuid::Uuid::new_v4()));
         let result = async {
-            if spec.security.mode == firemage_wire::IsolationMode::Jailed {
-                let _disk = crate::output_disk::claim_stopped_disk(&disk)?;
-                firemage_assets::extract_jailed(&disk, path, &destination).await?;
-            } else {
-                firemage_assets::extract(&disk, path, &destination).await?;
-            }
+            self.extract_output(id, spec.security.mode, &disk, path, &destination)
+                .await?;
             anyhow::ensure!(
                 tokio::fs::metadata(&destination).await?.len() <= 64 * 1024 * 1024,
                 "output file exceeds 64 MiB"

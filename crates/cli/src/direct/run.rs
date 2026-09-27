@@ -16,7 +16,23 @@ pub struct RunOutcome {
     pub network: Option<(u64, u64)>,
 }
 impl RunOutcome {
-    pub fn exit(self) -> ! {
+    /// The process exit code for a finished VM: a stopped Job's own code (255 when it wrote
+    /// none), 0 for a halted Persistent VM, 1 otherwise, 130 when interrupted.
+    pub fn code(run: Option<&Run>, state: VmState, interrupted: bool) -> i32 {
+        if interrupted {
+            return 130;
+        }
+        match (run, state) {
+            (Some(run), VmState::Stopped) => run.exit_code.unwrap_or_else(|| {
+                eprintln!("guest wrote no exit code");
+                255
+            }),
+            (_, VmState::Stopped) => 0,
+            _ => 1,
+        }
+    }
+    /// One JSON summary line on stderr.
+    pub fn report(&self) {
         let mut summary = serde_json::json!({
             "vm": self.vm.id, "name": self.vm.spec.name, "state": self.vm.state,
             "run": self.run.as_ref().map(|run| run.number), "exit_code": self.exit_code,
@@ -27,6 +43,9 @@ impl RunOutcome {
             summary["denied"] = denied.into();
         }
         eprintln!("{summary}");
+    }
+    pub fn exit(self) -> ! {
+        self.report();
         std::process::exit(self.exit_code)
     }
 }
@@ -192,21 +211,11 @@ async fn finish(
             eprintln!("{}", page.stderr);
         }
     }
-    let mut exit_code = if interrupted {
-        130
-    } else {
-        match (&run, vm.state) {
-            (Some(run), VmState::Stopped) => run.exit_code.unwrap_or_else(|| {
-                eprintln!("guest wrote no exit code");
-                255
-            }),
-            (_, VmState::Stopped) => 0,
-            _ => 1,
-        }
-    };
+    let mut exit_code = RunOutcome::code(run.as_ref(), vm.state, interrupted);
     // An interrupted run keeps 130: no output collection can turn it into 1.
     let outputs = if vm.state == VmState::Stopped && !interrupted {
-        match super::outputs::collect(backend, &vm, run.as_ref(), outputs).await {
+        let base = direct.engine.config().data_dir().join("outputs");
+        match crate::outputs::collect(backend, &vm, run.as_ref(), outputs, &base).await {
             Ok(path) => path,
             Err(error) => {
                 eprintln!("outputs: {error:#}");

@@ -69,6 +69,7 @@ pub fn EmptyState(tab: NetworkTab, summary: Value) -> Element {
             p { "{empty_copy(&policy, enabled)}" }
         }
         if !counters.is_empty() {
+            h3 { class: "net-counters-title", "Rule counters" }
             table { class: "net-counters",
                 thead { tr { th { "LABEL" } th { class: "num", "PACKETS" } th { class: "num", "BYTES" } } }
                 tbody {

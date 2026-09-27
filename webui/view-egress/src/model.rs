@@ -1,3 +1,5 @@
+mod parse;
+use parse::{list, port, timeout};
 use serde_json::{Value, json};
 
 #[derive(Clone, PartialEq)]
@@ -104,22 +106,6 @@ pub fn string(value: &Value, key: &str) -> String {
         _ => String::new(),
     }
 }
-fn port(value: &str, label: &str) -> Result<u16, String> {
-    value
-        .parse::<u16>()
-        .ok()
-        .filter(|value| *value > 0)
-        .ok_or_else(|| format!("{label} must be between 1 and 65535."))
-}
-fn list(value: &Value, key: &str) -> Value {
-    json!(
-        string(value, key)
-            .split(',')
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .collect::<Vec<_>>()
-    )
-}
 pub fn is_deny(rule: &Value) -> bool {
     rule["action"] == "deny"
 }
@@ -163,12 +149,18 @@ fn rule(value: &Value) -> Result<Value, String> {
         return Err("HTTP path prefixes must start with /.".into());
     }
     if is_deny(value) {
-        // Deny rules carry no injection; the draft keeps the rows in case the action flips back.
+        // Deny rules carry no injection or timeout; the draft keeps them in case the action flips back.
         let object = rule.as_object_mut().unwrap();
-        for key in ["_headers", "headers", "signing"] {
+        for key in ["_headers", "headers", "signing", "timeout_secs"] {
             object.remove(key);
         }
         return Ok(rule);
+    }
+    match timeout(&string(value, "timeout_secs"))? {
+        Some(secs) => rule["timeout_secs"] = json!(secs),
+        None => {
+            rule.as_object_mut().unwrap().remove("timeout_secs");
+        }
     }
     if let Some(headers) = value["_headers"].as_array() {
         let mut values = serde_json::Map::new();
@@ -214,7 +206,7 @@ fn tunnel(value: &Value) -> Result<Value, String> {
     Ok(tunnel)
 }
 pub fn new_rule() -> Value {
-    json!({"action":"allow", "host":"", "port":"", "scheme":"any", "methods":[], "path_prefix":"/", "allowed_ips":[]})
+    json!({"action":"allow", "host":"", "port":"", "scheme":"any", "methods":[], "path_prefix":"/", "allowed_ips":[], "timeout_secs":""})
 }
 pub fn new_tunnel() -> Value {
     json!({"name":"", "listen_port":15432, "target_host":"", "target_port":5432, "allowed_ips":[]})

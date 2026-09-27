@@ -15,7 +15,7 @@ pub fn Host() -> Element {
                 div { class: "eyebrow", "OBSERVABILITY" }
                 h1 { "Host" }
             }
-            button { onclick: move |_| refresh += 1, "Refresh" }
+            button { class: "icon-button", title: "Refresh host", "aria-label": "Refresh host", onclick: move |_| refresh += 1, Icon { name: "refresh", size: 16 } }
         }
         match host.read().as_ref() {
             Some(Ok(v)) => rsx! {

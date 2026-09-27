@@ -8,6 +8,7 @@ impl Runtime {
         let _kernel_guard = self.lock("kernels").await;
         self.normalize_kernel(&mut spec)?;
         self.ensure_isolation_policy(&spec)?;
+        self.ensure_shell_socket_fits(&spec)?;
         let _network_guard = self.lock("networks").await;
         self.normalize_network(owner, &mut spec).await?;
         self.validate_dependencies(owner, &spec).await?;

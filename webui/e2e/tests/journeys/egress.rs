@@ -61,6 +61,7 @@ pub async fn egress(h: &Harness) -> Result<()> {
         .await?;
     h.button("+ Add HTTP rule").await?;
     h.fill("egress-rule-0-host", "api.openai.com").await?;
+    h.fill("egress-rule-0-timeout_secs", "600").await?;
     super::egress_controls::folded_http_switch(h).await?;
     h.element(By::Css(".egress-credentials summary"))
         .await?
@@ -135,6 +136,10 @@ pub async fn egress(h: &Harness) -> Result<()> {
     anyhow::ensure!(
         policy["policy"]["http"]["rules"][0]["signing"]["kind"] == "hmac_sha256",
         "HMAC signing was not saved"
+    );
+    anyhow::ensure!(
+        policy["policy"]["http"]["rules"][0]["timeout_secs"] == 600,
+        "upstream timeout was not saved"
     );
     let proxy_id = policy["upstream_proxy_id"]
         .as_str()

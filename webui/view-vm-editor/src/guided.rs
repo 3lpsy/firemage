@@ -50,7 +50,7 @@ pub fn Guided(
         div { class: "vm-form-layout",
             crate::sections::SectionIndex {}
             div { class: "vm-form-sections",
-                Section { id: "machine", title: "Machine", summary: format!("{} · {} · {}", kind_label(crate::spec::effective_kind(&(fields.kind)(), &(fields.source)(), &(fields.mode)())), (fields.mode)(), (fields.isolation)()), expanded: true,
+                Section { id: "machine", title: "Machine", summary: machine_summary(&(fields.kind)(), &(fields.source)(), &(fields.mode)(), &(fields.isolation)()), expanded: true,
                     crate::machine::Machine { fields, existing }
                 }
                 Section { id: "storage", title: "Image and disks", summary: format!("{} · {} additional drives", (fields.source)(), count("drives")), expanded: true,
@@ -103,4 +103,18 @@ pub fn Guided(
 
 fn kind_label(kind: &str) -> &'static str {
     if kind == "job" { "Job" } else { "Persistent" }
+}
+
+/// Machine section summary: "Job · Managed · Jailed" (an attached socket reads "Socket · External").
+pub fn machine_summary(kind: &str, source: &str, mode: &str, isolation: &str) -> String {
+    let kind = kind_label(crate::spec::effective_kind(kind, source, mode));
+    if mode == "socket" {
+        return format!("{kind} · Socket · External");
+    }
+    let isolation = if isolation == "trusted" {
+        "Trusted"
+    } else {
+        "Jailed"
+    };
+    format!("{kind} · Managed · {isolation}")
 }

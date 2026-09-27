@@ -1,6 +1,5 @@
-use firemage_wire::{
-    EgressPolicy, NetworkSpec, RunOverrides, UpstreamProxyInput, VmConfigDocument,
-};
+use crate::{Output, PolicyEntry};
+use firemage_wire::{NetworkSpec, RunOverrides, UpstreamProxyInput, VmConfigDocument};
 use serde::{Deserialize, Serialize};
 
 /// Everything a `direct` data directory is built from. Section names mirror the CLI
@@ -134,16 +133,6 @@ pub struct AssetEntry {
     pub sha256: Option<String>,
 }
 
-/// An egress policy naming its upstream proxy by alias instead of id.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PolicyEntry {
-    pub alias: String,
-    pub policy: EgressPolicy,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub upstream_proxy: Option<String>,
-}
-
 /// A vault secret whose value is read from `env` when the manifest is applied.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -167,15 +156,6 @@ pub struct VmEntry {
     /// run's userdata override; exclusive with `overrides.userdata`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub userdata_file: Option<RelPath>,
-}
-
-/// A guest file copied to the host after the VM stops; missing files fail unless optional.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Output {
-    pub path: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub optional: bool,
 }
 
 /// Environment variable names: `[A-Za-z_][A-Za-z0-9_]{0,127}`.

@@ -88,3 +88,33 @@ fn deny_rules_drop_injection_and_empty_ports_and_methods_are_normalized() {
         (Some(8443), "https://*.example.com:8443")
     );
 }
+
+#[test]
+fn upstream_timeout_is_optional_and_bounded() {
+    let original = json!({"network":{}});
+    let mut draft = Draft::new(&json!({"http":{"rules":[]}}));
+    let mut rule = new_rule();
+    rule["host"] = json!("api.example.com");
+    draft.rules.push(rule);
+    let saved = &draft.spec(&original).unwrap()["egress"]["http"]["rules"][0];
+    assert!(saved.get("timeout_secs").is_none());
+    draft.rules[0]["timeout_secs"] = json!("600");
+    let saved = &draft.spec(&original).unwrap()["egress"]["http"]["rules"][0];
+    assert_eq!(saved["timeout_secs"], json!(600));
+    let stored =
+        json!({"http":{"rules":[{"host":"api.example.com","path_prefix":"/","timeout_secs":600}]}});
+    let saved = &Draft::new(&stored).spec(&original).unwrap()["egress"]["http"]["rules"][0];
+    assert_eq!(saved["timeout_secs"], json!(600));
+    for bad in ["0", "3601", "abc"] {
+        draft.rules[0]["timeout_secs"] = json!(bad);
+        assert_eq!(
+            draft.spec(&original).unwrap_err(),
+            "Upstream timeout must be between 1 and 3600 seconds.",
+            "{bad}"
+        );
+    }
+    draft.rules[0]["timeout_secs"] = json!("600");
+    draft.rules[0]["action"] = json!("deny");
+    let saved = &draft.spec(&original).unwrap()["egress"]["http"]["rules"][0];
+    assert!(saved.get("timeout_secs").is_none());
+}

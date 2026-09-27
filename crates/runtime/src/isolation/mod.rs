@@ -3,8 +3,8 @@ mod host;
 mod identity;
 mod launch;
 mod policy;
-pub use host::executable;
 pub(crate) use host::*;
+pub use host::{ensure_trusted_path, executable};
 pub use identity::ensure_reserved_range;
 
 mod snapshots;

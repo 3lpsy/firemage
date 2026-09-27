@@ -1,13 +1,20 @@
 use anyhow::Context;
+use std::time::Duration;
 use tokio::{
     io::{AsyncReadExt, AsyncWrite},
     process::Command,
 };
 
-pub(super) async fn run(
+/// Wall-clock budget for one isolated debugfs invocation.
+pub(crate) const READ_BUDGET: Duration = Duration::from_secs(60);
+
+/// Runs one debugfs invocation, streaming stdout into `output` up to `max_bytes`. The
+/// parser's diagnostics travel with every failure, a timeout included.
+pub(crate) async fn run(
     command: &mut Command,
     output: &mut (impl AsyncWrite + Unpin),
     max_bytes: u64,
+    budget: Duration,
 ) -> anyhow::Result<u64> {
     let mut child = command
         .stdin(std::process::Stdio::null())
@@ -15,7 +22,7 @@ pub(super) async fn run(
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .context("starting isolated guest filesystem reader")?;
+        .context("starting the guest filesystem reader; install e2fsprogs")?;
     let mut stdout = child
         .stdout
         .take()
@@ -26,8 +33,8 @@ pub(super) async fn run(
         .take()
         .context("missing reader stderr")?
         .take(8193);
-    let result = tokio::time::timeout(std::time::Duration::from_secs(60), async {
-        let mut diagnostic = Vec::new();
+    let mut diagnostic = Vec::new();
+    let result = tokio::time::timeout(budget, async {
         let (count, _) = tokio::try_join!(
             async {
                 let count = tokio::io::copy(&mut stdout, output).await?;
@@ -46,11 +53,10 @@ pub(super) async fn run(
                 anyhow::Ok(())
             },
         )?;
-        let diagnostic = String::from_utf8_lossy(&diagnostic);
+        let text = String::from_utf8_lossy(&diagnostic);
         anyhow::ensure!(
-            child.wait().await?.success()
-                && diagnostic.lines().all(|line| line.starts_with("debugfs ")),
-            "guest filesystem read failed: {diagnostic}"
+            child.wait().await?.success() && text.lines().all(|line| line.starts_with("debugfs ")),
+            "guest filesystem read failed: {text}"
         );
         anyhow::Ok(count)
     })
@@ -62,7 +68,17 @@ pub(super) async fn run(
             let _ = child.wait().await;
             match result {
                 Ok(Err(error)) => Err(error),
-                Err(_) => anyhow::bail!("guest filesystem read timed out after 60 seconds"),
+                Err(_) => {
+                    let text = String::from_utf8_lossy(&diagnostic);
+                    let detail = match text.trim() {
+                        "" => String::new(),
+                        text => format!(": {text}"),
+                    };
+                    anyhow::bail!(
+                        "guest filesystem read timed out after {} seconds{detail}",
+                        budget.as_secs()
+                    )
+                }
                 Ok(Ok(_)) => unreachable!(),
             }
         }

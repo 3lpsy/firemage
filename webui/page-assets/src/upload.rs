@@ -17,9 +17,7 @@ pub fn AddAsset(onclose: EventHandler<()>, onsaved: EventHandler<()>) -> Element
         .as_ref()
         .and_then(|result| result.as_ref().ok())
         .map(|limits| limits.max_bytes);
-    let limit_label = maximum
-        .map(crate::size_label)
-        .unwrap_or_else(|| "Loading…".into());
+    let limit_label = maximum.map(size).unwrap_or_else(|| "Loading…".into());
     let mut source = use_signal(|| "upload");
     let alias = use_signal(String::new);
     let mut filename = use_signal(String::new);

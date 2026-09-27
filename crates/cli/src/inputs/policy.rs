@@ -1,6 +1,7 @@
 use clap::Args;
 use firemage_wire::{
-    EgressPolicy, HttpProxy, HttpRule, RuleAction, SchemeMatch, TcpTunnel, ValueSource,
+    EgressPolicy, HttpProxy, HttpRule, RuleAction, SchemeMatch, TcpTunnel, UPSTREAM_TIMEOUT_SECS,
+    ValueSource,
 };
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -18,10 +19,10 @@ pub struct PolicyFile {
 
 /// `--file POLICY.toml`, or `--alias` with `--rule` and `--tunnel` entries.
 ///
-/// A rule is `[deny] METHODS URL [HEADER...]`: METHODS is `*` or a comma list of globs
-/// (`GET,P*`); URL is `SCHEME://HOST[:PORT]/PATH` with SCHEME `any`, `http` or `https` and a
-/// `*`-glob host; HEADER is `Name=bearer:SECRET` or `Name=secret:SECRET[:PREFIX]` (percent
-/// escapes allowed in PREFIX); `ips=CIDR[,CIDR]` approves private destination addresses.
+/// A rule is `[deny] METHODS URL [OPTION...]`: METHODS is `*` or comma-listed globs (`GET,P*`);
+/// URL is `SCHEME://HOST[:PORT]/PATH` (SCHEME `any`, `http` or `https`; `*`-glob host); OPTION
+/// is `Name=bearer:SECRET` or `Name=secret:SECRET[:PREFIX]` (percent escapes ok), `ips=CIDR,...`
+/// for private destinations or `timeout=SECS` (1-3600, default 120); headers can't use those names.
 /// A tunnel is `NAME:LISTEN_PORT:TARGET_HOST:TARGET_PORT`.
 #[derive(Args, Clone, Default)]
 pub struct PolicyArgs {
@@ -46,7 +47,11 @@ pub struct PolicyArgs {
 
 impl PolicyArgs {
     pub fn file(self) -> anyhow::Result<PolicyFile> {
-        let fields = self.alias.is_some() || !self.rules.is_empty() || !self.tunnels.is_empty();
+        let fields = self.alias.is_some()
+            || self.upstream_proxy.is_some()
+            || self.upstream_proxy_id.is_some()
+            || !self.rules.is_empty()
+            || !self.tunnels.is_empty();
         super::ensure_exclusive(self.file.is_some(), fields, "egress policy")?;
         if let Some(file) = self.file {
             return crate::toml_file(&file);
@@ -118,19 +123,43 @@ fn parse_rule(text: &str) -> anyhow::Result<HttpRule> {
         Some(index) => (&rest[..index], &rest[index..]),
         None => (rest, "/"),
     };
+    // A bare IPv6 literal keeps its colons; only `[v6]:PORT` and `host:PORT` carry a port.
     let (host, port) = match authority.rsplit_once(':') {
-        Some((host, port)) if !host.contains(']') || host.ends_with(']') => {
+        Some((host, port)) if !host.contains(':') || host.ends_with(']') => {
             (host, Some(port.parse::<u16>()?))
         }
         _ => (authority, None),
     };
+    let host = host
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(host);
     anyhow::ensure!(
         action == RuleAction::Allow || words.peek().is_none(),
-        "rule {text:?}: deny rules take no headers"
+        "rule {text:?}: deny rules take no headers or options"
     );
     let mut headers = BTreeMap::new();
     let mut allowed_ips = Vec::new();
+    let mut timeout_secs = None;
     for header in words {
+        if let Some(value) = header.strip_prefix("timeout=") {
+            let secs = value
+                .parse::<u32>()
+                .ok()
+                .filter(|secs| UPSTREAM_TIMEOUT_SECS.contains(secs))
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "rule {text:?}: timeout must be {}-{} seconds",
+                        UPSTREAM_TIMEOUT_SECS.start(),
+                        UPSTREAM_TIMEOUT_SECS.end()
+                    )
+                })?;
+            anyhow::ensure!(
+                timeout_secs.replace(secs).is_none(),
+                "rule {text:?}: timeout repeated"
+            );
+            continue;
+        }
         if let Some(list) = header.strip_prefix("ips=") {
             for cidr in list.split(',').filter(|c| !c.is_empty()) {
                 allowed_ips.push(
@@ -174,6 +203,7 @@ fn parse_rule(text: &str) -> anyhow::Result<HttpRule> {
         methods,
         path_prefix: path.to_owned(),
         allowed_ips,
+        timeout_secs,
     })
 }
 

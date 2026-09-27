@@ -117,7 +117,7 @@ fn PolicyDetails(value: Value) -> Element {
         for rule in policy["http"]["rules"].as_array().into_iter().flatten() {
             div { class: "egress-rule-summary",
                 strong { if crate::model::is_deny(rule) { "deny " } "{crate::model::rule_target(rule)}" }
-                p { class: "small", if crate::model::string(rule,"methods").is_empty() { "all methods" } else { "{crate::model::string(rule,\"methods\")}" } " · {text(rule,\"path_prefix\")}" }
+                p { class: "small", if crate::model::string(rule,"methods").is_empty() { "all methods" } else { "{crate::model::string(rule,\"methods\")}" } " · {text(rule,\"path_prefix\")}" if rule["timeout_secs"].is_number() { " · timeout {text(rule,\"timeout_secs\")} s" } }
                 for (name,source) in rule["headers"].as_object().into_iter().flatten() {
                     p { class: "small muted", "{name}: " if source["secret"].is_string() { "secret {text(source,\"secret\")}" } else { "configured value" } }
                 }

@@ -272,3 +272,44 @@ rootfs = { kind = "oci", image = "${FM_TEST_IMAGE}", size_mib = 1024 }
     assert!(unset.to_string().contains("FM_TEST_UNSET"), "{unset}");
     assert!(parse("version = 1\n[[networks]]\nname = \"${\"\n").is_err());
 }
+
+#[test]
+fn plans_rewrite_file_entries_to_references_and_list_their_uploads() {
+    let dir = workspace();
+    let resolved = load(&dir.path().join("manifest.toml"))
+        .unwrap()
+        .resolve()
+        .unwrap();
+    let plan = resolved.plan().unwrap();
+    let doc = &plan.document;
+    assert!(doc.kernels[0].is_reference() && doc.assets[0].is_reference());
+    assert_eq!(doc.assets[0].filename.as_deref(), Some("source.tar.gz"));
+    assert_eq!(doc.secrets, ["proxy-user", "proxy-pass"]);
+    assert_eq!(doc.vms.len(), 2);
+    assert_eq!(doc.vms[0].config.vm.name, "build");
+    assert_eq!(doc.vms[0].outputs, resolved.vms[0].outputs);
+    assert!(doc.vms[0].overrides.is_some());
+    assert_eq!(
+        plan.uploads,
+        [
+            crate::Upload::Kernel {
+                name: "vmlinux-6.1".into(),
+                alias: "linux".into(),
+                path: std::fs::canonicalize(dir.path().join("kernels/vmlinux")).unwrap(),
+            },
+            crate::Upload::Asset {
+                alias: "source".into(),
+                filename: "source.tar.gz".into(),
+                path: std::fs::canonicalize(dir.path().join("inputs/source.tar.gz")).unwrap(),
+            },
+        ]
+    );
+    // The posted form carries no file keys and validates without local disks.
+    let json = serde_json::to_string(doc).unwrap();
+    assert!(!json.contains("\"file\""));
+    doc.validate(false).unwrap();
+    // A missing upload source fails the plan, not the pure document.
+    std::fs::remove_file(dir.path().join("kernels/vmlinux")).unwrap();
+    assert!(resolved.plan().is_err());
+    assert_eq!(resolved.document().kernels.len(), 1);
+}

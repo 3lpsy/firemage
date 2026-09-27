@@ -38,9 +38,9 @@ pub fn Security(vm: Value, onchanged: EventHandler<()>) -> Element {
                 dt { "System calls" } dd { "Firecracker seccomp filter" }
                 dt { "Host memory ceiling" }
                 dd { "{memory_ceiling} MiB" }
-                for (index, (_, label, placeholder)) in model::LIMITS.into_iter().enumerate() {
+                for (index, (label, _)) in model::DISPLAY.into_iter().enumerate() {
                     dt { "{label}" }
-                    dd { if limits.0[index].is_empty() { "{placeholder}" } else { "{limits.0[index]}" } }
+                    dd { "{limits.display(index)}" }
                 }
             }
         }

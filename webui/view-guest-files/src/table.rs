@@ -1,6 +1,6 @@
-use crate::state::{Crumb, Directory, size, visible_name};
+use crate::state::{Crumb, Directory, visible_name};
 use dioxus::prelude::*;
-use firemage_webui_component_controls::{CopyButton, CopySource, Icon};
+use firemage_webui_component_controls::{CopyButton, CopySource, Icon, size};
 use firemage_webui_provider_api::encode;
 
 #[component]

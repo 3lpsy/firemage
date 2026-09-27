@@ -65,7 +65,7 @@ async fn reader_preserves_binary_and_rejects_overflow_and_parser_diagnostics() {
     ]);
     let mut output = Vec::new();
     assert_eq!(
-        super::process::run(&mut command, &mut output, 7)
+        super::process::run(&mut command, &mut output, 7, super::process::READ_BUDGET)
             .await
             .unwrap(),
         7
@@ -79,9 +79,33 @@ async fn reader_preserves_binary_and_rejects_overflow_and_parser_diagnostics() {
         let mut command = tokio::process::Command::new("/bin/sh");
         command.args(["-c", script]);
         assert!(
-            super::process::run(&mut command, &mut Vec::new(), limit)
-                .await
-                .is_err()
+            super::process::run(
+                &mut command,
+                &mut Vec::new(),
+                limit,
+                super::process::READ_BUDGET
+            )
+            .await
+            .is_err()
         );
     }
+}
+
+#[tokio::test]
+async fn reader_timeout_keeps_collected_diagnostics() {
+    let mut command = tokio::process::Command::new("/bin/sh");
+    command.args(["-c", "printf 'stalled here\\n' >&2; sleep 30"]);
+    let error = super::process::run(
+        &mut command,
+        &mut Vec::new(),
+        100,
+        std::time::Duration::from_secs(2),
+    )
+    .await
+    .unwrap_err();
+    let text = format!("{error:#}");
+    assert!(
+        text.contains("timed out") && text.contains("stalled here"),
+        "{text}"
+    );
 }

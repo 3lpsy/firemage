@@ -81,7 +81,12 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
         }
         Command::Update { network, input } => {
             ensure_network_ref(&network)?;
-            let spec = input.spec(Some(&network))?;
+            // NETWORK may be an id, so the kept name comes from the stored spec, never from it.
+            let current = match input.name.is_some() || input.file.is_some() {
+                true => None,
+                false => Some(backend.network(&network).await?.spec.name),
+            };
+            let spec = input.spec(current.as_deref())?;
             crate::print(&backend.update_network(&network, spec).await?)
         }
         Command::Delete { name } => {
@@ -90,9 +95,10 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
         }
         Command::Suggest { name, vm } => {
             ensure_network_ref(&name)?;
-            if let Some(vm) = &vm {
-                ensure_asset_id(vm)?;
-            }
+            let vm = match vm {
+                Some(vm) => Some(crate::resolve::vm(backend, &vm).await?),
+                None => None,
+            };
             crate::print(&backend.suggest_address(&name, vm.as_deref()).await?)
         }
         Command::Traffic { name, since, until } => {

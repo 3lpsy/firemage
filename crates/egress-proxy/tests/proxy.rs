@@ -42,6 +42,7 @@ fn rule(port: u16, scheme: HttpScheme) -> HttpRule {
         allowed_ips: vec!["127.0.0.0/8".parse().unwrap()],
         headers: BTreeMap::new(),
         signing: None,
+        timeout_secs: None,
     }
 }
 fn policy(port: u16, rule: HttpRule) -> EgressPolicy {

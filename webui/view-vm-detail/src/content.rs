@@ -89,7 +89,7 @@ pub fn TabContent(
             tabs::Metadata { id, initial: vm["spec"]["metadata"].clone(), onchanged }
         },
         VmTab::Advanced(AdvancedTab::FirecrackerLogs) => {
-            rsx! { firemage_webui_view_serial::FirecrackerLogs { id, run: run_id } }
+            rsx! { firemage_webui_view_serial::FirecrackerLogs { id, run: run_id, live } }
         }
         VmTab::Advanced(AdvancedTab::FirecrackerApi) => {
             rsx! { advanced::Advanced { id, onchanged } }

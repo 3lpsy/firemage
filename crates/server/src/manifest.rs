@@ -1,0 +1,142 @@
+use crate::{App, error::Error, identity::Identity};
+use axum::{
+    Json,
+    extract::State,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use firemage_wire::{
+    AppliedAction, AppliedResource, FailedResource, ManifestApplied, ManifestApply,
+    ManifestApplyFailure,
+};
+
+/// The API error shape plus what was applied before the failure; boxed to keep the
+/// handler's error variant small.
+pub struct ManifestApplyError(StatusCode, Box<ManifestApplyFailure>);
+impl From<Error> for ManifestApplyError {
+    fn from(Error(status, error): Error) -> Self {
+        Self(
+            status,
+            Box::new(ManifestApplyFailure {
+                error,
+                applied: ManifestApplied::default(),
+                failed: None,
+            }),
+        )
+    }
+}
+impl From<anyhow::Error> for ManifestApplyError {
+    fn from(error: anyhow::Error) -> Self {
+        Error::from(error).into()
+    }
+}
+impl From<firemage_manifest_apply::ApplyError> for ManifestApplyError {
+    fn from(error: firemage_manifest_apply::ApplyError) -> Self {
+        let Error(status, message) = Error::from(error.source);
+        Self(
+            status,
+            Box::new(ManifestApplyFailure {
+                error: message,
+                applied: *error.applied,
+                failed: error.failed,
+            }),
+        )
+    }
+}
+impl IntoResponse for ManifestApplyError {
+    fn into_response(self) -> Response {
+        (self.0, Json(self.1)).into_response()
+    }
+}
+
+/// `POST /v1/manifests/apply` (administrator): validates, preflights every reference in the
+/// caller's library, applies in dependency order and starts the named VMs. The body is
+/// decoded after the admin gate so unknown keys (a `file` reference) are a plain 400.
+pub async fn apply(
+    identity: Identity,
+    State(app): State<App>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<ManifestApplied>, ManifestApplyError> {
+    identity.ensure_admin()?;
+    let input: ManifestApply = serde_json::from_value(body)
+        .map_err(|error| anyhow::anyhow!("invalid manifest: {error}"))?;
+    input.validate()?;
+    input.document.validate(false)?;
+    let owner = identity.user.id.as_str();
+    let start = input.start_names();
+    firemage_manifest_apply::preflight(&app.runtime, owner, &input.document).await?;
+    let result = firemage_manifest_apply::apply(&app.runtime, owner, &input.document, &start).await;
+    // The outcome is settled here; activity is best-effort because VMs may already run.
+    let (applied, started) = match &result {
+        Ok(applied) => (applied, start.as_slice()),
+        Err(error) => (
+            error.applied.as_ref(),
+            started_before(&start, error.failed.as_ref()),
+        ),
+    };
+    record(&app, &identity, applied, started).await;
+    Ok(Json(result?))
+}
+
+/// The start names that ran before a failure at `failed`; none unless it was a start.
+fn started_before<'a>(start: &'a [String], failed: Option<&FailedResource>) -> &'a [String] {
+    match failed {
+        Some(at) if at.section == "start" => {
+            &start[..start.iter().position(|name| name == &at.key).unwrap_or(0)]
+        }
+        _ => &[],
+    }
+}
+
+/// Activity for what landed, with the labels the single-resource routes write. A failed
+/// insert is logged and never changes the response.
+async fn record(app: &App, identity: &Identity, applied: &ManifestApplied, started: &[String]) {
+    let sections: [(&[AppliedResource], &str, &str, bool); 6] = [
+        (&applied.kernels, "kernel.import", "kernel.alias", false),
+        (&applied.assets, "asset.import", "asset.replace", true),
+        (&applied.networks, "network.create", "network.update", false),
+        (
+            &applied.upstream_proxies,
+            "egress.proxy.create",
+            "egress.proxy.update",
+            true,
+        ),
+        (
+            &applied.egress,
+            "egress.policy.create",
+            "egress.policy.update",
+            true,
+        ),
+        (&applied.vms, "vm.import", "vm.import-config", true),
+    ];
+    let mut entries = vec![("manifest.apply", identity.user.id.as_str())];
+    for (resources, created, updated, by_id) in sections {
+        for entry in resources {
+            let label = match entry.action {
+                AppliedAction::Created => created,
+                AppliedAction::Updated => updated,
+                AppliedAction::Unchanged => continue,
+            };
+            let resource = match (&entry.id, by_id) {
+                (Some(id), true) => id.as_str(),
+                _ => entry.key.as_str(),
+            };
+            entries.push((label, resource));
+        }
+    }
+    for name in started {
+        if let Some(id) = applied
+            .vms
+            .iter()
+            .find(|entry| &entry.key == name)
+            .and_then(|entry| entry.id.as_deref())
+        {
+            entries.push(("vm.start", id));
+        }
+    }
+    for (label, resource) in entries {
+        if let Err(error) = app.record(identity, label, resource).await {
+            tracing::warn!(label, resource, "activity not recorded: {error:#}");
+        }
+    }
+}

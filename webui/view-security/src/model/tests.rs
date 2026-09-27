@@ -16,6 +16,20 @@ fn limits_preserve_permissions_assets_and_future_fields() {
 }
 
 #[test]
+fn isolation_rows_show_units_for_set_values_and_placeholders_otherwise() {
+    let draft = LimitsDraft::from_spec(
+        &json!({"security":{"mode":"jailed","memory_overhead_mib":384,"pids_max":96,"open_files":192}}),
+    );
+    let rows: Vec<_> = (0..5).map(|index| draft.display(index)).collect();
+    assert_eq!(rows, ["384 MiB", "96", "vCPUs × 100", "Automatic", "192"]);
+    let mut draft = draft;
+    draft.0[2] = "150".into();
+    draft.0[3] = "2048".into();
+    assert_eq!(draft.display(2), "150%");
+    assert_eq!(draft.display(3), "2048 MiB");
+}
+
+#[test]
 fn limits_reject_zero_negative_fractional_and_overflow_values() {
     for invalid in ["0", "-1", "1.5", "4294967296"] {
         let mut draft = LimitsDraft::from_spec(&json!({}));

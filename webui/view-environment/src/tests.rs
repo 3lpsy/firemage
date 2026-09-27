@@ -111,3 +111,14 @@ fn row_validation_rejects_invalid_names_duplicates_and_missing_secrets() {
     assert!(validate_rows(&[("TOKEN".into(), json!(false))]).is_err());
     assert!(validate_rows(&[("_VALID_2".into(), json!({"secret":"service-key"}))]).is_ok());
 }
+
+#[test]
+fn row_validation_applies_the_wire_limits() {
+    assert!(validate_rows(&[("A".repeat(129), json!("value"))]).is_err());
+    assert!(validate_rows(&[("A".repeat(128), json!("value"))]).is_ok());
+    assert!(validate_rows(&[("NUL".into(), json!("a\0b"))]).is_err());
+    assert!(validate_rows(&[("TOKEN".into(), json!({"secret":"bad name!"}))]).is_err());
+    let many: Vec<_> = (0..257).map(|i| (format!("V{i}"), json!("x"))).collect();
+    assert!(validate_rows(&many).is_err());
+    assert!(validate_rows(&many[..256]).is_ok());
+}

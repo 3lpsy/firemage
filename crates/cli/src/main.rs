@@ -11,6 +11,7 @@ mod kernel;
 mod manifest;
 mod network;
 mod oidc;
+mod outputs;
 mod overrides;
 mod resolve;
 mod secret;
@@ -35,10 +36,12 @@ async fn main() -> anyhow::Result<()> {
     if let Command::TestsInfra(options) = cli.command {
         return firemage_tests_infra::run(options);
     }
-    // Daemonless modes never read the client configuration file.
+    // Daemonless modes never read the client configuration file; `manifest apply` does.
     match cli.command {
         Command::Direct(direct) => return direct::run(*direct).await,
-        Command::Manifest(command) => return manifest::run(command).await,
+        Command::Manifest(manifest::Command::Offline(offline)) => {
+            return manifest::run(offline).await;
+        }
         _ => {}
     }
     let path = cli
@@ -68,6 +71,10 @@ async fn main() -> anyhow::Result<()> {
         Command::Resource(resource) => {
             let backend = Backend::Remote(credentials::client(&client_config, true).await?);
             run_resource(resource, &backend).await
+        }
+        Command::Manifest(command) => {
+            let backend = Backend::Remote(credentials::client(&client_config, true).await?);
+            manifest::run_remote(command, &backend).await
         }
         command => {
             let client = credentials::client(&client_config, true).await?;

@@ -14,7 +14,7 @@ Network policy, egress rules, secrets, seed files and userdata work the same in 
 
 ## Host prerequisites for jailed VMs
 
-Run the server as root, or with the privileges for KVM, TAP devices, nftables, jailer mounts and cgroup v2. Install matching Firecracker and jailer releases on root-owned paths, plus bubblewrap for guest file extraction. Reserve a UID/GID range that overlaps neither host accounts nor container subordinate ids; Firemage never guesses one, and an identity stays reserved while its VM exists.
+Run the server as root, or with the privileges for KVM, TAP devices, nftables, jailer mounts and cgroup v2. Install matching Firecracker and jailer releases on root-owned paths, plus bubblewrap for guest file extraction in every VM mode (`extraction_isolation = "none"` reads with the host `debugfs` instead). The data directory and all of its ancestors must be root-owned and not group/world writable; `/var/lib/firemage` qualifies, a home or checkout directory does not. Reserve a UID/GID range that overlaps neither host accounts nor container subordinate ids; Firemage never guesses one, and an identity stays reserved while its VM exists.
 
 ```toml
 [server]

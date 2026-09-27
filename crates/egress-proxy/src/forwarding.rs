@@ -87,7 +87,14 @@ pub(crate) async fn forward(
     };
     let rule = &context.policy.rules[index];
     event.rule = Some(redact::rule_label(rule, index));
-    let address = resolve::destination(&authority.0, authority.1, &rule.allowed_ips, true).await?;
+    let target = resolve::target(
+        &authority.0,
+        authority.1,
+        &rule.allowed_ips,
+        true,
+        context.upstream.is_some(),
+    )
+    .await?;
     let host = if authority.0.contains(':') {
         format!("[{}]", authority.0)
     } else {
@@ -136,7 +143,7 @@ pub(crate) async fn forward(
     .await?;
     let mut stream = tokio::time::timeout(
         std::time::Duration::from_secs(15),
-        transport::connect(address, context.upstream.as_ref(), context.secrets.as_ref()),
+        transport::connect(&target, context.upstream.as_ref(), context.secrets.as_ref()),
     )
     .await??;
     if scheme == HttpScheme::Https {
@@ -166,11 +173,10 @@ pub(crate) async fn forward(
         .uri(uri)
         .body(Full::new(body))?;
     *outgoing.headers_mut() = headers;
-    let upstream = tokio::time::timeout(
-        std::time::Duration::from_secs(120),
-        sender.send_request(outgoing),
-    )
-    .await??;
+    let budget = rule.upstream_timeout();
+    let upstream = tokio::time::timeout(budget, sender.send_request(outgoing))
+        .await
+        .map_err(|_| crate::timeout::UpstreamTimeout(budget))??;
     let (mut parts, body) = upstream.into_parts();
     clean_headers(&mut parts.headers);
     let output = Response::from_parts(

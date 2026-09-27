@@ -46,3 +46,5 @@ mod launch_plan;
 mod runs;
 
 mod network_monitor;
+
+mod manifest;

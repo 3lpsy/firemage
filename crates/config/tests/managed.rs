@@ -217,6 +217,7 @@ fn host_policy_edits_are_rejected_even_when_overridden() {
         "allow_trusted_vms",
         "oidc_client_secret",
         "unix_socket",
+        "extraction_isolation",
     ] {
         assert!(view.host_only.contains(&field.to_owned()));
     }
@@ -227,6 +228,7 @@ fn host_policy_edits_are_rejected_even_when_overridden() {
         source.replace("[server]", "[server]\nfirecracker_args=['--no-seccomp']"),
         source.replace("[server]", "[server]\nwebui_dir='/etc'"),
         source.replace("[server]", "[server]\nunix_socket='/run/other.sock'"),
+        source.replace("[server]", "[server]\nextraction_isolation='none'"),
     ] {
         for save in [false, true] {
             let error = managed

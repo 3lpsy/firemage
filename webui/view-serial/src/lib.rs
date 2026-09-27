@@ -32,16 +32,21 @@ pub fn Serial(
             }
         } else {
             for id in [id] {
-                logs::LogOutput { key: "serial-{id}-{run:?}", id, stream: "serial", tabs: Some(tabs.clone()), run: run.clone() }
+                logs::LogOutput { key: "serial-{id}-{run:?}", id, stream: "serial", tabs: Some(tabs.clone()), run: run.clone(), live }
             }
         }
     }
 }
 
+/// `live` follows the run like `Serial`; a finished run's logs are fetched once.
 #[component]
-pub fn FirecrackerLogs(id: String, #[props(default)] run: Option<String>) -> Element {
+pub fn FirecrackerLogs(
+    id: String,
+    #[props(default)] run: Option<String>,
+    #[props(default = true)] live: bool,
+) -> Element {
     rsx! {
         style { {include_str!("serial.css")} }
-        for id in [id] { logs::LogOutput { key: "firecracker-{id}-{run:?}", id, stream: "firecracker", run: run.clone() } }
+        for id in [id] { logs::LogOutput { key: "firecracker-{id}-{run:?}", id, stream: "firecracker", run: run.clone(), live } }
     }
 }

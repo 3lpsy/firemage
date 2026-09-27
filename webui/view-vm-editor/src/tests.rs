@@ -395,3 +395,20 @@ fn web_terminal_defaults_validates_and_survives_guided_toml() {
     external.web_terminal = true;
     assert!(external.spec().is_err());
 }
+
+#[test]
+fn machine_summary_uses_display_labels() {
+    use super::guided::machine_summary;
+    assert_eq!(
+        machine_summary("", "oci", "managed", "jailed"),
+        "Job · Managed · Jailed"
+    );
+    assert_eq!(
+        machine_summary("persistent", "local", "managed", "trusted"),
+        "Persistent · Managed · Trusted"
+    );
+    assert_eq!(
+        machine_summary("persistent", "local", "socket", "external"),
+        "Persistent · Socket · External"
+    );
+}

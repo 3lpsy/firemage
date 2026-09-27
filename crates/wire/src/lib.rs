@@ -74,3 +74,6 @@ mod monitoring;
 pub use monitoring::*;
 mod network_event;
 pub use network_event::*;
+
+mod manifest;
+pub use manifest::*;

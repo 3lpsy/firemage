@@ -256,17 +256,18 @@ async fn connection(
         };
         let (mut stream, guest) = Counted::new(stream);
         let work = async {
-            let target = resolve::destination(
+            let target = resolve::target(
                 &tunnel.target_host,
                 tunnel.target_port,
                 &tunnel.allowed_ips,
                 false,
+                entry.policy.upstream.is_some(),
             )
             .await?;
             let upstream = tokio::time::timeout(
                 std::time::Duration::from_secs(10),
                 crate::transport::connect(
-                    target,
+                    &target,
                     entry.policy.upstream.as_ref(),
                     entry.secrets.as_ref(),
                 ),

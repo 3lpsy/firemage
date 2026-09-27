@@ -76,7 +76,7 @@ firemage vm create --name build --image docker.io/library/rust:1 --size-mib 8192
 firemage vm start build --wait --exit-code
 ```
 
-`--replace` on `vm create` or `vm import` swaps the definition under the same name and keeps the id, address and run history. Definitions change only while the VM is stopped: `vm update ID --file`, `vm attachment add|remove`, `vm duplicate ID NAME`.
+`--replace` on `vm create` or `vm import` swaps the definition under the same name and keeps the id, address and run history. Definitions change only while the VM is stopped: `vm update ID SPEC.toml`, `vm attachment add|remove`, `vm duplicate ID NAME`.
 
 ## Lifecycle
 
@@ -87,9 +87,9 @@ firemage vm start build --wait --exit-code
 | `vm pause`, `vm resume` | Freeze and thaw the guest |
 | `vm shutdown` | Send Ctrl-Alt-Del; the guest must handle it |
 | `vm stop` | Kill the Firecracker process |
-| `vm refresh` | Reconcile the recorded state with the Firecracker process |
+| `vm refresh` | Reconcile the recorded state with the Firecracker process; a VM whose VMM is gone becomes `stopped`, or `failed` when it was still `starting` |
 | `vm launch` | Boot a trusted VM without Firemage's disk and seed preparation |
-| `vm wait --timeout 900 [--exit-code]` | Block until the VM stops |
+| `vm wait --timeout 900 [--exit-code]` | Block until the VM stops; `vm start --wait` does both in one step |
 | `vm delete [--delete-snapshots]` | Remove the VM, its disks, runs and logs |
 
 `vm logs ID --stream serial|firecracker [--run RUN] [--follow]` reads the console and VMM logs. `vm file ls|cp` reads files from a stopped disk or a finished run, and `vm launch-plan` prints the resolved Firecracker calls without booting.

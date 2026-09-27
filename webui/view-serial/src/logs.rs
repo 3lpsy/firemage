@@ -2,12 +2,14 @@ use dioxus::prelude::*;
 use firemage_webui_component_controls::{CopyButton, CopySource, Icon, Info, Notice};
 use firemage_webui_provider_api::get;
 
+/// `live` keeps the 2 s poll going; a finished run's output is fetched once.
 #[component]
 pub fn LogOutput(
     id: String,
     stream: String,
     #[props(default)] tabs: Option<Element>,
     #[props(default)] run: Option<String>,
+    #[props(default = true)] live: bool,
 ) -> Element {
     // A run-scoped log names its run in the page header; the VM-dir log covers the latest launch.
     let title = match (stream.as_str(), run.is_some()) {
@@ -47,6 +49,9 @@ pub fn LogOutput(
         async move { get(&format!("/v1/vms/{id}/logs?stream={selected}{scope}")).await }
     });
     use_future(move || async move {
+        if !live {
+            return;
+        }
         loop {
             gloo_timers::future::TimeoutFuture::new(2000).await;
             refresh += 1;

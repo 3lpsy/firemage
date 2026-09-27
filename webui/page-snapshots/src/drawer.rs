@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use firemage_webui_component_controls::{Confirm, Icon, Notice};
+use firemage_webui_component_controls::{Confirm, Icon, Notice, size};
 use firemage_webui_provider_api::{encode, request, text, timestamp};
 use firemage_webui_provider_auth::use_auth;
 use serde_json::Value;
@@ -23,7 +23,7 @@ pub fn Drawer(snapshot: Value, onclose: EventHandler<()>, onchanged: EventHandle
                 dt { "Saved" } dd { r#"{timestamp(&snapshot["created_at"])}"# }
                 dt { "Architecture" } dd { r#"{text(&snapshot, "architecture")}"# }
                 dt { "Firecracker" } dd { r#"{text(&snapshot, "firecracker_version")}"# }
-                dt { "Bundle size" } dd { r#"{crate::model::size(snapshot["size_bytes"].as_u64().unwrap_or(0))}"# }
+                dt { "Bundle size" } dd { r#"{size(snapshot["size_bytes"].as_u64().unwrap_or(0))}"# }
                 dt { "Trust" } dd { if snapshot["trusted"] == true { "Trusted" } else { "Required before restore" } }
             }
             crate::requirements::Requirements { snapshot: snapshot.clone() }

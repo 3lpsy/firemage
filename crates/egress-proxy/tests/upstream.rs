@@ -180,3 +180,93 @@ async fn upstream_failure_never_falls_back_to_direct() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn upstream_resolves_unpinned_names_itself() {
+    for scheme in ["http", "socks5"] {
+        let target = echo().await;
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        let task = tokio::spawn(async move {
+            let (mut stream, _) = upstream.accept().await.unwrap();
+            if scheme == "http" {
+                let mut headers = Vec::new();
+                while !headers.ends_with(b"\r\n\r\n") {
+                    headers.push(stream.read_u8().await.unwrap());
+                }
+                let headers = String::from_utf8(headers).unwrap();
+                assert!(
+                    headers.starts_with(&format!("CONNECT nowhere.invalid:{target} HTTP/1.1\r\n"))
+                );
+                stream
+                    .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                    .await
+                    .unwrap();
+            } else {
+                let mut greeting = [0; 3];
+                stream.read_exact(&mut greeting).await.unwrap();
+                assert_eq!(greeting, [5, 1, 0]);
+                stream.write_all(&[5, 0]).await.unwrap();
+                let mut head = [0; 5];
+                stream.read_exact(&mut head).await.unwrap();
+                assert_eq!(&head[..4], &[5, 1, 0, 3]);
+                let mut name = vec![0; head[4] as usize];
+                stream.read_exact(&mut name).await.unwrap();
+                assert_eq!(name, b"nowhere.invalid");
+                assert_eq!(stream.read_u16().await.unwrap(), target);
+                stream
+                    .write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0])
+                    .await
+                    .unwrap();
+            }
+            let mut destination = TcpStream::connect((Ipv4Addr::LOCALHOST, target))
+                .await
+                .unwrap();
+            let _ = tokio::io::copy_bidirectional(&mut stream, &mut destination).await;
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let manager = EgressManager::new(directory.path()).await.unwrap();
+        let proxy = port();
+        let policy = EgressPolicy {
+            upstream: Some(UpstreamProxy {
+                url: format!("{scheme}://127.0.0.1:{upstream_port}"),
+                username: None,
+                password: None,
+                ca_pem: None,
+            }),
+            tunnels: vec![TcpTunnel {
+                name: "named".into(),
+                listen_port: proxy,
+                // Unresolvable here on purpose: only the upstream proxy resolves it.
+                target_host: "nowhere.invalid".into(),
+                target_port: target,
+                allowed_ips: vec![],
+            }],
+            ..Default::default()
+        };
+        manager
+            .register(
+                "vm",
+                Ipv4Addr::new(127, 0, 0, 2),
+                Ipv4Addr::LOCALHOST,
+                policy,
+                Arc::new(Secrets),
+            )
+            .await
+            .unwrap();
+        let socket = TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.2:0".parse().unwrap()).unwrap();
+        let mut stream = socket
+            .connect(SocketAddr::from((Ipv4Addr::LOCALHOST, proxy)))
+            .await
+            .unwrap();
+        stream.write_all(&[9, 8, 7, 6]).await.unwrap();
+        stream.shutdown().await.unwrap();
+        let mut result = [0; 4];
+        stream.read_exact(&mut result).await.unwrap();
+        assert_eq!(result, [9, 8, 7, 6]);
+        drop(stream);
+        manager.unregister("vm").await;
+        task.await.unwrap();
+    }
+}

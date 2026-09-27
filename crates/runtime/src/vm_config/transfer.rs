@@ -142,7 +142,7 @@ impl Runtime {
                 .await?;
         }
         let mut secrets = std::collections::BTreeSet::new();
-        collect_secret_references(&serde_json::to_value(&doc.vm)?, &mut secrets);
+        firemage_wire::secret_references(&serde_json::to_value(&doc.vm)?, &mut secrets);
         references.extend(secrets.iter().map(|alias| reference("Secret", alias)));
         let preview = VmConfigPreview {
             name: doc.vm.name.clone(),
@@ -156,29 +156,5 @@ fn reference(kind: &str, alias: &str) -> ConfigReference {
     ConfigReference {
         kind: kind.into(),
         alias: alias.into(),
-    }
-}
-fn collect_secret_references(
-    value: &serde_json::Value,
-    names: &mut std::collections::BTreeSet<String>,
-) {
-    match value {
-        serde_json::Value::Object(fields) => {
-            for (key, value) in fields {
-                if (key == "secret" || key.ends_with("_secret"))
-                    && let Some(name) = value.as_str()
-                {
-                    names.insert(name.into());
-                } else {
-                    collect_secret_references(value, names);
-                }
-            }
-        }
-        serde_json::Value::Array(values) => {
-            for value in values {
-                collect_secret_references(value, names);
-            }
-        }
-        _ => {}
     }
 }

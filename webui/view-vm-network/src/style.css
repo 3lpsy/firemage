@@ -4,6 +4,7 @@
 .net-strip .capturing::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
 .net-tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 14px}
 .net-tools input,.net-tools select{min-width:0;padding:7px 10px;font-size:12px}
+.net-tools select{width:auto;padding-right:30px}
 .net-tools .text{width:230px}.net-tools .port{width:90px}.net-tools .when{width:190px}
 .net-tools .net-when{font-size:12px;color:var(--muted);margin-left:6px}.net-tools .net-when:first-of-type{margin-left:auto}
 .net-table-scroll{overflow-x:auto}.net-more{margin-top:12px}
@@ -21,5 +22,5 @@
 .net-table .headers .redacted{color:var(--muted)}
 .faint,.reason{color:var(--muted)}.reason{margin-left:8px}
 .status-allowed{color:var(--green)}.status-proxied{color:var(--purple)}.status-denied{color:var(--red)}
-.net-counters{max-width:520px;margin-top:16px}
+.net-counters{max-width:520px;margin-top:8px}.net-counters-title{margin:24px 0 0;font-size:14px}
 @media(max-width:900px){.net-table .detail-grid{grid-template-columns:1fr}}

@@ -1,6 +1,6 @@
 use crate::Runtime;
 use firemage_orm::{vm_runs, vms};
-use firemage_wire::{IsolationMode, RunState, VmSpec};
+use firemage_wire::{RunState, VmSpec};
 use std::path::Path;
 
 impl Runtime {
@@ -40,7 +40,8 @@ impl Runtime {
         error: Option<String>,
     ) -> anyhow::Result<vm_runs::Model> {
         let dir = self.run_directory(&row.id, &run.id);
-        let exit_code = self.run_exit_code(row, &dir).await;
+        let (exit_code, unreadable) = self.run_exit_code(row, &dir).await;
+        let error = error.or(unreadable);
         let rows = firemage_queries::count_events_in_scope(
             &self.db,
             &row.owner_id,
@@ -66,35 +67,39 @@ impl Runtime {
         )
         .await
     }
-    /// `firemage/output/exit-code` from the run disk; `None` when the guest never wrote it.
-    async fn run_exit_code(&self, row: &vms::Model, dir: &Path) -> Option<i32> {
-        let spec: VmSpec = serde_json::from_str(&row.spec).ok()?;
+    /// `firemage/output/exit-code` from the run disk: `(None, None)` when the guest never
+    /// wrote it, `(None, Some(reason))` when the disk could not be read at all.
+    async fn run_exit_code(&self, row: &vms::Model, dir: &Path) -> (Option<i32>, Option<String>) {
+        let Ok(spec) = serde_json::from_str::<VmSpec>(&row.spec) else {
+            return (None, None);
+        };
         let disk = dir.join("disk.ext4");
         if !disk.is_file() {
-            return None;
+            return (None, None);
         }
         let destination = dir.join(format!("exit-code-{}", uuid::Uuid::new_v4()));
-        let extracted = if spec.security.mode == IsolationMode::Jailed {
-            match crate::output_disk::claim_stopped_disk(&disk) {
-                Ok(_claimed) => {
-                    firemage_assets::extract_jailed(
-                        &disk,
-                        "firemage/output/exit-code",
-                        &destination,
-                    )
-                    .await
-                }
-                Err(error) => Err(error),
-            }
-        } else {
-            firemage_assets::extract(&disk, "firemage/output/exit-code", &destination).await
-        };
-        let code = extracted
+        let extracted = self
+            .extract_output(
+                &row.id,
+                spec.security.mode,
+                &disk,
+                "firemage/output/exit-code",
+                &destination,
+            )
+            .await;
+        let code = std::fs::read_to_string(&destination)
             .ok()
-            .and_then(|_| std::fs::read_to_string(&destination).ok())
             .and_then(|text| text.trim().parse().ok());
         let _ = tokio::fs::remove_file(destination).await;
-        code
+        match extracted {
+            Ok(()) => (code, None),
+            // debugfs reports a missing file on stderr; that is the guest's doing, not a fault.
+            Err(error) if format!("{error:#}").contains("File not found") => (None, None),
+            Err(error) => {
+                tracing::warn!(vm = %row.id, "exit code unreadable: {error:#}");
+                (None, Some(format!("exit code unreadable: {error:#}")))
+            }
+        }
     }
 }
 

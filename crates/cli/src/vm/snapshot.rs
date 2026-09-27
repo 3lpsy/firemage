@@ -1,15 +1,13 @@
 use crate::backend::Backend;
-use firemage_wire::{
-    Snapshot, SnapshotRestore, SnapshotSave, Vm, VmAction, ensure_asset_alias, ensure_asset_id,
-};
+use firemage_wire::{Snapshot, SnapshotRestore, SnapshotSave, Vm, VmAction, ensure_asset_alias};
 
 /// Snapshots of one VM. All verbs need a live VMM, so they run against a server only.
 #[derive(clap::Subcommand)]
 pub enum Command {
     /// Save a paused VM into the snapshot library.
     Save { id: String, alias: String },
-    /// Restore a library snapshot into a stopped VM; the VM comes back paused.
-    Restore { id: String, snapshot_id: String },
+    /// Restore a library snapshot (by alias or id) into a stopped VM; it comes back paused.
+    Restore { id: String, snapshot: String },
     /// Write raw Firecracker snapshot files (paths inside the VM's snapshot directory).
     Export {
         id: String,
@@ -38,8 +36,8 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
                     .await?,
             )
         }
-        Command::Restore { id, snapshot_id } => {
-            ensure_asset_id(&snapshot_id)?;
+        Command::Restore { id, snapshot } => {
+            let snapshot_id = crate::resolve::snapshot(backend, &snapshot).await?;
             crate::print(
                 &backend
                     .restore_snapshot(&crate::resolve::vm(backend, &id).await?, snapshot_id)

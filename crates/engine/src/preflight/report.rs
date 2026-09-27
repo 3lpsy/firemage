@@ -1,7 +1,8 @@
+use super::probes::{is_net_admin, is_net_raw, is_root, is_writable, nft_log_group_probe, on_path};
 use crate::{Report, Scope};
 use firemage_config::Server;
 use firemage_wire::FindingSeverity;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Privilege and tooling checks for `scope`; nothing here touches VM state.
 pub fn report(config: &Server, scope: &Scope) -> Report {
@@ -50,6 +51,27 @@ pub fn report(config: &Server, scope: &Scope) -> Report {
             "debugfs not found in PATH; guest files and exit codes cannot be read",
         );
     }
+    let isolation = config.extraction_isolation();
+    if !isolation.is_full() {
+        report.add(
+            "extraction",
+            Warn,
+            format!("extraction_isolation = {isolation}: guest disk reads are not fully sandboxed"),
+        );
+    } else if let Some(tool) = [
+        ("bubblewrap", ["/usr/bin/bwrap", "/bin/bwrap"]),
+        ("ldd", ["/usr/bin/ldd", "/bin/ldd"]),
+    ]
+    .into_iter()
+    .find(|(_, paths)| !paths.iter().any(|path| Path::new(path).is_file()))
+    .map(|(tool, _)| tool)
+    {
+        report.add(
+            "extraction",
+            Warn,
+            format!("{tool} not found; guest files and exit codes cannot be read unless extraction_isolation = none"),
+        );
+    }
     if scope.jailed {
         if !is_root() {
             report.add("root", Fail, "jailed VMs require root");
@@ -69,6 +91,10 @@ pub fn report(config: &Server, scope: &Scope) -> Report {
                 Fail,
                 "jailer_uid_base and jailer_uid_count are required",
             ),
+        }
+        // The jail base lives under the data directory, whose whole ancestry must be trusted.
+        if let Err(error) = firemage_runtime::ensure_trusted_path(&config.data_dir()) {
+            report.add("data-dir", Fail, error.to_string());
         }
         if !Path::new("/sys/fs/cgroup/cgroup.controllers").is_file() {
             report.add(
@@ -136,6 +162,9 @@ pub fn report(config: &Server, scope: &Scope) -> Report {
             );
         }
     }
+    if let Err(error) = firemage_runtime::ensure_socket_path_fits(&config.data_dir()) {
+        report.add("sockets", Fail, error.to_string());
+    }
     if scope.egress {
         let directory = config.data_dir().join("egress");
         if std::fs::create_dir_all(&directory).is_err() || !is_writable(&directory) {
@@ -186,65 +215,4 @@ pub fn report(config: &Server, scope: &Scope) -> Report {
         }
     }
     report
-}
-
-fn on_path(name: &str) -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|dir| dir.join(name))
-        .find(|path| path.is_file())
-}
-fn is_root() -> bool {
-    (unsafe { libc::geteuid() }) == 0
-}
-fn is_writable(path: &Path) -> bool {
-    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else {
-        return false;
-    };
-    unsafe { libc::access(path.as_ptr(), libc::W_OK) == 0 }
-}
-/// CAP_NET_ADMIN (bit 12) in the effective capability set.
-fn is_net_admin() -> bool {
-    has_capability(12)
-}
-/// CAP_NET_RAW (bit 13) in the effective capability set.
-fn is_net_raw() -> bool {
-    has_capability(13)
-}
-fn has_capability(bit: u32) -> bool {
-    std::fs::read_to_string("/proc/self/status")
-        .ok()
-        .and_then(|status| {
-            status
-                .lines()
-                .find_map(|line| line.strip_prefix("CapEff:"))
-                .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok())
-        })
-        .is_some_and(|caps| caps & (1 << bit) != 0)
-}
-/// Installs and removes a temporary netdev table whose regular chain holds a `log group`
-/// rule; unlike `nft -c`, this exercises the kernel's logger lookup for the family.
-fn nft_log_group_probe() -> Result<(), String> {
-    use std::io::Write;
-    let script = "add table netdev fmprobe\nadd chain netdev fmprobe probe\nadd rule netdev fmprobe probe limit rate 1/second log group 65535\ndelete table netdev fmprobe\n";
-    let mut child = std::process::Command::new("nft")
-        .args(["-f", "-"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(script.as_bytes());
-    }
-    let output = child
-        .wait_with_output()
-        .map_err(|error| error.to_string())?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        let _ = std::process::Command::new("nft")
-            .args(["delete", "table", "netdev", "fmprobe"])
-            .output();
-        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
-    }
 }

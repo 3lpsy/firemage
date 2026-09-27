@@ -78,7 +78,8 @@ pub fn monitoring(value: &str) -> anyhow::Result<MonitoringSpec> {
     })
 }
 
-fn split(entry: &str) -> anyhow::Result<(&str, &str)> {
+/// `KEY=VALUE` with a non-empty key; shared with the `vm create --env` flags.
+pub fn split(entry: &str) -> anyhow::Result<(&str, &str)> {
     entry
         .split_once('=')
         .filter(|(key, _)| !key.is_empty())

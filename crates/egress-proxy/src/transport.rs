@@ -15,13 +15,33 @@ pub(crate) trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 pub(crate) type Stream = Box<dyn Io>;
 
+/// Where a forwarded connection goes: an address the host resolved and pinned, or a name
+/// the upstream proxy resolves itself.
+#[derive(Debug, Clone)]
+pub(crate) enum Target {
+    Address(SocketAddr),
+    Name(String, u16),
+}
+impl std::fmt::Display for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Address(address) => write!(f, "{address}"),
+            Self::Name(host, port) if host.contains(':') => write!(f, "[{host}]:{port}"),
+            Self::Name(host, port) => write!(f, "{host}:{port}"),
+        }
+    }
+}
+
 pub(crate) async fn connect(
-    target: SocketAddr,
+    target: &Target,
     upstream: Option<&UpstreamProxy>,
     secrets: &dyn SecretResolver,
 ) -> Result<Stream> {
     let Some(proxy) = upstream else {
-        return Ok(Box::new(TcpStream::connect(target).await?));
+        let Target::Address(address) = target else {
+            anyhow::bail!("direct connections need a resolved address");
+        };
+        return Ok(Box::new(TcpStream::connect(*address).await?));
     };
     let url = url::Url::parse(&proxy.url)?;
     let host = url

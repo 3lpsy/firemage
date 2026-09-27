@@ -56,14 +56,23 @@ pub fn Header(
                 {run_line}
                 span { strong { r#"{vm["spec"]["vcpus"]}"# } " vCPUs" }
                 span { strong { r#"{vm["spec"]["memory_mib"]} MiB"# } " memory" }
-                span { "{network_name}" }
-                if let Some(address) = vm["spec"]["network"]["address"].as_str() { span { "{address}" } }
-                span { r#"{vm["spec"]["security"]["mode"].as_str().unwrap_or("jailed")}"# }
+                if vm["spec"]["network"].is_object() { span { strong { "{network_name}" } " network" } } else { span { "{network_name}" } }
+                if let Some(address) = vm["spec"]["network"]["address"].as_str() { span { strong { "{address}" } " guest IP" } }
+                span { strong { "{isolation_label(&vm)}" } " isolation" }
             }
         } else {
             Status { value: state }
             {run_line}
         }
+    }
+}
+
+/// Display name of the VM's host isolation mode for the meta line.
+fn isolation_label(vm: &Value) -> &'static str {
+    match vm["spec"]["security"]["mode"].as_str() {
+        Some("trusted") => "Trusted",
+        Some("external") => "External",
+        _ => "Jailed",
     }
 }
 

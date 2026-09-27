@@ -1,4 +1,5 @@
-use super::command::build;
+use super::command::{build, command_request};
+use firemage_wire::ExtractionIsolation;
 use std::path::{Path, PathBuf};
 
 #[test]
@@ -9,7 +10,13 @@ fn parser_gets_only_readonly_files_and_required_isolation() {
         PathBuf::from("/lib64/ld-linux-x86-64.so.2"),
         PathBuf::from("/lib64/libc.so.6"),
     ];
-    let command = build(Path::new("/usr/bin/bwrap"), binary, &libraries, disk, 7);
+    let command = build(
+        Path::new("/usr/bin/bwrap"),
+        binary,
+        &libraries,
+        disk,
+        Some(7),
+    );
     let command = command.as_std();
     let args: Vec<_> = command
         .get_args()
@@ -57,7 +64,7 @@ fn parser_gets_only_readonly_files_and_required_isolation() {
 }
 
 #[test]
-fn process_filter_rejects_compatibility_syscalls_and_process_creation() {
+fn process_filter_rejects_compatibility_syscalls_and_processes_but_not_threads() {
     use std::io::{Read, Seek};
     let mut file = super::security::filter().unwrap();
     file.rewind().unwrap();
@@ -76,15 +83,23 @@ fn process_filter_rejects_compatibility_syscalls_and_process_creation() {
             )
         })
         .collect();
-    let evaluate = |architecture: u32, syscall: u32| {
+    let evaluate = |architecture: u32, syscall: u32, flags: u32| {
         let mut index = 0;
         let mut value = 0;
         loop {
             let (code, yes, no, operand) = instructions[index];
             match code {
-                0x20 => value = if operand == 4 { architecture } else { syscall },
+                0x20 => {
+                    value = match operand {
+                        0 => syscall,
+                        4 => architecture,
+                        16 => flags,
+                        _ => panic!("unexpected BPF load"),
+                    }
+                }
                 0x15 => index += if value == operand { yes } else { no } as usize,
                 0x35 => index += if value >= operand { yes } else { no } as usize,
+                0x45 => index += if value & operand != 0 { yes } else { no } as usize,
                 0x06 => break operand,
                 _ => panic!("unexpected BPF instruction"),
             }
@@ -95,22 +110,100 @@ fn process_filter_rejects_compatibility_syscalls_and_process_creation() {
     let architecture = 0xc000003e;
     #[cfg(target_arch = "aarch64")]
     let architecture = 0xc00000b7;
+    let thread = (libc::CLONE_VM | libc::CLONE_THREAD | libc::CLONE_SIGHAND) as u32;
+    let process = libc::SIGCHLD as u32;
     assert_eq!(
-        evaluate(architecture, libc::SYS_read as u32),
+        evaluate(architecture, libc::SYS_read as u32, 0),
         libc::SECCOMP_RET_ALLOW
     );
-    for syscall in [libc::SYS_clone, libc::SYS_clone3] {
+    assert_eq!(
+        evaluate(architecture, libc::SYS_clone as u32, thread),
+        libc::SECCOMP_RET_ALLOW
+    );
+    assert_eq!(
+        evaluate(architecture, libc::SYS_clone as u32, process),
+        libc::SECCOMP_RET_ERRNO | libc::EPERM as u32
+    );
+    assert_eq!(
+        evaluate(architecture, libc::SYS_clone3 as u32, 0),
+        libc::SECCOMP_RET_ERRNO | libc::ENOSYS as u32
+    );
+    #[cfg(target_arch = "x86_64")]
+    for syscall in [libc::SYS_fork, libc::SYS_vfork] {
         assert_eq!(
-            evaluate(architecture, syscall as u32),
+            evaluate(architecture, syscall as u32, process),
             libc::SECCOMP_RET_ERRNO | libc::EPERM as u32
         );
     }
     assert_eq!(
-        evaluate(0, libc::SYS_read as u32),
+        evaluate(0, libc::SYS_read as u32, 0),
         libc::SECCOMP_RET_KILL_PROCESS
     );
     assert_eq!(
-        evaluate(architecture, 0x40000000),
+        evaluate(architecture, 0x40000000, 0),
         libc::SECCOMP_RET_KILL_PROCESS
+    );
+}
+
+#[test]
+fn namespaces_keeps_the_sandbox_but_drops_seccomp() {
+    let libraries = [PathBuf::from("/lib64/libc.so.6")];
+    let command = build(
+        Path::new("/usr/bin/bwrap"),
+        Path::new("/usr/sbin/debugfs"),
+        &libraries,
+        Path::new("/private/vm/rootfs.ext4"),
+        None,
+    );
+    let args: Vec<_> = command
+        .as_std()
+        .get_args()
+        .map(|value| value.to_str().unwrap())
+        .collect();
+    for required in [
+        "--unshare-user",
+        "--unshare-net",
+        "--disable-userns",
+        "--clearenv",
+    ] {
+        assert!(args.contains(&required));
+    }
+    for pair in [
+        ["--uid", "65534"],
+        ["--cap-drop", "ALL"],
+        ["--remount-ro", "/"],
+    ] {
+        assert!(args.windows(2).any(|window| window == pair));
+    }
+    assert!(!args.contains(&"--seccomp"));
+    assert_eq!(args.windows(3).filter(|w| w[0] == "--ro-bind").count(), 3);
+}
+
+#[tokio::test]
+async fn none_runs_host_debugfs_on_the_disk_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let disk = directory.path().join("disk.ext4");
+    std::fs::write(&disk, b"").unwrap();
+    let sandbox = command_request(&disk, "cat /x", ExtractionIsolation::None)
+        .await
+        .unwrap();
+    let command = sandbox.command.as_std();
+    assert_eq!(command.get_program(), "debugfs");
+    let args: Vec<_> = command.get_args().map(|v| v.to_os_string()).collect();
+    let canonical = std::fs::canonicalize(&disk).unwrap();
+    assert_eq!(
+        args,
+        ["-R", "cat /x", canonical.as_os_str().to_str().unwrap()]
+    );
+    let path = command
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value)
+        .unwrap();
+    assert_eq!(path, "/usr/sbin:/sbin:/usr/bin:/bin");
+    assert!(
+        command_request(directory.path(), "cat /x", ExtractionIsolation::None)
+            .await
+            .is_err()
     );
 }

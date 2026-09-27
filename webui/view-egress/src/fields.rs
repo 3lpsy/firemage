@@ -77,7 +77,8 @@ pub fn HttpRules(mut draft: Signal<Draft>) -> Element {
                     RuleField { draft, index, name: "path_prefix", label: "Path prefix", placeholder: "/" }
                 }
                 if !is_deny(&draft.read().rules[index]) {
-                    RuleField { draft, index, name: "allowed_ips", label: "Allowed destination CIDRs (optional)", placeholder: "Public IPs only when empty" }
+                    RuleField { draft, index, name: "allowed_ips", label: "Allowed destination CIDRs (optional)", placeholder: "Public IPs only when empty, unless an upstream proxy resolves the name" }
+                    RuleField { draft, index, name: "timeout_secs", label: "Upstream timeout (s), 120 when empty", kind: "number", placeholder: "120" }
                     crate::injection::Injection { draft, index }
                 }
             }

@@ -238,6 +238,7 @@ fn normalized(config: &Server) -> anyhow::Result<serde_json::Value> {
     config.network_max_rows = Some(config.network_max_rows());
     config.network_pcap_max_bytes = Some(config.network_pcap_max_bytes());
     config.network_pcap_full = Some(config.network_pcap_full());
+    config.extraction_isolation = Some(config.extraction_isolation());
     config.session_ttl = Some(config.session_ttl()? as u64);
     if config.unix_socket.is_none() && config.listen.is_none() {
         config.listen = Some("127.0.0.1:8080".into());

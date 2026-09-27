@@ -20,7 +20,8 @@ A request matches a rule when every part matches:
 | `action` | `allow` (default), `deny` | Deny rules override allow rules; a request no allow rule matches is denied (implicit deny) |
 | `headers` | Name to literal or `{ secret, prefix }` | Injected before forwarding, replacing what the guest sent; allow rules only |
 | `signing` | `hmac_sha256` or `aws_sigv4` | Keys are secret references; allow rules only |
-| `allowed_ips` | CIDRs | Required when the destination resolves to a private address; the resolved address is pinned to the connection |
+| `allowed_ips` | CIDRs | Required when the host resolves the destination to a private address; the resolved address is pinned to the connection. Through an upstream proxy the name is handed to the proxy unless `allowed_ips` is set, which makes the host resolve and pin it |
+| `timeout_secs` | 1 to 3600, default 120 | How long the proxy waits for the upstream's response headers; a slow upstream answers `504`, a denial `403` |
 
 Header injection and signing are how a guest calls an authenticated API without ever holding the credential: the value lives in the owner's secret vault, the proxy adds it, and [monitoring](MONITORING.md) records the header as redacted. `hmac_sha256` signs `METHOD\nPATH?QUERY\nUNIX_TIMESTAMP\nSHA256(body)` into a configured header with the timestamp in `x-firemage-date`; `aws_sigv4` uses the official AWS signer with `region`, `service`, `access_key`, `secret_key` and optional `session_token`. Signed bodies are limited to 16 MiB.
 
@@ -65,7 +66,7 @@ A tunnel maps a gateway port to one fixed host and port and carries raw TCP; not
 
 ## Upstream proxies
 
-A catalog upstream proxy (`http://`, `https://` or `socks5://`, credentials from secrets, optional private CA from a secret) is selected by alias in a policy. A server can also set a default upstream; a policy with `inherit_upstream = false` connects directly instead. Upstream failures never fall back to a direct connection.
+A catalog upstream proxy (`http://`, `https://` or `socks5://`, credentials from secrets, optional private CA from a secret) is selected by alias in a policy. A server can also set a default upstream; a policy with `inherit_upstream = false` connects directly instead. Upstream failures never fall back to a direct connection. The upstream resolves destination names itself, so the host needs neither DNS nor a route for them; a rule or tunnel with `allowed_ips` makes the host resolve and pin the address before handing it to the upstream.
 
 ## CLI
 
@@ -82,7 +83,7 @@ firemage vm egress assign builder build-egress
 firemage vm egress status builder
 ```
 
-A `--rule` is `[deny] METHODS SCHEME://HOST[:PORT]/PATH` followed by optional `Name=bearer:SECRET` or `Name=secret:SECRET[:PREFIX]` headers (percent escapes allowed in the prefix) and `ips=CIDR[,CIDR]` for private destinations. `--file POLICY.toml` takes the document above, `--replace` updates an existing alias, and `--upstream-proxy` names a proxy by alias. Assigning a policy to a running VM switches its routes in place; `vm egress clear` removes the binding and `vm egress status` shows the effective proxy and tunnel endpoints.
+A `--rule` is `[deny] METHODS SCHEME://HOST[:PORT]/PATH` followed by optional `Name=bearer:SECRET` or `Name=secret:SECRET[:PREFIX]` headers (percent escapes allowed in the prefix), `ips=CIDR[,CIDR]` for private destinations, and `timeout=SECS` to change the 120 second wait for upstream response headers; deny rules take none of these. `--file POLICY.toml` takes the document above, `--replace` updates an existing alias, and `--upstream-proxy` names a proxy by alias. Assigning a policy to a running VM switches its routes in place; `vm egress clear` removes the binding and `vm egress status` shows the effective proxy and tunnel endpoints.
 
 ## Related
 

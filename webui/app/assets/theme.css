@@ -607,6 +607,8 @@ tbody tr:hover {
   color:var(--faint);
 }
 .vm-open-page { display:inline-flex;vertical-align:middle;margin-right:8px; }
+/* Inline expanders (Networks traffic) turn their chevron down while open. */
+.network-traffic-toggle[aria-expanded=true] svg { transform:rotate(90deg); }
 .vm-row-chevron>* { vertical-align:middle; }
 .vm-row-chevron .small { margin-left:4px; }
 .clipboard-feedback { max-width:220px;white-space:normal; }

@@ -122,6 +122,9 @@ pub struct HttpRule {
     pub path_prefix: String,
     #[serde(default)]
     pub allowed_ips: Vec<IpNet>,
+    /// Seconds to wait for upstream response headers; unset means the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u32>,
 }
 
 fn default_path() -> String {

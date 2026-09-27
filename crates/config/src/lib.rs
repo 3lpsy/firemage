@@ -1,5 +1,7 @@
+mod client;
 mod settings;
 mod storage;
+pub use client::*;
 pub use settings::*;
 pub use storage::*;
 

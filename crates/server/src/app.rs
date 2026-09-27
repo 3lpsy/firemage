@@ -134,6 +134,7 @@ pub fn router(app: App) -> Router {
         )
         .route("/v1/vm-config/preview", post(crate::vm_config::preview))
         .route("/v1/vm-config/import", post(crate::vm_config::import))
+        .route("/v1/manifests/apply", post(crate::manifest::apply))
         .route(
             "/v1/vms/{id}/config",
             get(crate::vm_config::export).put(crate::vm_config::import_existing),

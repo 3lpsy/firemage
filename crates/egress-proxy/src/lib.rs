@@ -8,6 +8,7 @@ mod manager;
 mod redact;
 mod resolve;
 mod sink;
+mod timeout;
 
 pub use manager::{EgressManager, Replacement};
 pub use sink::{EgressSink, NoopSink, ProxyEvent, ProxyKind, Redacted};

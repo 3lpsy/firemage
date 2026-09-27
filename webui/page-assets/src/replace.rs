@@ -61,7 +61,7 @@ pub fn ReplaceFile(
             },
                 div { class: "modal-form-body",
                     Notice { message: error() }
-                    p { class: "muted", "Replace the contents of ", strong { "{asset.alias}" }, " ({asset.filename}, {crate::size_label(asset.size_bytes)}). The asset keeps its ID and alias." }
+                    p { class: "muted", "Replace the contents of ", strong { "{asset.alias}" }, " ({asset.filename}, {size(asset.size_bytes)}). The asset keeps its ID and alias." }
                     FilePicker { id: "asset-replace-file", maximum, disabled: busy(), reading,
                         onfile: move |result: FileRead| match result {
                             Ok(value) => { file.set(Some(value)); error.set(String::new()); }
@@ -104,7 +104,7 @@ pub fn FilePicker(
             input { id, r#type: "file", required: true, disabled: disabled || reading() || maximum.is_none(), onchange: move |event| {
                 let Some(file) = event.files().into_iter().next() else { return; };
                 let Some(maximum) = maximum else { return; };
-                if file.size() > maximum { onfile.call(Err(format!("Asset uploads are limited to {}.", crate::size_label(maximum)))); return; }
+                if file.size() > maximum { onfile.call(Err(format!("Asset uploads are limited to {}.", size(maximum)))); return; }
                 reading.set(true);
                 spawn(async move {
                     onfile.call(match file.read_bytes().await {

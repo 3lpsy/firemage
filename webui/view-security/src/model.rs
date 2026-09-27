@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 
+/// Editor fields: spec key, input label and the placeholder shown for an unset value.
 pub(crate) const LIMITS: [(&str, &str, &str); 5] = [
     ("memory_overhead_mib", "Host memory overhead (MiB)", "256"),
     ("pids_max", "Host process / thread limit", "128"),
@@ -7,6 +8,26 @@ pub(crate) const LIMITS: [(&str, &str, &str); 5] = [
     ("file_size_mib", "Maximum host file size (MiB)", "Automatic"),
     ("open_files", "Open file limit", "256"),
 ];
+
+/// Isolation tab rows in `LIMITS` order: label and the unit appended to a set value.
+pub(crate) const DISPLAY: [(&str, &str); 5] = [
+    ("Memory overhead", " MiB"),
+    ("Process / thread limit", ""),
+    ("CPU quota", "%"),
+    ("Maximum file size", " MiB"),
+    ("Open files", ""),
+];
+
+impl LimitsDraft {
+    /// Value shown on the Isolation tab: the set value with its unit, else the placeholder.
+    pub(crate) fn display(&self, index: usize) -> String {
+        if self.0[index].is_empty() {
+            LIMITS[index].2.to_owned()
+        } else {
+            format!("{}{}", self.0[index], DISPLAY[index].1)
+        }
+    }
+}
 
 pub(crate) fn mode(spec: &Value) -> &str {
     spec["security"]["mode"].as_str().unwrap_or("jailed")

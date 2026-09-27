@@ -8,6 +8,47 @@ pub enum IsolationMode {
     Trusted,
     External,
 }
+/// How host-side guest disk reads are confined: a host setting, never a request field.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ExtractionIsolation {
+    /// bubblewrap namespaces, an empty root, dropped capabilities, rlimits and a seccomp filter.
+    #[default]
+    Full,
+    /// The same sandbox without the seccomp filter.
+    Namespaces,
+    /// The host's debugfs directly.
+    None,
+}
+impl ExtractionIsolation {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Namespaces => "namespaces",
+            Self::None => "none",
+        }
+    }
+    pub fn is_full(self) -> bool {
+        self == Self::Full
+    }
+}
+impl std::fmt::Display for ExtractionIsolation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+impl std::str::FromStr for ExtractionIsolation {
+    type Err = String;
+    fn from_str(value: &str) -> Result<Self, String> {
+        match value {
+            "full" => Ok(Self::Full),
+            "namespaces" => Ok(Self::Namespaces),
+            "none" => Ok(Self::None),
+            _ => Err("extraction-isolation must be full, namespaces or none".into()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct VmSecurity {

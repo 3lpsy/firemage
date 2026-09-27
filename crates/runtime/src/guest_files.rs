@@ -15,7 +15,8 @@ impl Runtime {
         let (_disk, path) = self.guest_disk(owner, id, inode, run).await?;
         Ok(GuestDirectory {
             inode,
-            entries: firemage_assets::guest_directory(&path, inode).await?,
+            entries: firemage_assets::guest_directory(&path, inode, self.extraction_isolation(id))
+                .await?,
             max_file_bytes: self.config.asset_max_bytes(),
         })
     }
@@ -30,9 +31,14 @@ impl Runtime {
         let _guard = self.lock(id).await;
         let (_disk, path) = self.guest_disk(owner, id, inode, run).await?;
         let mut file = tokio::fs::File::from_std(tempfile::tempfile_in(self.directory(id))?);
-        let size =
-            firemage_assets::guest_download(&path, inode, &mut file, self.config.asset_max_bytes())
-                .await?;
+        let size = firemage_assets::guest_download(
+            &path,
+            inode,
+            &mut file,
+            self.config.asset_max_bytes(),
+            self.extraction_isolation(id),
+        )
+        .await?;
         file.flush().await?;
         file.rewind().await?;
         Ok((file, size))

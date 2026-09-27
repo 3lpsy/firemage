@@ -80,7 +80,9 @@ pub(crate) fn endpoint<'a>(document: &'a Value, name: &str) -> anyhow::Result<&'
     );
     Ok(endpoint)
 }
+// Unauthenticated and does a discovery fetch, so it draws on the login budget like `exchange`.
 pub async fn configuration(State(app): State<App>) -> Result<Json<Value>> {
+    crate::login::budget(&app).await?;
     let (_, doc) = discovery(&app).await?;
     Ok(Json(
         json!({"issuer":doc["issuer"],"client_id":app.runtime.config.oidc_client_id.as_deref().context("OIDC client ID is not configured")?,"device_authorization_endpoint":endpoint(&doc,"device_authorization_endpoint")?,"token_endpoint":endpoint(&doc,"token_endpoint")?}),

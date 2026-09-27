@@ -22,6 +22,7 @@ firemage-queries = { path = "../queries" }
 firemage-orm = { path = "../orm" }
 firemage-auth = { path = "../auth" }
 firemage-runtime = { path = "../runtime" }
+firemage-manifest-apply = { path = "../manifest-apply" }
 firemage-engine = { path = "../engine" }
 axum-server = { version = "0.7", features = ["tls-rustls"] }
 jsonwebtoken = "9"

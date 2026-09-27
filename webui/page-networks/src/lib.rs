@@ -112,7 +112,7 @@ pub fn Networks() -> Element {
                                         }
                                     }
                                     td { class: "vm-row-chevron",
-                                        button { class: "icon-button", r#type: "button", title: "Toggle traffic details",
+                                        button { class: "icon-button network-traffic-toggle", r#type: "button", title: "Toggle traffic details",
                                             "aria-label": "Toggle {name} details", "aria-expanded": "{open}",
                                             onclick: move |_| expanded.set(if open { None } else { Some(toggle_id.clone()) }),
                                             Icon { name: "chevron-right", size: 16 }

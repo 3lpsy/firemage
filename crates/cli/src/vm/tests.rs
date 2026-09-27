@@ -224,6 +224,53 @@ fn subcommand_usernames_never_replace_the_login_username() {
     ])
     .unwrap();
     assert!(cli.client.username.is_none());
+    assert!(
+        crate::args::Cli::try_parse_from([
+            "firemage",
+            "user",
+            "update",
+            "id",
+            "--name",
+            "bob",
+            "--oidc-subject",
+            "s",
+            "--clear-oidc",
+        ])
+        .is_err(),
+        "setting and clearing the OIDC subject at once is refused before the request"
+    );
+}
+
+/// `vm start` follows a server VM with the same flags `vm create --start` has.
+#[test]
+fn vm_start_mirrors_the_create_wait_flags() {
+    let cli = crate::args::Cli::try_parse_from([
+        "firemage",
+        "vm",
+        "start",
+        "build",
+        "--wait",
+        "--timeout",
+        "30",
+        "--exit-code",
+    ])
+    .unwrap();
+    let crate::args::Command::Resource(crate::args::Resource::Vm(super::Command::Start {
+        wait,
+        timeout,
+        exit_code,
+        ..
+    })) = cli.command
+    else {
+        panic!()
+    };
+    assert!(wait && exit_code);
+    assert_eq!(timeout, 30);
+    assert!(
+        crate::args::Cli::try_parse_from(["firemage", "vm", "start", "build", "--exit-code"])
+            .is_err(),
+        "--exit-code needs --wait"
+    );
 }
 
 #[test]

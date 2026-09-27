@@ -2,7 +2,7 @@
 
 Shared full-page Create and Edit VM form with collapsible sections and a section index.
 
-- Hosted at `#vms/new` and `#vms/{id}/edit`; one submit saves the complete definition.
+- Hosted at `#vms/new` and `#vms/{id}/edit`; one submit saves the complete definition. The Machine section summary reads `Job · Managed · Jailed` (`Socket · External` for an attached socket).
 - Guided setup covers machine (name, capacity, Persistent or Job type, runtime), storage, OCI command override, network, egress, environment, attachments, boot inputs, limits, metadata and terminal.
 - Existing egress, environment, boot and security editors can apply changes to the draft without an API write.
 - Kernel search uses the catalog; file and secret attachments retain identities, destinations and permissions.

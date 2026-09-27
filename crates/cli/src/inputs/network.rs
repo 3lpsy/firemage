@@ -24,9 +24,15 @@ pub struct NetworkArgs {
 }
 
 impl NetworkArgs {
-    /// `current` is the network `update` replaces; its name is kept unless `--name` renames.
+    /// `current` is the name of the network `update` replaces, kept unless `--name` renames;
+    /// an id is never written back as the name.
     pub fn spec(self, current: Option<&str>) -> anyhow::Result<NetworkSpec> {
-        let fields = self.name.is_some() || self.subnet.is_some() || self.gateway.is_some();
+        let current = current.filter(|value| firemage_wire::ensure_asset_id(value).is_err());
+        let fields = self.name.is_some()
+            || self.subnet.is_some()
+            || self.gateway.is_some()
+            || self.policy.is_some()
+            || self.host_address.is_some();
         super::ensure_exclusive(self.file.is_some(), fields, "network")?;
         let spec = match self.file {
             Some(file) => crate::toml_file(&file)?,

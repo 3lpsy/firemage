@@ -51,6 +51,7 @@ pub fn Summary(value: Value) -> Element {
                     if crate::model::is_deny(rule) { span { class: "small", "deny" } }
                     strong { class: "mono small", "{crate::model::rule_target(rule)}" }
                     span { class: "small", r#"{text(rule, "path_prefix")}"# }
+                    if rule["timeout_secs"].is_number() { span { class: "small muted", r#"timeout {text(rule, "timeout_secs")} s"# } }
                     span { class: "small muted",
                         if string(rule, "methods").is_empty() { "All standard methods" } else { r#"{string(rule, "methods")}"# }
                     }

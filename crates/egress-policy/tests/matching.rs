@@ -13,6 +13,7 @@ fn rule(host: &str, action: RuleAction) -> HttpRule {
         methods: Vec::new(),
         path_prefix: "/".into(),
         allowed_ips: Vec::new(),
+        timeout_secs: None,
     }
 }
 

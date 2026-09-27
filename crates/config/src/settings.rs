@@ -37,6 +37,9 @@ pub struct Server {
     pub allow_external_vms: Option<bool>,
     #[arg(long, env = "FIREMAGE_ALLOW_UNRESTRICTED_RAW_API", num_args = 0..=1, default_missing_value = "true")]
     pub allow_unrestricted_raw_api: Option<bool>,
+    /// Sandbox around debugfs for guest disk reads: full (default), namespaces or none.
+    #[arg(long, env = "FIREMAGE_EXTRACTION_ISOLATION", value_parser = parse_extraction_isolation)]
+    pub extraction_isolation: Option<firemage_wire::ExtractionIsolation>,
     #[arg(long, env = "FIREMAGE_EGRESS_UPSTREAM", value_parser = parse_upstream)]
     pub egress_upstream: Option<firemage_egress_policy::UpstreamProxy>,
     /// Network monitoring rows kept per run or Persistent VM before only totals continue.
@@ -117,6 +120,7 @@ impl Server {
             allow_unrestricted_raw_api: self
                 .allow_unrestricted_raw_api
                 .or(file.allow_unrestricted_raw_api),
+            extraction_isolation: self.extraction_isolation.or(file.extraction_isolation),
             egress_upstream: self.egress_upstream.or(file.egress_upstream),
             network_max_rows: self.network_max_rows.or(file.network_max_rows),
             network_pcap_max_bytes: self.network_pcap_max_bytes.or(file.network_pcap_max_bytes),
@@ -151,6 +155,9 @@ impl Server {
     }
     pub fn network_pcap_full(&self) -> bool {
         self.network_pcap_full == Some(true)
+    }
+    pub fn extraction_isolation(&self) -> firemage_wire::ExtractionIsolation {
+        self.extraction_isolation.unwrap_or_default()
     }
     /// Settings that keep a `direct` data directory self-contained: the kernel and asset
     /// directories are the only defaults that otherwise point outside `dir`.
@@ -196,69 +203,9 @@ impl Server {
         Ok(ttl as i64)
     }
 }
-#[derive(Debug, Default, Clone, Args, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Client {
-    #[arg(long, env = "FIREMAGE_PASSWORD_STDIN", global = true, num_args = 0..=1, default_missing_value = "true")]
-    pub password_stdin: Option<bool>,
-    /// Its id differs from the flag: subcommands have their own `username` arguments.
-    #[arg(
-        id = "login_username",
-        long = "username",
-        value_name = "USERNAME",
-        env = "FIREMAGE_USERNAME",
-        global = true
-    )]
-    pub username: Option<String>,
-    #[arg(long, env = "FIREMAGE_OIDC", global = true, num_args = 0..=1, default_missing_value = "true")]
-    pub oidc: Option<bool>,
-    #[arg(long, env = "FIREMAGE_CA_CERT", global = true)]
-    pub ca_cert: Option<PathBuf>,
-    /// Its id differs from the flag: subcommands have their own `url` arguments.
-    #[arg(
-        id = "server_url",
-        long = "url",
-        value_name = "URL",
-        env = "FIREMAGE_URL",
-        global = true
-    )]
-    pub url: Option<String>,
-    #[arg(long, env = "FIREMAGE_CLIENT_SOCKET", global = true)]
-    pub client_socket: Option<PathBuf>,
-    #[arg(long, env = "FIREMAGE_AUTH_TOKEN_PATH", global = true)]
-    pub auth_token_path: Option<PathBuf>,
-    #[arg(
-        long,
-        env = "FIREMAGE_AUTHTOKEN",
-        global = true,
-        hide_env_values = true
-    )]
-    #[serde(skip_serializing)]
-    pub authtoken: Option<String>,
-    #[arg(long, env = "FIREMAGE_APITOKEN", global = true, hide_env_values = true)]
-    #[serde(skip_serializing)]
-    pub apitoken: Option<String>,
-}
-impl Client {
-    pub fn merge(self, file: Self) -> Self {
-        Self {
-            password_stdin: self.password_stdin.or(file.password_stdin),
-            username: self.username.or(file.username),
-            oidc: self.oidc.or(file.oidc),
-            ca_cert: self.ca_cert.or(file.ca_cert),
-            url: self.url.or(file.url),
-            client_socket: self.client_socket.or(file.client_socket),
-            auth_token_path: self.auth_token_path.or(file.auth_token_path),
-            authtoken: self.authtoken.or(file.authtoken),
-            apitoken: self.apitoken.or(file.apitoken),
-        }
-    }
-}
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Config {
-    pub server: Server,
-    pub client: Client,
+
+fn parse_extraction_isolation(value: &str) -> Result<firemage_wire::ExtractionIsolation, String> {
+    value.parse()
 }
 
 fn parse_upstream(value: &str) -> Result<firemage_egress_policy::UpstreamProxy, String> {

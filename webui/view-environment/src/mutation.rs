@@ -1,5 +1,6 @@
 use firemage_webui_provider_api::{get, request};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum EditorMode {
@@ -20,6 +21,7 @@ pub(crate) enum Change {
     },
 }
 
+/// Row checks with field-level messages, then the wire validator so limits match the server.
 pub(crate) fn validate_rows(rows: &[(String, Value)]) -> Result<Map<String, Value>, String> {
     let mut environment = Map::new();
     for (name, value) in rows {
@@ -40,6 +42,10 @@ pub(crate) fn validate_rows(rows: &[(String, Value)]) -> Result<Map<String, Valu
             return Err(format!("Duplicate environment variable: {name}."));
         }
     }
+    let parsed: BTreeMap<String, firemage_wire::EnvironmentValue> =
+        serde_json::from_value(Value::Object(environment.clone()))
+            .map_err(|error| error.to_string())?;
+    firemage_wire::validate_environment(&parsed).map_err(|error| error.to_string())?;
     Ok(environment)
 }
 

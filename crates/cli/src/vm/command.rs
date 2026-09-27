@@ -67,6 +67,14 @@ pub enum Command {
         id: String,
         #[command(flatten)]
         overrides: crate::overrides::StartOverrides,
+        /// Block until the VM stops (servers only; direct always runs in the foreground).
+        #[arg(long)]
+        wait: bool,
+        #[arg(long, default_value_t = 900)]
+        timeout: u64,
+        /// For Jobs: exit with the guest exit code once the run finishes.
+        #[arg(long, requires = "wait")]
+        exit_code: bool,
         #[command(flatten)]
         flags: super::StartFlags,
     },

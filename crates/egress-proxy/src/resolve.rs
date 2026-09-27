@@ -1,6 +1,24 @@
+use crate::transport::Target;
 use anyhow::{Result, bail, ensure};
 use ipnet::IpNet;
 use std::net::{IpAddr, SocketAddr};
+
+/// The connection target for `host:port`. An upstream proxy resolves plain names itself, so
+/// the host only resolves and pins the address when `allowed` asks for it or no upstream is set.
+pub(crate) async fn target(
+    host: &str,
+    port: u16,
+    allowed: &[IpNet],
+    public_only: bool,
+    via_upstream: bool,
+) -> Result<Target> {
+    if via_upstream && allowed.is_empty() {
+        return Ok(Target::Name(host.to_owned(), port));
+    }
+    Ok(Target::Address(
+        destination(host, port, allowed, public_only).await?,
+    ))
+}
 
 pub(crate) async fn destination(
     host: &str,

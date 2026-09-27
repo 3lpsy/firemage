@@ -26,7 +26,7 @@ pub enum Command {
     TestsInfra(firemage_tests_infra::Options),
     /// Run VMs on this host without a server: `direct -d DIR <command>`.
     Direct(Box<Direct>),
-    /// Build and validate manifests for `direct apply`.
+    /// Build and validate manifests offline, or `apply` one through the server.
     #[command(subcommand)]
     Manifest(crate::manifest::Command),
     Login(Login),

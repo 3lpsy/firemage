@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use firemage_webui_component_controls::{Field, Modal, Notice};
+use firemage_webui_component_controls::{Field, Modal, Notice, size};
 use firemage_webui_provider_api::{encode, get, text, upload_blob};
 use firemage_webui_provider_auth::use_auth;
 use wasm_bindgen::JsCast;
@@ -45,13 +45,13 @@ pub fn Upload(onclose: EventHandler<()>, onsaved: EventHandler<String>) -> Eleme
                             let picked = web_sys::window().and_then(|window| window.document()).and_then(|document| document.get_element_by_id("snapshot-upload-file"))
                                 .and_then(|element| element.dyn_into::<web_sys::HtmlInputElement>().ok()).and_then(|input| input.files()).and_then(|files| files.get(0));
                             if let (Some(picked), Some(maximum)) = (picked, maximum) {
-                                if picked.size() > maximum as f64 { error.set(format!("Snapshot uploads are limited to {}.", crate::model::size(maximum))); }
+                                if picked.size() > maximum as f64 { error.set(format!("Snapshot uploads are limited to {}.", size(maximum))); }
                                 else { file.set(Some(picked)); }
                             }
                         }
                     }
                 }
-                if let Some(maximum) = maximum { p { class: "muted small", "Maximum bundle size: {crate::model::size(maximum)}." } }
+                if let Some(maximum) = maximum { p { class: "muted small", "Maximum bundle size: {size(maximum)}." } }
                 if let Some(Err(message)) = limits.read().as_ref() { Notice { message: message.clone() } }
                 p { class: "muted small", "Bundles include guest memory and disks, which may contain credentials." }
                 label { class: "snapshot-trust switch-row",

@@ -4,6 +4,7 @@ use crate::{
     denied::Denied,
     forwarding, redact,
     sink::{EgressSink, ProxyEvent, ProxyKind},
+    timeout::UpstreamTimeout,
 };
 use bytes::Bytes;
 use firemage_egress_policy::HttpProxy;
@@ -143,7 +144,7 @@ async fn serve_intercepted<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         .await;
 }
 
-/// Denials and upstream failures both answer 403; the event tells them apart.
+/// Denials answer 403, an upstream timeout 504, other upstream failures 403; the event tells them apart.
 async fn forward_or_deny(
     request: Request<Incoming>,
     context: Arc<Context>,
@@ -193,10 +194,14 @@ async fn forward_or_deny(
             event.reason = Some(crate::manager::short_reason(&error));
             event.duration_ms = started.elapsed().as_millis() as u64;
             sink.emit(event);
-            response(
-                StatusCode::FORBIDDEN,
-                "Request denied or upstream unavailable\n",
-            )
+            if error.is::<UpstreamTimeout>() {
+                response(StatusCode::GATEWAY_TIMEOUT, "Upstream response timed out\n")
+            } else {
+                response(
+                    StatusCode::FORBIDDEN,
+                    "Request denied or upstream unavailable\n",
+                )
+            }
         }
     }
 }

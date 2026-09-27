@@ -33,6 +33,27 @@ fn network_flags_build_a_validated_spec() {
         ..Default::default()
     };
     assert!(both.spec(None).is_err());
+    let policy_with_file = NetworkArgs {
+        file: Some("x.toml".into()),
+        policy: Some("unrestricted".into()),
+        ..Default::default()
+    };
+    assert!(policy_with_file.spec(None).is_err(), "--policy is a field");
+}
+
+/// `network update ID` without `--name` once renamed the network to its own id.
+#[test]
+fn network_update_never_takes_an_id_as_the_kept_name() {
+    let args = NetworkArgs {
+        subnet: Some("10.77.2.0/29".parse().unwrap()),
+        gateway: Some("10.77.2.1".parse().unwrap()),
+        ..Default::default()
+    };
+    assert_eq!(args.clone().spec(Some("build")).unwrap().name, "build");
+    let error = args
+        .spec(Some("00000000-0000-4000-8000-000000000000"))
+        .unwrap_err();
+    assert!(error.to_string().contains("--name is required"), "{error}");
 }
 
 #[test]
@@ -102,6 +123,99 @@ fn rule_grammar_covers_actions_globs_ports_and_headers() {
         "deny GET https://x/ H=bearer:k",
         "GET https://x/ H=plain",
         "GET https://x/ ips=nope",
+    ] {
+        let args = PolicyArgs {
+            alias: Some("a".into()),
+            rules: vec![bad.into()],
+            ..Default::default()
+        };
+        assert!(args.file().is_err(), "{bad}");
+    }
+    let file_and_proxy = PolicyArgs {
+        file: Some("p.toml".into()),
+        upstream_proxy: Some("corp".into()),
+        ..Default::default()
+    };
+    assert!(
+        file_and_proxy.file().is_err(),
+        "--upstream-proxy is a field"
+    );
+}
+
+/// A bare IPv6 literal is a host, `[v6]:PORT` splits at the bracket, `host:PORT` at the colon.
+#[test]
+fn rule_hosts_keep_ipv6_literals_intact() {
+    let args = PolicyArgs {
+        alias: Some("a".into()),
+        rules: vec![
+            "GET https://::1/".into(),
+            "GET http://[fd00::2]:8080/api".into(),
+            "GET http://10.0.0.1:81/".into(),
+        ],
+        ..Default::default()
+    };
+    let rules = args.file().unwrap().policy.http.unwrap().rules;
+    assert_eq!((rules[0].host.as_str(), rules[0].port), ("::1", None));
+    assert_eq!(
+        (rules[1].host.as_str(), rules[1].port),
+        ("fd00::2", Some(8080))
+    );
+    assert_eq!(
+        (rules[2].host.as_str(), rules[2].port),
+        ("10.0.0.1", Some(81))
+    );
+}
+
+/// Every field flag conflicts with `--file`, and `--env` keys must not be empty.
+#[test]
+fn vm_field_flags_are_exclusive_with_a_file() {
+    let file_and_image = VmArgs {
+        file: Some("spec.toml".into()),
+        image: Some("registry.example/agent:1".into()),
+        ..Default::default()
+    };
+    assert!(file_and_image.is_by_fields());
+    assert!(file_and_image.document().is_err());
+    let nameless = VmArgs {
+        image: Some("registry.example/agent:1".into()),
+        ..Default::default()
+    };
+    assert!(
+        nameless
+            .document()
+            .unwrap_err()
+            .to_string()
+            .contains("--name is required")
+    );
+    let empty_key = VmArgs {
+        name: Some("x".into()),
+        environment: vec!["=v".into()],
+        ..Default::default()
+    };
+    assert!(empty_key.document().is_err());
+    assert!(!VmArgs::default().is_by_fields());
+}
+
+#[test]
+fn rule_timeout_word_sets_the_upstream_budget() {
+    let args = PolicyArgs {
+        alias: Some("a".into()),
+        rules: vec![
+            "GET,POST https://llm.example/v1 Authorization=bearer:OpenAIKey timeout=600".into(),
+            "GET any://docs.rs/".into(),
+        ],
+        ..Default::default()
+    };
+    let rules = args.file().unwrap().policy.http.unwrap().rules;
+    assert_eq!(rules[0].timeout_secs, Some(600));
+    assert!(rules[0].headers.contains_key("Authorization"));
+    assert!(rules[1].timeout_secs.is_none());
+    for bad in [
+        "GET https://x/ timeout=abc",
+        "GET https://x/ timeout=0",
+        "GET https://x/ timeout=3601",
+        "GET https://x/ timeout=5 timeout=6",
+        "deny GET https://x/ timeout=5",
     ] {
         let args = PolicyArgs {
             alias: Some("a".into()),

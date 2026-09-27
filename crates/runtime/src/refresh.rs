@@ -43,7 +43,10 @@ impl Runtime {
                 }
             }
             Err(_) => {
-                if self.is_process_stopped(&row).await? || row.state == "stopped" {
+                if self.is_process_stopped(&row).await?
+                    || row.state == "stopped"
+                    || (row.state == "starting" && self.is_process_unrecorded(&row).await?)
+                {
                     "stopped"
                 } else {
                     "unknown"
@@ -77,12 +80,27 @@ impl Runtime {
             .is_some_and(|(pid, start)| !crate::process::is_alive(pid, start)))
     }
 
+    /// A managed VM with no child and no recorded pid: a start interrupted before the VMM was
+    /// recorded left nothing to observe. Other states keep `unknown`, which Stop resolves.
+    async fn is_process_unrecorded(&self, row: &firemage_orm::vms::Model) -> anyhow::Result<bool> {
+        if row.pid.is_some() || self.children.lock().await.contains_key(&row.id) {
+            return Ok(false);
+        }
+        let spec: VmSpec = serde_json::from_str(&row.spec)?;
+        Ok(spec.socket.is_none())
+    }
+
+    /// Finalizes a dead VM: `starting` becomes `failed` (the start never completed), every
+    /// other state `stopped`.
     async fn record_stopped(
         &self,
         row: firemage_orm::vms::Model,
     ) -> anyhow::Result<firemage_orm::vms::Model> {
+        let interrupted = row.state == "starting";
         let mut error = if row.state == "stopped" {
             row.error.clone()
+        } else if interrupted {
+            Some("start did not complete: the VMM process is gone".into())
         } else {
             None
         };
@@ -97,7 +115,8 @@ impl Runtime {
                 error = Some(format!("cgroup cleanup failed: {cleanup:#}"));
             }
         }
-        self.set_state(row, "stopped", error, None).await
+        let state = if interrupted { "failed" } else { "stopped" };
+        self.set_state(row, state, error, None).await
     }
 }
 

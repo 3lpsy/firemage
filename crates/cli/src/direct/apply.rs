@@ -1,5 +1,5 @@
-use super::apply_resources::{assets, kernels, policies, proxies, secrets};
 use crate::backend::Backend;
+use crate::manifest::uploads::{assets, kernels, policies, proxies, secrets};
 use firemage_engine::Scope;
 use std::path::Path;
 
@@ -19,6 +19,13 @@ pub async fn apply(
     }
     let specs: Vec<_> = resolved.vms.iter().map(|vm| &vm.document.vm).collect();
     super::check::ensure(direct.engine.config(), &Scope::from_specs(specs))?;
+    // A bad --from is a typo; refuse it before any resource changes, as `manifest apply` does.
+    if let Some(from) = &from {
+        anyhow::ensure!(
+            resolved.vms.iter().any(|vm| &vm.document.vm.name == from),
+            "--from names no VM in the manifest: {from}"
+        );
+    }
     secrets(backend, &resolved).await?;
     kernels(backend, &resolved).await?;
     assets(backend, &resolved).await?;
@@ -48,10 +55,10 @@ pub async fn apply(
         eprintln!("running {name} ({id})");
         let outcome =
             super::run::run_vm(backend, &id, vm.overrides.clone(), &vm.outputs, quiet).await?;
+        outcome.report();
         if outcome.exit_code != 0 {
-            outcome.exit();
+            std::process::exit(outcome.exit_code);
         }
     }
-    anyhow::ensure!(!skipping, "--from names no VM in the manifest");
     Ok(())
 }

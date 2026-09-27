@@ -142,3 +142,48 @@ async fn open_is_exclusive_and_refresh_all_finalizes_a_finished_job() {
     drop(engine);
     Engine::open(config).await.unwrap();
 }
+
+#[test]
+fn reduced_extraction_isolation_is_a_warning() {
+    use firemage_wire::{ExtractionIsolation, FindingSeverity};
+    let report = crate::preflight::report(
+        &Server {
+            extraction_isolation: Some(ExtractionIsolation::None),
+            firecracker: Some("/usr/bin/env".into()),
+            ..Default::default()
+        },
+        &Scope::default(),
+    );
+    let findings: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.check == "extraction")
+        .collect();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].severity, FindingSeverity::Warn);
+    assert!(
+        findings[0].message.contains("none"),
+        "{}",
+        findings[0].message
+    );
+    // At `full` the only possible finding is a missing host tool.
+    let report = crate::preflight::report(
+        &Server {
+            firecracker: Some("/usr/bin/env".into()),
+            ..Default::default()
+        },
+        &Scope::default(),
+    );
+    let tools = [
+        ["/usr/bin/bwrap", "/bin/bwrap"],
+        ["/usr/bin/ldd", "/bin/ldd"],
+    ]
+    .iter()
+    .all(|paths| paths.iter().any(|p| std::path::Path::new(p).is_file()));
+    let findings: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.check == "extraction")
+        .collect();
+    assert_eq!(findings.len(), usize::from(!tools));
+}

@@ -6,8 +6,29 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub(crate) const SHELL_CID: u32 = 3;
 pub(crate) const JAILED_SHELL_SOCKET: &str = "/shell/vsock.sock";
+/// `vms/<id>/shell/vsock.sock` under the data directory: the socket a trusted VMM binds.
+const SHELL_SOCKET_BUDGET: usize = "/vms/".len() + 36 + JAILED_SHELL_SOCKET.len();
 
 impl Runtime {
+    /// A trusted VMM binds the Web Terminal socket at its full host path, which must fit
+    /// `sun_path`; jailed VMs bind inside the chroot. Checked at define so a start never fails on it.
+    pub(crate) fn ensure_shell_socket_fits(&self, spec: &VmSpec) -> anyhow::Result<()> {
+        if spec.web_terminal.is_none()
+            || spec.socket.is_some()
+            || spec.security.mode == IsolationMode::Jailed
+        {
+            return Ok(());
+        }
+        let data_dir = self.config.data_dir();
+        anyhow::ensure!(
+            data_dir.as_os_str().len() + SHELL_SOCKET_BUDGET < crate::sockets::UNIX_PATH_MAX,
+            "data directory {} is too deep for a trusted VM's Web Terminal socket (at most {} bytes)",
+            data_dir.display(),
+            crate::sockets::UNIX_PATH_MAX - SHELL_SOCKET_BUDGET - 1
+        );
+        Ok(())
+    }
+
     pub(crate) async fn guest_binary_file(&self) -> anyhow::Result<BootFile> {
         use base64::Engine;
         let bytes = if let Some(path) = &self.config.firemage_guest_bin_path {

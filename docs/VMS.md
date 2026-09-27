@@ -16,7 +16,7 @@ Each start boots the same disk. The managed init mounts the seed, applies networ
 | `vm shutdown ID` | Ctrl-Alt-Del; the guest init must handle it |
 | `vm stop ID` | Kill the Firecracker process |
 | `vm launch ID` | Boot a trusted VM without disk and seed preparation; not on firemage-only networks |
-| `vm update ID --file SPEC.toml` | Replace the definition while stopped |
+| `vm update ID SPEC.toml` | Replace the definition while stopped |
 
 Per-run overrides are a Job feature; a Persistent VM boots exactly its definition. A stopped VM keeps one history of serial and Firecracker logs.
 

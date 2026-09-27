@@ -1,12 +1,12 @@
-use crate::transport::Stream;
+use crate::transport::{Stream, Target};
 use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub(crate) async fn http_connect(
     stream: &mut Stream,
-    target: SocketAddr,
+    target: &Target,
     credentials: Option<(String, String)>,
 ) -> Result<()> {
     let mut request = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n");
@@ -46,7 +46,7 @@ pub(crate) async fn http_connect(
 
 pub(crate) async fn socks5(
     stream: &mut Stream,
-    target: SocketAddr,
+    target: &Target,
     credentials: Option<(String, String)>,
 ) -> Result<()> {
     let method = if credentials.is_some() { 2 } else { 0 };
@@ -74,17 +74,32 @@ pub(crate) async fn socks5(
         ensure!(selected == [1, 0], "SOCKS5 authentication failed");
     }
     let mut request = vec![5, 1, 0];
-    match target.ip() {
-        IpAddr::V4(ip) => {
-            request.push(1);
-            request.extend(ip.octets());
+    let port = match target {
+        Target::Address(address) => {
+            match address.ip() {
+                IpAddr::V4(ip) => {
+                    request.push(1);
+                    request.extend(ip.octets());
+                }
+                IpAddr::V6(ip) => {
+                    request.push(4);
+                    request.extend(ip.octets());
+                }
+            }
+            address.port()
         }
-        IpAddr::V6(ip) => {
-            request.push(4);
-            request.extend(ip.octets());
+        Target::Name(host, port) => {
+            ensure!(
+                !host.is_empty() && host.len() <= 255,
+                "SOCKS5 host name must be 1-255 bytes"
+            );
+            request.push(3);
+            request.push(host.len() as u8);
+            request.extend(host.as_bytes());
+            *port
         }
-    }
-    request.extend(target.port().to_be_bytes());
+    };
+    request.extend(port.to_be_bytes());
     stream.write_all(&request).await?;
     let mut reply = [0; 4];
     stream.read_exact(&mut reply).await?;

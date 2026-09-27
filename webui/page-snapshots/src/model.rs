@@ -40,14 +40,3 @@ pub fn is_restore_target(vm: &Value, snapshot: &Value) -> bool {
 fn is_managed_jailed(vm: &Value) -> bool {
     vm["spec"]["security"]["mode"] == "jailed" && vm["spec"]["socket"].is_null()
 }
-pub fn size(bytes: u64) -> String {
-    if bytes >= 1_073_741_824 {
-        format!(r#"{:.1} GiB"#, bytes as f64 / 1_073_741_824.0)
-    } else if bytes >= 1_048_576 {
-        format!(r#"{:.1} MiB"#, bytes as f64 / 1_048_576.0)
-    } else if bytes >= 1024 {
-        format!(r#"{:.1} KiB"#, bytes as f64 / 1024.0)
-    } else {
-        format!(r#"{bytes} B"#)
-    }
-}

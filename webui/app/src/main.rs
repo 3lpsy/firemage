@@ -69,6 +69,7 @@ fn App() -> Element {
                 div { class: "sidebar-bottom",
                     button {
                         class: if page() == Page::Host { "nav-item active" } else { "nav-item" },
+                        "aria-current": if page() == Page::Host { "page" } else { "false" },
                         onclick: move |_| page.set(Page::Host),
                         span { class: "nav-icon",
                             Icon { name: "host" }
