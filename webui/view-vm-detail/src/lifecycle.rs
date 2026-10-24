@@ -9,6 +9,7 @@ pub fn LifecycleBar(
     vm: Value,
     networks: Value,
     busy: Signal<bool>,
+    interruptible: bool,
     confirm: Signal<String>,
     delete_snapshots: Signal<bool>,
     duplicating: Signal<bool>,
@@ -18,13 +19,26 @@ pub fn LifecycleBar(
 ) -> Element {
     let (mut confirm, mut delete_snapshots, mut duplicating, mut overriding) =
         (confirm, delete_snapshots, duplicating, overriding);
-    let editable = matches!(vm["state"].as_str(), Some("defined" | "stopped" | "failed"));
+    let editable = firemage_webui_component_controls::is_vm_stable(&vm);
+    let deletable = firemage_webui_component_controls::is_vm_stopped(&vm);
     let is_job = vm["spec"]["kind"] == "job";
+    let shutting_down = firemage_webui_component_controls::is_vm_shutting_down(&vm);
     rsx! {
+        if vm["state"] == "stopping" {
+            p { role: "status", class: "vm-stop-progress", "Stopping · {stop_phase(&vm)}" }
+        } else if shutting_down {
+            p { role: "status", class: "vm-shutdown-progress",
+                if vm["shutdown_operation"]["phase"] == "unconfirmed" {
+                    "Shutdown delivery is unconfirmed. Waiting for the guest to exit."
+                } else {
+                    "Shutting down · Waiting for the guest to exit"
+                }
+            }
+        }
         div { class: "actions wrap",
             for (label, command, enabled) in controls(&vm, &networks) {
                 if enabled {
-                    button { disabled: busy(), class: if command == "start" { "primary" } else if command == "stop" { "danger subtle" } else { "" },
+                    button { disabled: busy() && !(command == "stop" && interruptible), class: if command == "start" { "primary" } else if command == "stop" { "danger subtle" } else { "" },
                         onclick: move |_| if command == "stop" { confirm.set("stop".into()) } else { onaction.call(command.into()) },
                         "{label}"
                     }
@@ -33,10 +47,10 @@ pub fn LifecycleBar(
                     button { disabled: busy(), onclick: move |_| overriding.set(true), "Start with overrides" }
                 }
             }
-            button { disabled: busy() || vm["spec"]["socket"].is_string(), onclick: move |_| duplicating.set(true), "Duplicate VM" }
+            button { disabled: busy() || shutting_down || vm["spec"]["socket"].is_string(), onclick: move |_| duplicating.set(true), "Duplicate VM" }
             div { class: "actions",
                 button { disabled: busy() || !editable, onclick: move |_| onedit.call(()), "Configure" }
-                button { class: "danger subtle", disabled: busy() || !editable,
+                button { class: "danger subtle", disabled: busy() || !deletable,
                     title: "Stop the VM before deleting its managed disks and files",
                     onclick: move |_| { delete_snapshots.set(false); confirm.set("delete".into()); },
                     "Delete VM"
@@ -50,6 +64,7 @@ pub fn LifecycleBar(
 /// Lifecycle actions as (label, command, enabled) for the VM's state, type and network policy.
 pub fn controls(vm: &Value, networks: &Value) -> Vec<(&'static str, &'static str, bool)> {
     let state = vm["state"].as_str().unwrap_or_default();
+    let shutting_down = firemage_webui_component_controls::is_vm_shutting_down(vm);
     let spec = &vm["spec"];
     let editable = matches!(state, "defined" | "stopped" | "failed");
     // Jobs run only through Start: no prepared (ready) state and no manual launch.
@@ -74,11 +89,15 @@ pub fn controls(vm: &Value, networks: &Value) -> Vec<(&'static str, &'static str
         ("Start", "start", editable || state == "ready"),
         ("Prepare", "prepare", editable && !is_job),
         ("Launch", "launch", editable && manual && !is_job),
-        ("Pause", "pause", state == "running"),
-        ("Resume", "resume", state == "paused"),
-        ("Shut down", "shutdown", state == "running"),
+        ("Pause", "pause", state == "running" && !shutting_down),
+        ("Resume", "resume", state == "paused" && !shutting_down),
         (
-            "Stop",
+            "Shut down",
+            "shutdown",
+            state == "running" && !shutting_down,
+        ),
+        (
+            "Force Stop",
             "stop",
             !spec["socket"].is_string()
                 && matches!(
@@ -90,10 +109,39 @@ pub fn controls(vm: &Value, networks: &Value) -> Vec<(&'static str, &'static str
     ]
 }
 
+fn stop_phase(vm: &Value) -> &'static str {
+    match vm["stop_operation"]["phase"].as_str() {
+        Some("syncing-mounts") => "Finishing mount synchronization",
+        Some("stopping-process") => "Waiting for the VM process to exit",
+        Some("cleaning-up") => "Releasing VM resources",
+        _ => "Waiting for the current operation",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn graceful_shutdown_retains_only_refresh_and_owned_force_stop() {
+        for phase in ["accepted", "unconfirmed"] {
+            let vm = json!({"state":"running", "shutdown_operation":{"phase":phase}, "spec":{}});
+            let available: Vec<_> = controls(&vm, &Value::Null)
+                .into_iter()
+                .filter(|(_, _, enabled)| *enabled)
+                .map(|(_, action, _)| action)
+                .collect();
+            assert_eq!(available, ["stop", "refresh"]);
+            let mut external = vm;
+            external["spec"]["socket"] = json!("/run/external.sock");
+            let available: Vec<_> = controls(&external, &Value::Null)
+                .into_iter()
+                .filter(|(_, _, enabled)| *enabled)
+                .map(|(_, action, _)| action)
+                .collect();
+            assert_eq!(available, ["refresh"]);
+        }
+    }
     #[test]
     fn start_prepares_while_manual_launch_requires_an_unprepared_unrestricted_vm() {
         let enabled = |state, mode, network, action| {

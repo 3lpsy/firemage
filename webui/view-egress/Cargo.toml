@@ -10,9 +10,13 @@ serde_json.workspace = true
 firemage-webui-provider-api = { path = "../provider-api" }
 firemage-webui-provider-auth = { path = "../provider-auth" }
 firemage-webui-component-controls = { path = "../component-controls" }
+firemage-webui-component-code = { path = "../component-code" }
+firemage-webui-component-layout = { path = "../component-layout" }
 firemage-webui-component-value-source = { path = "../component-value-source" }
 
 firemage-wire = { path = "../../crates/wire" }
 firemage-webui-routes = { path = "../routes" }
 web-sys = { workspace = true, features = ["Document", "Element"] }
 gloo-timers.workspace = true
+
+firemage-webui-page-credentials = { path = "../page-credentials" }

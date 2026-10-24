@@ -43,11 +43,11 @@ impl Runtime {
         input: SnapshotUpload,
         archive: &Path,
     ) -> anyhow::Result<Snapshot> {
-        firemage_wire::ensure_asset_alias(&input.alias)?;
+        firemage_wire::ensure_alias("snapshot alias", &input.alias)?;
         let path = archive.to_owned();
         let limit = self.config.snapshot_max_bytes();
         let manifest =
-            tokio::task::spawn_blocking(move || firemage_snapshots::inspect(&path, limit))
+            crate::spawn_blocking_operation(move || firemage_snapshots::inspect(&path, limit))
                 .await??;
         self.publish_snapshot(owner, &input.alias, None, input.trusted, archive, manifest)
             .await
@@ -62,7 +62,7 @@ impl Runtime {
         manifest: SnapshotManifest,
     ) -> anyhow::Result<Snapshot> {
         let _guard = self.lock("snapshot-library").await;
-        firemage_wire::ensure_asset_alias(alias)?;
+        firemage_wire::ensure_alias("snapshot alias", alias)?;
         anyhow::ensure!(
             !firemage_queries::snapshots(&self.db, owner)
                 .await?
@@ -75,7 +75,7 @@ impl Runtime {
         let path = archive.to_owned();
         let limit = self.config.snapshot_max_bytes();
         let (size, sha256) =
-            tokio::task::spawn_blocking(move || firemage_snapshots::hash_file(&path, limit))
+            crate::spawn_blocking_operation(move || firemage_snapshots::hash_file(&path, limit))
                 .await??;
         let expanded = manifest
             .files
@@ -97,12 +97,15 @@ impl Runtime {
             trusted,
             manifest: serde_json::to_string(&manifest)?,
         };
-        tokio::fs::rename(archive, &target).await?;
-        if let Err(error) = firemage_queries::insert_snapshot(&self.db, row.clone()).await {
-            let _ = tokio::fs::remove_file(target).await;
-            return Err(error);
-        }
-        snapshot_view(row)
+        let publication = crate::catalog_publication::Publication::begin(
+            self,
+            crate::catalog_publication::Catalog::Snapshots,
+            vec![format!("{id}.fmsnap")],
+        )?;
+        // Move while the caller still owns its staging directory, before any cancellable await.
+        std::fs::rename(archive, &target)?;
+        self.commit_snapshot_publication(_guard, publication, row)
+            .await?
     }
     pub async fn trust_snapshot(&self, owner: &str, id: &str) -> anyhow::Result<Snapshot> {
         let _guard = self.lock("snapshot-library").await;
@@ -118,12 +121,13 @@ impl Runtime {
         let path = self
             .snapshot_directory()?
             .join(format!("{}.fmsnap", row.id));
+        // The row goes first so a failed unlink never leaves a record without its archive.
+        firemage_queries::delete_snapshot(&self.db, owner, id).await?;
         match tokio::fs::remove_file(path).await {
-            Ok(()) => (),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
-            Err(error) => return Err(error.into()),
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
         }
-        firemage_queries::delete_snapshot(&self.db, owner, id).await
     }
     pub(crate) async fn delete_vm_snapshots(&self, owner: &str, vm: &str) -> anyhow::Result<()> {
         let _guard = self.lock("snapshot-library").await;
@@ -168,15 +172,16 @@ impl Runtime {
             .join(format!("{}.fmsnap", row.id));
         let destination = destination.to_owned();
         let limit = self.config.snapshot_max_bytes();
-        tokio::task::spawn_blocking(move || {
+        crate::spawn_blocking_operation(move || {
             let (_, hash) = firemage_snapshots::hash_file(&path, limit)?;
             anyhow::ensure!(
                 hash == row.sha256,
                 "snapshot archive failed integrity verification"
             );
             let manifest = firemage_snapshots::unpack(&path, &destination, limit)?;
+            let stored: SnapshotManifest = serde_json::from_str(&row.manifest)?;
             anyhow::ensure!(
-                serde_json::to_string(&manifest)? == row.manifest,
+                serde_json::to_string(&manifest)? == serde_json::to_string(&stored)?,
                 "snapshot manifest changed"
             );
             Ok(manifest)
@@ -185,7 +190,7 @@ impl Runtime {
         .context("snapshot verification worker failed")?
     }
 }
-fn snapshot_view(row: firemage_orm::snapshots::Model) -> anyhow::Result<Snapshot> {
+pub(super) fn snapshot_view(row: firemage_orm::snapshots::Model) -> anyhow::Result<Snapshot> {
     let manifest: SnapshotManifest = serde_json::from_str(&row.manifest)?;
     Ok(Snapshot {
         id: row.id,

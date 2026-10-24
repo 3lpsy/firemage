@@ -88,20 +88,33 @@ async fn authenticated_http_and_socks5_chain_fixed_ip_tunnels() {
         let manager = EgressManager::new(directory.path()).await.unwrap();
         let proxy = port();
         let policy = EgressPolicy {
-            upstream: Some(UpstreamProxy {
-                url: format!("{scheme}://127.0.0.1:{upstream_port}"),
-                username: Some(ValueSource::Literal("user".into())),
-                password: Some(ValueSource::Secret {
-                    secret: "proxy-password".into(),
-                    prefix: String::new(),
-                }),
-                ca_pem: None,
-            }),
+            socks_listener: None,
+            socks: Vec::new(),
+            sources: Vec::new(),
             tunnels: vec![TcpTunnel {
+                origin: None,
+                connection: None,
+                upstream: Some(firemage_egress_policy::UpstreamRoute::Inline {
+                    proxy: UpstreamProxy {
+                        ca_secret: None,
+                        udp: None,
+                        delegated_dns_hosts: Default::default(),
+                        dns: firemage_wire::DestinationDns::Server,
+                        url: format!("{scheme}://127.0.0.1:{upstream_port}"),
+                        username: Some(ValueSource::Literal("user".into())),
+                        password: Some(ValueSource::Secret {
+                            secret: "proxy-password".into(),
+                            prefix: String::new(),
+                        }),
+                        ca_pem: None,
+                    },
+                }),
                 name: "binary".into(),
                 listen_port: proxy,
-                target_host: "localhost".into(),
-                target_port: target,
+                destination: firemage_egress_policy::TunnelDestination::Tcp {
+                    host: "localhost".into(),
+                    port: target,
+                },
                 allowed_ips: vec!["127.0.0.0/8".parse().unwrap()],
             }],
             ..Default::default()
@@ -142,18 +155,31 @@ async fn upstream_failure_never_falls_back_to_direct() {
     let directory = tempfile::tempdir().unwrap();
     let manager = EgressManager::new(directory.path()).await.unwrap();
     let policy = EgressPolicy {
-        upstream: Some(UpstreamProxy {
-            url: format!("http://127.0.0.1:{dead_proxy}"),
-            username: None,
-            password: None,
-            ca_pem: None,
-        }),
+        socks_listener: None,
+        socks: Vec::new(),
+        sources: Vec::new(),
         tunnels: vec![TcpTunnel {
+            origin: None,
+            connection: None,
+            upstream: Some(firemage_egress_policy::UpstreamRoute::Inline {
+                proxy: UpstreamProxy {
+                    ca_secret: None,
+                    udp: None,
+                    delegated_dns_hosts: Default::default(),
+                    dns: firemage_wire::DestinationDns::Server,
+                    url: format!("http://127.0.0.1:{dead_proxy}"),
+                    username: None,
+                    password: None,
+                    ca_pem: None,
+                },
+            }),
             name: "fixed".into(),
             listen_port: listen,
-            target_host: "127.0.0.1".into(),
-            target_port,
-            allowed_ips: vec![],
+            destination: firemage_egress_policy::TunnelDestination::Tcp {
+                host: "127.0.0.1".into(),
+                port: target_port,
+            },
+            allowed_ips: vec!["127.0.0.1/32".parse().unwrap()],
         }],
         ..Default::default()
     };
@@ -228,18 +254,34 @@ async fn upstream_resolves_unpinned_names_itself() {
         let manager = EgressManager::new(directory.path()).await.unwrap();
         let proxy = port();
         let policy = EgressPolicy {
-            upstream: Some(UpstreamProxy {
-                url: format!("{scheme}://127.0.0.1:{upstream_port}"),
-                username: None,
-                password: None,
-                ca_pem: None,
-            }),
+            socks_listener: None,
+            socks: Vec::new(),
+            sources: Vec::new(),
             tunnels: vec![TcpTunnel {
+                origin: None,
+                connection: None,
+                upstream: Some(firemage_egress_policy::UpstreamRoute::Inline {
+                    proxy: UpstreamProxy {
+                        ca_secret: None,
+                        udp: None,
+                        delegated_dns_hosts: firemage_egress_policy::DelegatedHosts::new(vec![
+                            "nowhere.invalid".into(),
+                        ])
+                        .unwrap(),
+                        dns: firemage_wire::DestinationDns::Proxy,
+                        url: format!("{scheme}://127.0.0.1:{upstream_port}"),
+                        username: None,
+                        password: None,
+                        ca_pem: None,
+                    },
+                }),
                 name: "named".into(),
                 listen_port: proxy,
                 // Unresolvable here on purpose: only the upstream proxy resolves it.
-                target_host: "nowhere.invalid".into(),
-                target_port: target,
+                destination: firemage_egress_policy::TunnelDestination::Tcp {
+                    host: "nowhere.invalid".into(),
+                    port: target,
+                },
                 allowed_ips: vec![],
             }],
             ..Default::default()

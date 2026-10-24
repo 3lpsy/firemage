@@ -111,7 +111,7 @@ fn document() -> Value {
             "policy": {"mode": "firemage-only"}
         }],
         "upstream_proxies": [{"alias": "corp", "proxy": {"url": "http://proxy.internal:3128"}}],
-        "egress": [{"alias": "github", "upstream_proxy": "corp", "policy": {}}],
+        "egress": [{"alias": "github", "policy": {"http": {"rules": [{"host": "api.example.com", "connection": {"route": {"mode": "proxy", "proxy": "corp"}}}]}}}],
         "vms": [{
             "outputs": [{"path": "firemage/output/result"}],
             "config": {
@@ -168,6 +168,24 @@ async fn manifest_apply_gates_on_admin_and_checks_references_before_touching_sta
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{value}");
+    // Every new name that breaks the alias rule is listed before any section is written.
+    let (status, value) = request(
+        &router,
+        admin,
+        body(|d| {
+            d["networks"][0]["name"] = "ci_net".into();
+            d["vms"][0]["config"]["vm"]["network"]["network"] = "ci_net".into();
+            d["vms"][0]["config"]["vm"]["name"] = "build_runner".into();
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{value}");
+    let error = value["error"].as_str().unwrap();
+    assert!(
+        error.ends_with(r#"rename network "ci_net", VM "build_runner""#),
+        "{error}"
+    );
+    assert_eq!(value["applied"]["kernels"], json!([]));
     // The other administrator has neither the secret nor the asset in their library.
     let (status, value) = request(&router, Some(&tokens[2]), body(|_| {})).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{value}");
@@ -194,10 +212,11 @@ async fn manifest_apply_converges_and_reports_what_landed_on_failure() {
         "networks",
         "upstream_proxies",
         "egress",
+        "vms",
     ] {
         assert_eq!(second[section][0]["action"], "unchanged", "{section}");
     }
-    assert_eq!(second["vms"][0]["action"], "updated");
+    assert!(second["vms"][0].get("fields").is_none(), "{second}");
     assert_eq!(second["vms"][0]["id"], first["vms"][0]["id"]);
     assert_eq!(second["egress"][0]["id"], first["egress"][0]["id"]);
     // A referenced network cannot change definition; the failure names it and keeps the

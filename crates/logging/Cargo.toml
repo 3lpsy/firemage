@@ -1,0 +1,21 @@
+[package]
+name = "firemage-logging"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# `capture`: a thread-local subscriber for tests that assert what is logged and at which level.
+capture = []
+
+[dependencies]
+anyhow.workspace = true
+libc.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+firemage-redact = { path = "../redact" }
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true

@@ -13,6 +13,9 @@ pub struct ProxyArgs {
     /// http://, https:// or socks5:// endpoint without credentials.
     #[arg(long)]
     pub endpoint: Option<String>,
+    /// Destination DNS runs on the server or the selected proxy.
+    #[arg(long, value_parser = ["server", "proxy"])]
+    pub dns: Option<String>,
     /// Proxy login name (the global --username is the Firemage login).
     #[arg(long, requires = "password_secret")]
     pub proxy_username: Option<String>,
@@ -26,7 +29,12 @@ pub struct ProxyArgs {
 
 impl ProxyArgs {
     pub fn input(self) -> anyhow::Result<UpstreamProxyInput> {
-        let fields = self.alias.is_some() || self.endpoint.is_some();
+        let fields = self.alias.is_some()
+            || self.endpoint.is_some()
+            || self.dns.is_some()
+            || self.proxy_username.is_some()
+            || self.password_secret.is_some()
+            || self.ca_secret.is_some();
         super::ensure_exclusive(self.file.is_some(), fields, "upstream proxy")?;
         let input = match self.file {
             Some(file) => crate::toml_file(&file)?,
@@ -35,6 +43,14 @@ impl ProxyArgs {
                     .alias
                     .ok_or_else(|| anyhow::anyhow!("--alias is required"))?,
                 proxy: UpstreamProxy {
+                    ca_secret: None,
+                    udp: None,
+                    delegated_dns_hosts: Default::default(),
+                    dns: match self.dns.as_deref().unwrap_or("server") {
+                        "server" => firemage_wire::DestinationDns::Server,
+                        "proxy" => firemage_wire::DestinationDns::Proxy,
+                        _ => anyhow::bail!("invalid destination DNS setting"),
+                    },
                     url: self
                         .endpoint
                         .ok_or_else(|| anyhow::anyhow!("--endpoint is required"))?,

@@ -18,19 +18,24 @@ pub fn Environment(vm: Value, onchanged: EventHandler<()>) -> Element {
 #[component]
 fn Panel(vm: Value, onchanged: EventHandler<()>) -> Element {
     let auth = use_auth();
+    let pagination = use_pagination(text(&vm, "id"));
+    let variables = vm["spec"]["environment"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
     let mut editing = use_signal(|| None::<EditorMode>);
     let mut deleting = use_signal(|| None::<(String, Value)>);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(String::new);
     let can_edit = matches!(vm["state"].as_str(), Some("defined" | "stopped" | "failed"));
     rsx! {
-        div { class: "heading compact vm-tab-heading",
-            h3 { "Guest environment"
-                Info { title: "Environment and sensitive values",
+        SectionHeading { title: "Guest environment", help_title: "Environment and sensitive values",
+                help: rsx! {
                     p { "Plain values are visible in the VM configuration. Sensitive entries refer to a named secret, which Firemage resolves when preparing the guest. The guest receives the actual value and can read it." }
                     p { "Use HTTP header injection or request signing to keep an API credential outside the guest. Environment variables are appropriate when the guest application must have the credential itself." }
-                }
-            }
+                    p { "Stop the VM before changing its environment. Changes take effect on the next start." }
+                },
             if auth.is_admin() {
                 button { disabled: !can_edit || busy(), onclick: move |_| editing.set(Some(EditorMode::Add)), "Add Variable" }
             }
@@ -40,10 +45,10 @@ fn Panel(vm: Value, onchanged: EventHandler<()>) -> Element {
             p { class: "small muted", "No environment variables configured." }
         } else {
             div { class: "table-scroll",
-                table { class: "environment-table",
+                table { class: "compact-table environment-table",
                     thead { tr { th { "Name" } th { "Value" } if auth.is_admin() { th { "Actions" } } } }
                     tbody {
-                        for (name, value) in vm["spec"]["environment"].as_object().into_iter().flatten() {
+                        for (name, value) in pagination.slice(&variables).iter().copied() {
                             tr { key: "{name}", "data-environment-name": name.clone(),
                                 td { class: "mono small", "{name}" }
                                 td {
@@ -65,7 +70,7 @@ fn Panel(vm: Value, onchanged: EventHandler<()>) -> Element {
                 }
             }
         }
-        if auth.is_admin() && !can_edit { p { class: "small muted", "Stop the VM before changing its environment." } }
+        Pager { pagination, total: variables.len(), label: "Environment pages" }
         if auth.is_admin() && let Some(mode) = editing() {
             crate::variable_editor::VariableEditor { id: text(&vm, "id"), mode,
                 onclose: move |_| editing.set(None), onsaved: move |_| { editing.set(None); onchanged.call(()); } }

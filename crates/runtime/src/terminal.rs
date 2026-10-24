@@ -1,6 +1,7 @@
 use crate::Runtime;
 use anyhow::Context;
 use firemage_wire::{TerminalInput, TerminalState, TerminalStatus, VmSpec};
+use std::os::fd::AsFd;
 use tokio::io::AsyncWriteExt;
 
 impl Runtime {
@@ -45,12 +46,22 @@ impl Runtime {
             "terminal is disabled"
         );
         anyhow::ensure!(row.state == "running", "terminal requires a running VM");
-        let mut children = self.children.lock().await;
-        let child = children
-            .get_mut(id)
-            .context("terminal unavailable after server restart; stop and start the VM")?;
-        anyhow::ensure!(child.try_wait()?.is_none(), "VM process has stopped");
-        let stdin = child.stdin.as_mut().context("VM has no terminal input")?;
+        // Keep the original pipe on the child if this request is cancelled or times out.
+        let stdin = {
+            let mut children = self.children.lock().await;
+            let child = children
+                .get_mut(id)
+                .context("terminal unavailable after server restart; stop and start the VM")?;
+            anyhow::ensure!(child.try_wait()?.is_none(), "VM process has stopped");
+            child
+                .stdin
+                .as_ref()
+                .context("VM has no terminal input")?
+                .as_fd()
+                .try_clone_to_owned()?
+        };
+        let mut stdin =
+            tokio::process::ChildStdin::from_std(std::process::ChildStdin::from(stdin))?;
         tokio::time::timeout(
             std::time::Duration::from_secs(1),
             stdin.write_all(input.input.as_bytes()),
@@ -62,5 +73,5 @@ impl Runtime {
 }
 
 #[cfg(test)]
-#[path = "terminal_tests.rs"]
+#[path = "tests/terminal_tests.rs"]
 mod tests;

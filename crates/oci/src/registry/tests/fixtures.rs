@@ -15,9 +15,10 @@ impl Drop for Server {
 }
 impl Server {
     pub async fn start(router: Router) -> Self {
-        let certified = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+        let names = vec!["127.0.0.1".into(), "localhost".into()];
+        let certified = rcgen::generate_simple_self_signed(names).unwrap();
         let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
+            rustls::crypto::ring::default_provider(),
         ))
         .with_safe_default_protocol_versions()
         .unwrap()
@@ -54,15 +55,28 @@ impl Server {
         digest: &str,
         credentials: crate::RegistryCredentials,
     ) -> super::super::Registry {
-        super::super::Registry::new(
-            &self.image(digest),
-            &crate::RegistryOptions {
-                credentials,
-                ca_pem: Some(self.pem.clone()),
-                ..Default::default()
-            },
+        super::super::Registry::new(&self.image(digest), &self.options(credentials)).unwrap()
+    }
+    /// A pull of `image` (`<host>/test/image` plus `suffix`) with a private, empty cache.
+    pub fn pull(&self, suffix: &str) -> (tempfile::TempDir, super::super::Pull) {
+        let root = tempfile::tempdir().unwrap();
+        let cache = crate::Cache::open(root.path(), 0).unwrap();
+        let image = format!(
+            "{}/test/image{suffix}",
+            self.origin.trim_start_matches("https://")
+        );
+        let options = self.options(crate::RegistryCredentials::Anonymous);
+        (
+            root,
+            super::super::Pull::new(&image, &options, cache).unwrap(),
         )
-        .unwrap()
+    }
+    fn options(&self, credentials: crate::RegistryCredentials) -> crate::RegistryOptions {
+        crate::RegistryOptions {
+            credentials,
+            ca_pem: Some(self.pem.clone()),
+            ..Default::default()
+        }
     }
 }
 struct SecureListener {

@@ -4,7 +4,19 @@ use std::collections::BTreeMap;
 /// Receives proxy and tunnel outcomes; one sink per manager, attributed by VM id.
 pub trait EgressSink: Send + Sync {
     fn emit(&self, event: ProxyEvent);
+    /// Binds accepted sessions to their opening capture; ordinary outcomes use `emit`.
+    fn websocket(&self, _: ProxyEvent) -> std::sync::Arc<dyn WebSocketSink> {
+        std::sync::Arc::new(NoopSink)
+    }
 }
+/// Cumulative snapshots of one session, with a final terminal update before drain.
+pub trait WebSocketSink: Send + Sync {
+    fn update(&self, event: ProxyEvent);
+}
+impl WebSocketSink for NoopSink {
+    fn update(&self, _: ProxyEvent) {}
+}
+
 /// Default sink of `EgressManager::new`: drops everything.
 pub struct NoopSink;
 impl EgressSink for NoopSink {
@@ -13,9 +25,19 @@ impl EgressSink for NoopSink {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProxyKind {
+    Socks {
+        transport: firemage_egress_policy::SocksTransport,
+    },
     Http,
     Connect,
-    Tunnel { name: String, target: (String, u16) },
+    Tunnel {
+        name: String,
+        target: (String, u16),
+    },
+    UnixTunnel {
+        name: String,
+        grant: String,
+    },
 }
 
 /// Headers after structural redaction; bodies are never captured.
@@ -23,6 +45,7 @@ pub type Redacted = BTreeMap<String, String>;
 
 #[derive(Debug, Clone)]
 pub struct ProxyEvent {
+    pub guest: Option<std::net::IpAddr>,
     pub vm: String,
     pub at_ms: i64,
     pub kind: ProxyKind,
@@ -45,6 +68,7 @@ pub struct ProxyEvent {
 impl ProxyEvent {
     pub fn new(vm: &str, kind: ProxyKind, verdict: Verdict) -> Self {
         Self {
+            guest: None,
             vm: vm.to_owned(),
             at_ms: now_ms(),
             kind,

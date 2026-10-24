@@ -1,7 +1,7 @@
 # page-host
 
-Host capacity, KVM availability, and VM counts.
+Host status page at `#host`, hosted by the authenticated app shell.
 
-- `page` crate in the desktop web UI.
-- Rendered by the authenticated app shell; refresh is the shared icon button and the nav item is marked current.
-- Mutations use the server session and CSRF token.
+- Reads CPU and memory capacity, KVM availability, server uptime and resource counts from `/v1/host`.
+- Refresh reloads the summary; this page has no mutation controls.
+- Host readiness does not imply that a particular guest image can boot.

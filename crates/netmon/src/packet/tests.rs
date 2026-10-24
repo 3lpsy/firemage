@@ -60,9 +60,13 @@ fn truncated_frames_never_panic() {
     let frame = tcp_frame(GUEST, 40000, REMOTE, 443, b"payload-bytes");
     for len in 0..frame.len() {
         let parsed = parse_ethernet(&frame[..len], frame.len() as u32);
-        // Anything shorter than the transport header has no ports to key on.
-        if len < 14 + 20 + 20 {
+        // Partial transport captures retain L3 identity without inventing ports.
+        if len < 14 + 20 {
             assert!(parsed.is_none(), "len {len}");
+        } else if len < 14 + 20 + 20 {
+            let packet = parsed.expect("IP header present");
+            assert_eq!((packet.src_port, packet.dst_port), (None, None));
+            assert!(packet.payload(&frame[..len]).is_empty());
         } else {
             let packet = parsed.expect("headers present");
             assert_eq!(packet.dst_port, Some(443));

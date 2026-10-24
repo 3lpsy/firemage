@@ -1,8 +1,8 @@
 use firemage_orm::{credentials, users};
-use sea_orm::{Set, TransactionTrait, prelude::*};
+use sea_orm::{ConnectionTrait, Set, TransactionTrait, prelude::*};
 
 pub async fn insert_credential(
-    db: &DatabaseConnection,
+    db: &impl ConnectionTrait,
     user_id: &str,
     hash: String,
     kind: &str,
@@ -24,12 +24,56 @@ pub async fn insert_credential(
     .insert(db)
     .await?)
 }
+/// Inserts before counting under the writer transaction, so concurrent issuers share the cap.
+pub async fn insert_api_credential(
+    db: &DatabaseConnection,
+    user_id: &str,
+    hash: String,
+    name: &str,
+    expires_at: i64,
+    maximum: u64,
+) -> anyhow::Result<credentials::Model> {
+    let transaction = db.begin().await?;
+    let credential =
+        insert_credential(&transaction, user_id, hash, "api", name, expires_at).await?;
+    let live = credentials::Entity::find()
+        .filter(credentials::Column::UserId.eq(user_id))
+        .filter(credentials::Column::Kind.eq("api"))
+        .filter(credentials::Column::ExpiresAt.gt(crate::now()))
+        .count(&transaction)
+        .await?;
+    anyhow::ensure!(
+        live <= maximum,
+        "a user may hold at most {maximum} live API tokens"
+    );
+    transaction.commit().await?;
+    Ok(credential)
+}
+
 pub async fn authenticate(
     db: &DatabaseConnection,
     hash: &str,
 ) -> anyhow::Result<Option<(users::Model, credentials::Model)>> {
     let credential = credentials::Entity::find()
         .filter(credentials::Column::TokenHash.eq(hash))
+        .filter(credentials::Column::ExpiresAt.gt(crate::now()))
+        .one(db)
+        .await?;
+    let Some(credential) = credential else {
+        return Ok(None);
+    };
+    Ok(users::Entity::find_by_id(&credential.user_id)
+        .filter(users::Column::Disabled.eq(false))
+        .one(db)
+        .await?
+        .map(|user| (user, credential)))
+}
+/// Rechecks a live connection's credential by id, so a session refresh (new hash) keeps it.
+pub async fn authenticate_id(
+    db: &DatabaseConnection,
+    id: &str,
+) -> anyhow::Result<Option<(users::Model, credentials::Model)>> {
+    let credential = credentials::Entity::find_by_id(id)
         .filter(credentials::Column::ExpiresAt.gt(crate::now()))
         .one(db)
         .await?;

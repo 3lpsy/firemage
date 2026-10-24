@@ -1,6 +1,8 @@
 mod parse;
+mod tunnel;
 use parse::{list, port, timeout};
 use serde_json::{Value, json};
+pub use tunnel::{destination_label, is_unix, set_destination};
 
 #[derive(Clone, PartialEq)]
 pub struct Draft {
@@ -8,8 +10,8 @@ pub struct Draft {
     pub port: String,
     pub rules: Vec<Value>,
     pub tunnels: Vec<Value>,
-    pub upstream: Value,
-    pub inherit_upstream: bool,
+    pub socks: Vec<Value>,
+    pub socks_enabled: bool,
     original: Value,
 }
 impl Draft {
@@ -35,21 +37,23 @@ impl Draft {
                 })
                 .collect(),
             tunnels: value["tunnels"].as_array().cloned().unwrap_or_default(),
-            upstream: value["upstream"].clone(),
-            inherit_upstream: value["inherit_upstream"].as_bool().unwrap_or(true),
+            socks: value["socks"].as_array().cloned().unwrap_or_default(),
+            socks_enabled: value["socks"]
+                .as_array()
+                .is_some_and(|rules| !rules.is_empty()),
             original: value.clone(),
         }
     }
     pub fn policy(&self) -> Result<Value, String> {
         let mut value = self.spec(&json!({"network": {}}))?["egress"].clone();
         if value.is_null() {
-            value = json!({"inherit_upstream": self.inherit_upstream, "tunnels": []});
+            value = json!({"tunnels": []});
         }
         Ok(value)
     }
     pub fn spec(&self, original: &Value) -> Result<Value, String> {
         let mut spec = original.clone();
-        if !self.http && self.tunnels.is_empty() {
+        if !self.http && self.tunnels.is_empty() && (!self.socks_enabled || self.socks.is_empty()) {
             spec.as_object_mut()
                 .ok_or("Invalid VM definition")?
                 .remove("egress");
@@ -78,18 +82,18 @@ impl Draft {
         egress["tunnels"] = json!(
             self.tunnels
                 .iter()
-                .map(tunnel)
+                .map(tunnel::serialize)
                 .collect::<Result<Vec<_>, _>>()?
         );
-        if self.upstream.is_object() {
-            for name in ["username", "password"] {
-                ensure_secret(&self.upstream[name], &format!("upstream proxy {name}"))?;
-            }
-            egress["upstream"] = clean_optional_sources(&self.upstream);
-        } else {
-            egress.as_object_mut().unwrap().remove("upstream");
+        if !self.socks.is_empty() || self.original.get("socks").is_some() {
+            egress["socks"] = json!(
+                self.socks
+                    .iter()
+                    .filter(|_| self.socks_enabled)
+                    .map(crate::socks_rules::serialize)
+                    .collect::<Result<Vec<_>, _>>()?
+            );
         }
-        egress["inherit_upstream"] = json!(self.inherit_upstream);
         spec["egress"] = egress;
         Ok(spec)
     }
@@ -122,7 +126,10 @@ pub fn rule_target(rule: &Value) -> String {
     } else {
         format!(":{port}")
     };
-    format!("{scheme}://{}{port}", string(rule, "host"))
+    format!(
+        "{scheme}://{}{port}",
+        firemage_webui_provider_api::authority_host(&string(rule, "host"))
+    )
 }
 fn rule(value: &Value) -> Result<Value, String> {
     let mut rule = value.clone();
@@ -149,13 +156,26 @@ fn rule(value: &Value) -> Result<Value, String> {
         return Err("HTTP path prefixes must start with /.".into());
     }
     if is_deny(value) {
-        // Deny rules carry no injection or timeout; the draft keeps them in case the action flips back.
+        // Deny rules carry no injection, rewrite or timeout; the draft keeps them in case the action flips back.
         let object = rule.as_object_mut().unwrap();
-        for key in ["_headers", "headers", "signing", "timeout_secs"] {
+        for key in [
+            "_headers",
+            "headers",
+            "signing",
+            "client_identity",
+            "timeout_secs",
+            "upstream",
+            "connection",
+            "rewrite_host",
+            "websocket",
+            "_websocket_disabled",
+        ] {
             object.remove(key);
         }
         return Ok(rule);
     }
+    crate::client_identity::ensure_rule(&rule)?;
+    crate::websocket::clean(&mut rule)?;
     match timeout(&string(value, "timeout_secs"))? {
         Some(secs) => rule["timeout_secs"] = json!(secs),
         None => {
@@ -192,24 +212,11 @@ fn rule(value: &Value) -> Result<Value, String> {
     }
     Ok(rule)
 }
-fn tunnel(value: &Value) -> Result<Value, String> {
-    let mut tunnel = value.clone();
-    if string(value, "name").trim().is_empty() || string(value, "target_host").trim().is_empty() {
-        return Err("Every TCP tunnel needs a name and destination host.".into());
-    }
-    tunnel["listen_port"] = json!(port(
-        &string(value, "listen_port"),
-        "Guest-facing TCP port"
-    )?);
-    tunnel["target_port"] = json!(port(&string(value, "target_port"), "Destination TCP port")?);
-    tunnel["allowed_ips"] = list(value, "allowed_ips");
-    Ok(tunnel)
-}
 pub fn new_rule() -> Value {
-    json!({"action":"allow", "host":"", "port":"", "scheme":"any", "methods":[], "path_prefix":"/", "allowed_ips":[], "timeout_secs":""})
+    json!({"action":"allow", "host":"", "port":"", "scheme":"any", "methods":[], "path_prefix":"/", "allowed_ips":[], "timeout_secs":"", "connection":{"route":{"mode":"direct"}}})
 }
 pub fn new_tunnel() -> Value {
-    json!({"name":"", "listen_port":15432, "target_host":"", "target_port":5432, "allowed_ips":[]})
+    json!({"name":"", "listen_port":15432, "target_host":"", "target_port":5432, "allowed_ips":[], "connection":{"route":{"mode":"direct"}}})
 }
 
 fn clean_optional_sources(value: &Value) -> Value {

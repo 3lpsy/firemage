@@ -77,7 +77,7 @@ pub async fn assign(
     let row = crate::resources::owned_vm(&app, &identity, &id).await?;
     let result = app
         .runtime
-        .assign_egress_policy(&row.owner_id, &id, input.policy_id)
+        .assign_egress_policy_input(&row.owner_id, &id, input.policy_ids)
         .await?;
     app.record(&identity, "vm.egress.policy", &id).await?;
     Ok(Json(result))

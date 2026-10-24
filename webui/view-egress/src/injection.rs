@@ -44,6 +44,10 @@ pub fn Injection(mut draft: Signal<Draft>, index: usize) -> Element {
 #[component]
 fn Signing(mut draft: Signal<Draft>, index: usize) -> Element {
     let signing = draft.read().rules[index]["signing"].clone();
+    let controls = use_context::<crate::upstream::Controls>();
+    let providers = use_resource(|| async {
+        firemage_webui_provider_api::get("/v1/credential-providers").await
+    });
     let kind = signing["kind"].as_str().unwrap_or("none");
     rsx! {
         fieldset { class: "egress-section",
@@ -54,9 +58,10 @@ fn Signing(mut draft: Signal<Draft>, index: usize) -> Element {
                 }
             }
             div { class: "radio-group",
-                for (choice, label) in [("none", "None"), ("aws_sigv4", "AWS SigV4"), ("hmac_sha256", "HMAC SHA-256")] {
+                for (choice, label) in [("none", "None"), ("aws_sigv4", "AWS SigV4"), ("aws_provider", "AWS provider"), ("hmac_sha256", "HMAC SHA-256")] {
                     label { input { r#type: "radio", name: "rule-{index}-signing", checked: kind == choice,
                         onchange: move |_| draft.write().rules[index]["signing"] = match choice {
+                            "aws_provider" => json!({"kind":choice,"region":"","service":"","provider":""}),
                             "aws_sigv4" => json!({"kind":choice,"region":"","service":"","access_key":{"secret":""},"secret_key":{"secret":""}}),
                             "hmac_sha256" => json!({"kind":choice,"key":{"secret":""},"header":"X-Signature","prefix":""}),
                             _ => Value::Null,
@@ -64,16 +69,26 @@ fn Signing(mut draft: Signal<Draft>, index: usize) -> Element {
                     } "{label}" }
                 }
             }
-            if kind == "aws_sigv4" {
+            if matches!(kind, "aws_sigv4" | "aws_provider") {
                 div { class: "form-grid",
                     SigningField { draft, index, name: "region", label: "AWS region" }
                     SigningField { draft, index, name: "service", label: "AWS service" }
                 }
+                if kind == "aws_provider" {
+                    label { class: "field", r#for: "rule-{index}-signing-provider", span {"AWS credential provider"}
+                        ResourceSelect { id: format!("rule-{index}-signing-provider"), value: crate::model::string(&signing,"provider"), placeholder: "Choose AWS provider", unavailable_disabled: true,
+                            options: providers.read().as_ref().and_then(|r|r.as_ref().ok()).and_then(Value::as_array).into_iter().flatten().filter(|row|row["owner_id"] == controls.owner && matches!(row["source"]["kind"].as_str(),Some("stored-aws"|"ec2-imds-v2"))).map(|row|(crate::model::string(row,"id"),crate::model::string(row,"name"))).collect(),
+                            onchange: move |id|draft.write().rules[index]["signing"]["provider"]=json!(id),
+                        }
+                    }
+                    if let Some(Err(message))=providers.read().as_ref() {Notice {message:message.clone()}}
+                } else {
                 for (name, label) in [("access_key", "Access key"), ("secret_key", "Secret key"), ("session_token", "Session token (optional)")] {
                     ValueSource { label, id: "rule-{index}-signing-{name}", value: signing[name].clone(),
                         onchange: move |value| draft.write().rules[index]["signing"][name] = value,
                     }
                 }
+            }
             }
             if kind == "hmac_sha256" {
                 SigningField { draft, index, name: "header", label: "Signature header" }

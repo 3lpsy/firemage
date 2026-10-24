@@ -2,6 +2,15 @@ use crate::backend::Backend;
 use firemage_wire::{CatalogEgressPolicy, EgressPolicyInput, EgressPolicyUpdate};
 
 impl Backend {
+    pub async fn unix_tunnel_grants(
+        &self,
+    ) -> anyhow::Result<Vec<firemage_wire::UnixTunnelGrantStatus>> {
+        match self {
+            Self::Remote(client) => client.get("/v1/egress/unix-grants").await,
+            // The direct owner is the host operator, so it sees peer identities.
+            Self::Direct(direct) => Ok(direct.runtime().unix_tunnel_grants(&direct.owner, true)),
+        }
+    }
     pub async fn catalog_policies(&self) -> anyhow::Result<Vec<CatalogEgressPolicy>> {
         match self {
             Self::Remote(client) => client.get("/v1/egress/policies").await,

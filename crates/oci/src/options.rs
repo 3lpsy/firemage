@@ -16,13 +16,50 @@ pub enum RegistryCredentials {
 
 #[derive(Clone, Default)]
 pub struct RegistryOptions {
+    /// Caller-built transport carries explicit upstream routing and any registry CA.
+    pub http_client: Option<reqwest::Client>,
+    /// Explicit resource transport, reused for registry, token, CDN and asset requests.
+    pub routed_client: Option<firemage_outbound::RoutedClient>,
     pub credentials: RegistryCredentials,
     /// Exact additional HTTPS token endpoint trusted to receive registry credentials.
     pub token_realm: Option<String>,
     pub ca_pem: Option<String>,
+    /// Checked on the registry origin and every redirect hop; `None` when a proxy routes instead.
+    pub public_only: Option<firemage_outbound::PublicResolver>,
+    /// The host's shared layer cache; `None` keeps a private one inside the pull's staging.
+    pub cache: Option<crate::Cache>,
 }
 
 impl RegistryOptions {
+    /// Refuses a private literal-IP host unless allowlisted; names are checked at resolution.
+    pub fn ensure_destination(&self, url: &Url) -> anyhow::Result<()> {
+        match &self.public_only {
+            Some(resolver) => resolver.ensure_url(url),
+            None => Ok(()),
+        }
+    }
+    pub async fn execute(
+        &self,
+        client: &reqwest::Client,
+        request: reqwest::Request,
+    ) -> anyhow::Result<reqwest::Response> {
+        match &self.routed_client {
+            // Bound caller future sizes across nested registry authentication and VM preparation.
+            Some(route) => Box::pin(route.execute(request)).await,
+            None => client
+                .execute(request)
+                .await
+                .map_err(|_| anyhow::anyhow!("resource connection failed")),
+        }
+    }
+
+    pub async fn ensure_authorized(&self) -> anyhow::Result<()> {
+        if let Some(client) = &self.routed_client {
+            client.ensure_authorized().await?;
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> anyhow::Result<()> {
         match &self.credentials {
             RegistryCredentials::Anonymous => {}

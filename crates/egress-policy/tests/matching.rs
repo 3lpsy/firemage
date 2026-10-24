@@ -4,6 +4,13 @@ use firemage_egress_policy::{
 
 fn rule(host: &str, action: RuleAction) -> HttpRule {
     HttpRule {
+        resolved: None,
+        connection: None,
+        client_identity: None,
+        clients: Vec::new(),
+        rewrite_host: None,
+        websocket: None,
+        upstream: None,
         action,
         headers: Default::default(),
         signing: None,
@@ -43,24 +50,53 @@ fn deny_rules_override_allow_rules_and_unmatched_hosts_are_denied() {
     let mut denied = rule("api.github.com", RuleAction::Deny);
     denied.methods = vec!["P*".into()];
     let proxy = proxy(vec![rule("*.github.com", RuleAction::Allow), denied]);
-    let decide =
-        |host: &str, method: &str| proxy.decide(HttpScheme::Https, host, 443, method, "/repos");
+    let decide = |host: &str, method: &str| {
+        proxy.decide(HttpScheme::Https, host, 443, method, "/repos", None)
+    };
     assert_eq!(decide("raw.github.com", "GET"), Decision::Allow(0));
     assert_eq!(decide("api.github.com", "GET"), Decision::Allow(0));
     assert_eq!(decide("api.github.com", "POST"), Decision::Deny(Some(1)));
     assert_eq!(decide("notgithub.com", "GET"), Decision::Deny(None));
     // A default port follows the request scheme; HTTP on 80 passes, 8080 does not.
     assert_eq!(
-        proxy.decide(HttpScheme::Http, "x.github.com", 80, "GET", "/"),
+        proxy.decide(HttpScheme::Http, "x.github.com", 80, "GET", "/", None),
         Decision::Allow(0)
     );
     assert_eq!(
-        proxy.decide(HttpScheme::Http, "x.github.com", 8080, "GET", "/"),
+        proxy.decide(HttpScheme::Http, "x.github.com", 8080, "GET", "/", None),
         Decision::Deny(None)
     );
-    assert!(proxy.is_connect_allowed("api.github.com", 443));
-    assert!(!proxy.is_connect_allowed("api.github.com", 8443));
-    assert!(!proxy.is_connect_allowed("notgithub.com", 443));
+    assert!(proxy.is_connect_allowed("api.github.com", 443, None));
+    assert!(!proxy.is_connect_allowed("api.github.com", 8443, None));
+    assert!(!proxy.is_connect_allowed("notgithub.com", 443, None));
+}
+
+#[test]
+fn numeric_denials_compare_ip_identity_before_wildcard_allow() {
+    let policy = proxy(vec![
+        rule("*", RuleAction::Allow),
+        rule("2001:db8::a", RuleAction::Deny),
+        rule("192.0.2.9", RuleAction::Deny),
+    ]);
+    for host in [
+        "2001:db8::a",
+        "2001:0DB8:0:0:0:0:0:000A",
+        "192.0.2.9",
+        "::ffff:192.0.2.9",
+        "::ffff:c000:209",
+    ] {
+        assert!(
+            matches!(
+                policy.decide(HttpScheme::Https, host, 443, "GET", "/", None),
+                Decision::Deny(Some(_))
+            ),
+            "{host}"
+        );
+    }
+    assert_eq!(
+        policy.decide(HttpScheme::Https, "api.example", 443, "GET", "/", None),
+        Decision::Allow(0)
+    );
 }
 
 #[test]
@@ -70,27 +106,30 @@ fn scheme_and_explicit_port_narrow_a_rule() {
     https_only.port = Some(8443);
     let proxy = proxy(vec![https_only]);
     assert_eq!(
-        proxy.decide(HttpScheme::Https, "example.com", 8443, "GET", "/"),
+        proxy.decide(HttpScheme::Https, "example.com", 8443, "GET", "/", None),
         Decision::Allow(0)
     );
     assert_eq!(
-        proxy.decide(HttpScheme::Https, "example.com", 443, "GET", "/"),
+        proxy.decide(HttpScheme::Https, "example.com", 443, "GET", "/", None),
         Decision::Deny(None)
     );
     assert_eq!(
-        proxy.decide(HttpScheme::Http, "example.com", 8443, "GET", "/"),
+        proxy.decide(HttpScheme::Http, "example.com", 8443, "GET", "/", None),
         Decision::Deny(None)
     );
-    assert!(proxy.is_connect_allowed("example.com", 8443));
+    assert!(proxy.is_connect_allowed("example.com", 8443, None));
     let mut deny_only = rule("example.com", RuleAction::Deny);
     deny_only.scheme = SchemeMatch::Https;
-    assert!(!self::proxy(vec![deny_only]).is_connect_allowed("example.com", 443));
+    assert!(!self::proxy(vec![deny_only]).is_connect_allowed("example.com", 443, None));
 }
 
 #[test]
 fn rule_validation_accepts_patterns_and_rejects_deny_injection() {
     let validate = |rule: HttpRule| {
         EgressPolicy {
+            socks_listener: None,
+            socks: Vec::new(),
+            sources: Vec::new(),
             http: Some(proxy(vec![rule])),
             ..Default::default()
         }

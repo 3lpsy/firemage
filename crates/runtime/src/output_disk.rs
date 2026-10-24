@@ -28,10 +28,23 @@ impl Runtime {
         guest_path: &str,
         destination: &Path,
     ) -> anyhow::Result<()> {
+        let bytes = self.read_output(vm, mode, disk, guest_path).await?;
+        tokio::fs::write(destination, bytes).await?;
+        Ok(())
+    }
+
+    /// Bounded path downloads stay in memory, so caller cancellation leaves no named file.
+    pub(crate) async fn read_output(
+        &self,
+        vm: &str,
+        mode: IsolationMode,
+        disk: &Path,
+        guest_path: &str,
+    ) -> anyhow::Result<Vec<u8>> {
         let _claimed = (mode == IsolationMode::Jailed)
             .then(|| claim_stopped_disk(disk))
             .transpose()?;
-        firemage_assets::extract(disk, guest_path, destination, self.extraction_isolation(vm)).await
+        firemage_assets::extract_bytes(disk, guest_path, self.extraction_isolation(vm)).await
     }
 }
 

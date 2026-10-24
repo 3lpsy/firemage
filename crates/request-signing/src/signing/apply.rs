@@ -4,9 +4,53 @@ use http::HeaderMap;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, time::SystemTime};
 
+/// A referenced secret could not be resolved; the name and cause stay out of the message.
+#[derive(Debug)]
+pub struct CredentialUnavailable;
+
+impl std::fmt::Display for CredentialUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("outbound credential unavailable")
+    }
+}
+
+impl std::error::Error for CredentialUnavailable {}
+
 #[async_trait::async_trait]
 pub trait SecretResolver: Send + Sync {
     async fn resolve(&self, name: &str) -> anyhow::Result<String>;
+
+    async fn resolve_aws(&self, _: &str) -> anyhow::Result<crate::ResolvedAwsSigning> {
+        anyhow::bail!("AWS provider resolution is not authorized here")
+    }
+
+    /// Retained transports use this handle to reauthorize captured dependencies.
+    fn owned_resolver(&self) -> Option<std::sync::Arc<dyn SecretResolver>> {
+        None
+    }
+
+    /// Default adapters provide values for this operation only, without a reusable lease.
+    async fn resolve_batch(&self, names: &[String]) -> anyhow::Result<crate::ResolvedSecrets> {
+        let mut values = BTreeMap::new();
+        for name in names {
+            values.insert(
+                name.clone(),
+                firemage_redact::Secret::new(self.resolve(name).await?),
+            );
+        }
+        Ok(crate::ResolvedSecrets {
+            values,
+            stamp: crate::ResolutionStamp {
+                is_cacheable: false,
+                dependencies: Vec::new(),
+                expires_at: None,
+            },
+        })
+    }
+
+    async fn ensure_current(&self, _: &crate::ResolutionStamp) -> anyhow::Result<()> {
+        anyhow::bail!("this secret resolver does not support reusable dependency leases")
+    }
 }
 pub async fn resolve(
     source: &ValueSource,
@@ -18,7 +62,7 @@ pub async fn resolve(
             let value = resolver
                 .resolve(secret)
                 .await
-                .map_err(|_| anyhow::anyhow!("outbound credential unavailable"))?;
+                .map_err(|_| CredentialUnavailable)?;
             Ok(format!("{prefix}{value}"))
         }
     }
@@ -45,15 +89,72 @@ pub async fn apply(
         "invalid signing URL"
     );
 
+    let mut names: Vec<String> = injections
+        .values()
+        .chain(signing.into_iter().flat_map(|signing| signing.sources()))
+        .filter_map(|source| source.secret_name().map(str::to_owned))
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    let batch = resolver
+        .resolve_batch(&names)
+        .await
+        .map_err(|_| CredentialUnavailable)?;
+    let captured: &dyn SecretResolver = &batch;
     for (name, source) in injections {
-        let value = resolve(source, resolver).await?;
+        let value = resolve(source, captured).await?;
         set_header(headers, name, &value)?;
     }
     if let Some(signing) = signing {
         match signing {
+            SigningConfig::AwsProvider {
+                region,
+                service,
+                provider,
+            } => {
+                let resolved = resolver
+                    .resolve_aws(provider)
+                    .await
+                    .map_err(|_| CredentialUnavailable)?;
+                let session_token = resolved
+                    .session_token
+                    .as_ref()
+                    .map(|_| ValueSource::Secret {
+                        secret: "session-token".into(),
+                        prefix: String::new(),
+                    });
+                let credentials = resolved.into_secrets();
+                let config = SigningConfig::AwsSigv4 {
+                    region: region.clone(),
+                    service: service.clone(),
+                    access_key: ValueSource::Secret {
+                        secret: "access-key".into(),
+                        prefix: String::new(),
+                    },
+                    secret_key: ValueSource::Secret {
+                        secret: "secret-key".into(),
+                        prefix: String::new(),
+                    },
+                    session_token,
+                };
+                super::aws::apply(
+                    &credentials,
+                    &config,
+                    method,
+                    url,
+                    headers,
+                    body,
+                    SystemTime::now(),
+                )
+                .await?;
+                resolver
+                    .ensure_current(&credentials.stamp)
+                    .await
+                    .map_err(|_| CredentialUnavailable)?;
+            }
             SigningConfig::AwsSigv4 { .. } => {
                 super::aws::apply(
-                    resolver,
+                    captured,
                     signing,
                     method,
                     url,
@@ -72,17 +173,16 @@ pub async fn apply(
                     .duration_since(SystemTime::UNIX_EPOCH)?
                     .as_secs()
                     .to_string();
-                let url =
-                    url::Url::parse(url).map_err(|_| anyhow::anyhow!("invalid signing URL"))?;
-                let target = match url.query() {
-                    Some(query) => format!("{}?{query}", url.path()),
-                    None => url.path().to_owned(),
-                };
+                // HTTP preserves query bytes that URL serialization may percent-encode.
+                let uri: http::Uri = url
+                    .parse()
+                    .map_err(|_| anyhow::anyhow!("invalid signing URI"))?;
+                let target = uri.path_and_query().map_or("/", |target| target.as_str());
                 let canonical = format!(
                     "{method}\n{target}\n{timestamp}\n{}",
                     hex::encode(Sha256::digest(body))
                 );
-                let key = resolve(key, resolver).await?;
+                let key = resolve(key, captured).await?;
                 let signature = hmac(key.as_bytes(), canonical.as_bytes());
                 set_header(headers, "x-firemage-date", &timestamp)?;
                 set_header(
@@ -93,30 +193,13 @@ pub async fn apply(
             }
         }
     }
+    if !batch.stamp.dependencies.is_empty() {
+        resolver
+            .ensure_current(&batch.stamp)
+            .await
+            .map_err(|_| CredentialUnavailable)?;
+    }
     Ok(())
-}
-/// Every header name `apply` writes for `signing`; injected header names come from the
-/// caller's map. Monitoring redacts these in captured requests before injection runs.
-pub fn written_headers(signing: Option<&SigningConfig>) -> Vec<http::header::HeaderName> {
-    let names: &[&str] = match signing {
-        Some(SigningConfig::AwsSigv4 { .. }) => &[
-            "authorization",
-            "x-amz-date",
-            "x-amz-security-token",
-            "x-amz-content-sha256",
-        ],
-        Some(SigningConfig::HmacSha256 { header, .. }) => {
-            return ["x-firemage-date", header.as_str()]
-                .into_iter()
-                .filter_map(|name| http::header::HeaderName::from_bytes(name.as_bytes()).ok())
-                .collect();
-        }
-        None => &[],
-    };
-    names
-        .iter()
-        .filter_map(|name| http::header::HeaderName::from_bytes(name.as_bytes()).ok())
-        .collect()
 }
 pub(super) fn hmac(key: &[u8], value: &[u8]) -> Vec<u8> {
     let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts any key size");

@@ -2,7 +2,7 @@
 use super::{RawSocket, afpacket::is_recv_fatal, parse_ethernet};
 use crate::{
     event::{marker, now_ms, now_us},
-    limits::{READ_BUFFER, SAMPLE_PPS},
+    limits::SAMPLE_PPS,
     sampling::Sampler,
     session::{Context, lock},
     sockopt::is_timeout,
@@ -15,8 +15,9 @@ use std::{
 
 const TICK: Duration = Duration::from_secs(1);
 
-pub(crate) fn run(socket: RawSocket, ctx: Context) {
-    let mut buf = [0u8; READ_BUFFER];
+/// `buffer` bytes are read per frame; see `limits::read_buffer`.
+pub(crate) fn run(socket: RawSocket, ctx: Context, buffer: usize) {
+    let mut buf = vec![0u8; buffer];
     let mut sampler = Sampler::new(SAMPLE_PPS);
     let mut last_tick = Instant::now();
     while !ctx.shared.stop.load(Ordering::Relaxed) {
@@ -69,7 +70,7 @@ fn handle(ctx: &Context, sampler: &mut Sampler, buf: &[u8], wire_len: usize, out
     let events = {
         let mut table = lock(&ctx.table);
         table.observe(&packet, captured, !outgoing, now, decision.ratio);
-        table.take_events()
+        ctx.take_events(&mut table)
     };
     ctx.emit_all(events);
 }
@@ -83,7 +84,7 @@ fn tick(ctx: &Context, socket: &RawSocket) {
     let events = {
         let mut table = lock(&ctx.table);
         table.expire(now_ms());
-        table.take_events()
+        ctx.take_events(&mut table)
     };
     ctx.emit_all(events);
     ctx.flush_pcap();

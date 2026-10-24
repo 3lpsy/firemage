@@ -1,10 +1,11 @@
-use firemage_guest_protocol::{ClientMessage, MAX_FRAME_BYTES, ServerMessage, write_frame};
+use firemage_guest_protocol::{ClientMessage, MAX_FRAME_BYTES};
 use std::{
     fs::File,
     io::{self, Read, Write},
     os::fd::AsRawFd,
 };
 
+/// Bound on queued input per session, and the ephemeral output ring.
 pub const MAX_PENDING: usize = 262_144;
 
 pub fn nonblocking(file: &File) -> io::Result<()> {
@@ -14,13 +15,6 @@ pub fn nonblocking(file: &File) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
-}
-
-pub fn enqueue(pending: &mut Vec<u8>, message: &ServerMessage) -> io::Result<()> {
-    if pending.len() > MAX_PENDING {
-        return Err(io::Error::other("terminal client is too slow"));
-    }
-    write_frame(pending, message)
 }
 
 pub fn flush(file: &mut File, pending: &mut Vec<u8>) -> io::Result<()> {

@@ -10,7 +10,7 @@ pub fn ensure_trusted_path(path: &Path) -> anyhow::Result<PathBuf> {
         let meta = std::fs::metadata(parent)?;
         anyhow::ensure!(
             meta.uid() == 0 && meta.permissions().mode() & 0o022 == 0,
-            "jailer paths must be root-owned and not group/world writable: {}",
+            "trusted paths must be root-owned and not group/world writable: {}",
             parent.display()
         );
     }
@@ -34,11 +34,14 @@ pub fn executable(path: &Path) -> anyhow::Result<PathBuf> {
     Ok(path)
 }
 pub(crate) fn own(path: &Path, uid: u32, mode: u32) -> anyhow::Result<()> {
+    own_as(path, uid, uid, mode)
+}
+pub(crate) fn own_as(path: &Path, uid: u32, gid: u32, mode: u32) -> anyhow::Result<()> {
     anyhow::ensure!(
         !std::fs::symlink_metadata(path)?.file_type().is_symlink(),
         "refusing symlink in jail"
     );
-    std::os::unix::fs::chown(path, Some(uid), Some(uid))?;
+    std::os::unix::fs::chown(path, Some(uid), Some(gid))?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
     Ok(())
 }

@@ -1,7 +1,5 @@
 use super::ManifestDocument;
-use crate::{
-    FileAssetUpload, VmKind, ensure_asset_alias, ensure_guest_path, ensure_kernel_name, ensure_name,
-};
+use crate::{VmKind, ensure_asset_alias, ensure_guest_path, ensure_kernel_name, ensure_name};
 use std::collections::BTreeSet;
 
 /// Entries per section; VM documents are capped at 1 MiB each like a config import.
@@ -69,6 +67,15 @@ impl ManifestDocument {
     /// Secret names referenced by proxies, policies and VM specs.
     pub fn secret_references(&self) -> anyhow::Result<BTreeSet<String>> {
         let mut names = BTreeSet::new();
+        for asset in &self.assets {
+            names.extend(asset.auth.secret_names());
+        }
+        for map in &self.service_maps {
+            names.extend(map.secret_names().into_iter().map(str::to_owned));
+        }
+        for provider in &self.credential_providers {
+            secret_references(&serde_json::to_value(provider)?, &mut names);
+        }
         for proxy in &self.upstream_proxies {
             secret_references(&serde_json::to_value(proxy)?, &mut names);
         }
@@ -89,9 +96,16 @@ impl ManifestDocument {
             self.version
         );
         for (section, count) in [
+            ("identities", self.identities.len()),
+            ("server_trust", self.server_trust.len()),
+            ("identity_bindings", self.identity_bindings.len()),
+            ("service_maps", self.service_maps.len()),
+            ("mounts", self.mounts.len()),
+            ("credential_providers", self.credential_providers.len()),
             ("kernels", self.kernels.len()),
             ("assets", self.assets.len()),
             ("secrets", self.secrets.len()),
+            ("secret_sources", self.secret_sources.len()),
             ("networks", self.networks.len()),
             ("upstream_proxies", self.upstream_proxies.len()),
             ("egress", self.egress.len()),
@@ -99,7 +113,34 @@ impl ManifestDocument {
         ] {
             ensure_entries(section, count)?;
         }
+        self.ensure_credentials()?;
+        self.credential_bootstrap()?;
+        unique(
+            "service map alias",
+            self.service_maps.iter().map(|m| m.alias.as_str()),
+        )?;
+        for map in &self.service_maps {
+            map.ensure_valid().map_err(anyhow::Error::msg)?;
+        }
+        unique("mount name", self.mounts.iter().map(|m| m.name.as_str()))?;
+        unique(
+            "credential provider name",
+            self.credential_providers.iter().map(|m| m.name.as_str()),
+        )?;
+        for mount in &self.mounts {
+            mount.ensure_valid().map_err(anyhow::Error::msg)?;
+        }
+        for provider in &self.credential_providers {
+            provider.validate()?;
+        }
         for kernel in &self.kernels {
+            if let Some(connection) = &kernel.connection {
+                connection.validate()?;
+                anyhow::ensure!(
+                    kernel.url.is_some(),
+                    "kernel connection requires a remote source"
+                );
+            }
             ensure_kernel_name(&kernel.name)?;
             ensure_asset_alias(&kernel.alias)?;
             ensure_import_source(
@@ -109,26 +150,7 @@ impl ManifestDocument {
             )?;
         }
         for asset in &self.assets {
-            match &asset.filename {
-                Some(filename) => FileAssetUpload {
-                    alias: asset.alias.clone(),
-                    filename: filename.clone(),
-                }
-                .validate()?,
-                None => {
-                    ensure_asset_alias(&asset.alias)?;
-                    anyhow::ensure!(
-                        asset.url.is_none(),
-                        "asset {}: url needs a filename",
-                        asset.alias
-                    );
-                }
-            }
-            ensure_import_source(
-                &format!("asset {}", asset.alias),
-                asset.url.as_deref(),
-                asset.sha256.as_deref(),
-            )?;
+            asset.validate()?;
         }
         for name in &self.secrets {
             ensure_name(name)?;
@@ -141,13 +163,9 @@ impl ManifestDocument {
         }
         for policy in &self.egress {
             ensure_asset_alias(&policy.alias)?;
-            policy.policy.validate()?;
-            anyhow::ensure!(
-                policy.policy.upstream.is_none(),
-                "egress {}: select an upstream proxy by alias, not inline",
-                policy.alias
-            );
-            if let Some(alias) = &policy.upstream_proxy {
+            self.ensure_policy_credentials(&policy.policy)?;
+            policy.policy.ensure_no_inline_upstreams()?;
+            for alias in policy.policy.proxy_references() {
                 ensure_asset_alias(alias)?;
             }
         }
@@ -171,6 +189,7 @@ impl ManifestDocument {
             "VM name",
             self.vms.iter().map(|vm| vm.config.vm.name.as_str()),
         )?;
+        let mut service_bindings = BTreeSet::new();
         for vm in &self.vms {
             let doc = &vm.config;
             let name = &doc.vm.name;
@@ -178,19 +197,68 @@ impl ManifestDocument {
                 serde_json::to_vec(doc)?.len() <= VM_MAX_BYTES,
                 "VM {name} exceeds 1 MiB"
             );
+            for service in &doc.services {
+                service.ensure_valid()?;
+                let map = self
+                    .service_maps
+                    .iter()
+                    .find(|map| map.alias == service.name)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "VM {name} references unknown service map {:?}",
+                            service.name
+                        )
+                    })?;
+                anyhow::ensure!(
+                    map.routes.iter().any(|route| route.name == service.route),
+                    "VM {name} references unknown service route {:?}",
+                    service.route
+                );
+                anyhow::ensure!(
+                    service_bindings.insert((&service.name, &service.route)),
+                    "service route can target only one VM"
+                );
+            }
             doc.ensure_portable(allow_local)?;
-            doc.vm.validate()?;
+            // Portable aliases have no catalog IDs until apply; preserve their attachment
+            // shape for structural validation, including SOCKS and run overrides.
+            let mut spec = doc.vm.clone();
+            if doc.userdata_alias.is_some() {
+                spec.userdata_asset = Some("00000000-0000-4000-8000-000000000000".into());
+            }
+            spec.attachments = doc
+                .attachments
+                .iter()
+                .enumerate()
+                .map(|(index, attachment)| {
+                    attachment.resolve(format!("00000000-0000-4000-8000-{index:012x}"))
+                })
+                .collect();
+            spec.egress_policies = (0..doc.egress_policy_aliases.len())
+                .map(|index| format!("00000000-0000-4000-8000-{index:012x}"))
+                .collect::<Vec<_>>()
+                .into();
+            spec.validate()?;
             if let Some(alias) = &doc.kernel_alias {
                 anyhow::ensure!(
                     kernel_aliases.contains(alias.as_str()),
                     "VM {name} references unknown kernel alias {alias:?}"
                 );
             }
-            for attachment in &doc.attachments {
+            let aliases = doc.attachments.iter().map(|a| &a.alias);
+            for alias in aliases.chain(&doc.userdata_alias) {
                 anyhow::ensure!(
-                    asset_aliases.contains(attachment.alias.as_str()),
-                    "VM {name} references unknown asset alias {:?}",
-                    attachment.alias
+                    asset_aliases.contains(alias.as_str()),
+                    "VM {name} references unknown asset alias {alias:?}"
+                );
+            }
+            if let Some(alias) = &doc.userdata_alias {
+                anyhow::ensure!(
+                    !self
+                        .assets
+                        .iter()
+                        .any(|asset| asset.alias == *alias && asset.git.is_some()),
+                    "Git assets cannot be used as userdata"
                 );
             }
             if let Some(net) = &doc.vm.network {
@@ -200,7 +268,7 @@ impl ManifestDocument {
                     net.network
                 );
             }
-            if let Some(alias) = &doc.egress_policy_alias {
+            for alias in doc.egress_policy_aliases.iter() {
                 anyhow::ensure!(
                     policies.contains(alias.as_str()),
                     "VM {name} references unknown egress policy {alias:?}"
@@ -211,7 +279,7 @@ impl ManifestDocument {
                 "VM {name}: run overrides require kind = \"job\""
             );
             if let Some(overrides) = &vm.overrides {
-                overrides.apply(&doc.vm)?;
+                overrides.apply(&spec)?;
             }
             anyhow::ensure!(
                 vm.outputs.len() <= MANIFEST_MAX_OUTPUTS,

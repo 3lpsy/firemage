@@ -64,9 +64,11 @@ test("oversized text cancels the response stream", async () => {
 });
 
 test("clipboard denial is reported and never claimed as success", async () => {
-  navigator.clipboard.writeText = async () => { throw new Error("Permission denied"); };
-  assert.equal(await copyContent("text", "value"), "Permission denied");
-  assert.equal(copied, undefined);
+  for (const [rejection, expected] of [[new Error("Permission denied"), "Permission denied"], [undefined, "Copy failed"]]) {
+    navigator.clipboard.writeText = async () => { throw rejection; };
+    assert.equal(await copyContent("text", "value"), expected);
+    assert.equal(copied, undefined);
+  }
 });
 
 test("starts file clipboard write before file loading resolves", async () => {
@@ -80,4 +82,68 @@ test("starts file clipboard write before file loading resolves", async () => {
   begin(new Response("loaded"));
   assert.equal(await result, "");
   assert.equal(copied, "loaded");
+});
+
+const { terminalText, bindTerminalCopy, observeTerminalCopy } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+
+function terminalFixture(selection = "") {
+  const rows = [
+    { text: "long  ", wrapped: false },
+    { text: "line", wrapped: true },
+    { text: "next", wrapped: false },
+    { text: "", wrapped: false },
+  ];
+  return {
+    selection, listeners: {},
+    getSelection() { return this.selection; },
+    buffer: { active: { length: rows.length, getLine(index) {
+      const row = rows[index];
+      return row && { isWrapped: row.wrapped, translateToString(trim) {
+        return trim ? row.text.trimEnd() : row.text;
+      } };
+    } } },
+    onSelectionChange(callback) { this.listeners.selection = callback; return { dispose() {} }; },
+    onWriteParsed(callback) { this.listeners.parsed = callback; return { dispose() {} }; },
+    attachCustomKeyEventHandler(callback) { this.key = callback; },
+  };
+}
+
+test("terminal selection is exact, including whitespace; fallback joins wrapped rows", () => {
+  for (const selection of ["selected\ntext  ", "   "]) {
+    assert.equal(terminalText(terminalFixture(selection)), selection);
+  }
+  assert.equal(terminalText(terminalFixture()), "long  line\nnext");
+});
+
+test("terminal binding updates labels, reports keyboard denial and disposes listeners", async () => {
+  globalThis.CustomEvent = class extends Event { constructor(type, { detail }) { super(type); this.detail = detail; } };
+  const container = new EventTarget();
+  container.id = "shell";
+  globalThis.document = new EventTarget();
+  document.getElementById = id => id === container.id ? container : null;
+  const terminal = terminalFixture();
+  const events = [];
+  const stop = observeTerminalCopy("shell", (kind, value) => events.push([kind, value]));
+  const binding = bindTerminalCopy(terminal, container);
+  assert.deepEqual(events.at(-1), ["label", "Copy output"]);
+  terminal.selection = "  ";
+  terminal.listeners.selection();
+  assert.deepEqual(events.at(-1), ["label", "Copy selection"]);
+  navigator.clipboard.writeText = async () => { throw new Error("Permission denied"); };
+  const key = { type: "keydown", ctrlKey: true, shiftKey: true, key: "C", preventDefault() { this.prevented = true; } };
+  assert.equal(terminal.key(key), false);
+  assert.equal(key.prevented, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events.at(-1), ["feedback", "Permission denied"]);
+  assert.equal(terminal.key({ ...key, shiftKey: false }), true);
+  assert.equal(terminal.key({ ...key, altKey: true }), true);
+  assert.equal(terminal.key({ ...key, metaKey: true }), true);
+  terminal.selection = "";
+  assert.equal(terminal.key(key), true);
+  binding.dispose();
+  assert.equal(await copyContent("terminal", "shell"), "TTY stream is not ready");
+  const count = events.length;
+  terminal.listeners.selection();
+  assert.equal(events.length, count);
+  stop();
 });

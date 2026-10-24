@@ -30,11 +30,28 @@ impl Resolved {
     /// become names, VM documents carry their outputs and overrides. No filesystem access.
     pub fn document(&self) -> ManifestDocument {
         ManifestDocument {
+            secret_sources: self
+                .secrets
+                .iter()
+                .filter_map(|secret| {
+                    secret
+                        .source
+                        .as_ref()
+                        .map(|source| (secret.name.clone(), source.clone()))
+                })
+                .collect(),
+            identities: self.identities.clone(),
+            server_trust: self.server_trust.clone(),
+            identity_bindings: self.identity_bindings.clone(),
+            service_maps: self.service_maps.clone(),
+            mounts: self.mounts.clone(),
+            credential_providers: self.credential_providers.clone(),
             version: 1,
             kernels: self
                 .kernels
                 .iter()
                 .map(|kernel| ManifestKernel {
+                    connection: kernel.connection.clone(),
                     name: kernel.name.clone(),
                     alias: kernel.alias.clone(),
                     url: kernel.url.clone(),
@@ -45,8 +62,11 @@ impl Resolved {
                 .assets
                 .iter()
                 .map(|asset| ManifestAsset {
+                    auth: asset.auth.clone(),
+                    git: asset.git.clone(),
+                    connection: asset.connection.clone(),
                     alias: asset.alias.clone(),
-                    filename: Some(asset.filename.clone()),
+                    filename: (!asset.filename.is_empty()).then(|| asset.filename.clone()),
                     url: asset.url.clone(),
                     sha256: asset.sha256.clone(),
                 })
@@ -65,6 +85,10 @@ impl Resolved {
                 })
                 .collect(),
         }
+    }
+    /// `document` as TOML, for `manifest validate --print`.
+    pub fn document_toml(&self) -> anyhow::Result<String> {
+        Ok(toml::to_string_pretty(&self.document())?)
     }
     /// The document plus every `file =` kernel and asset resolved to a host path.
     pub fn plan(&self) -> anyhow::Result<Plan> {

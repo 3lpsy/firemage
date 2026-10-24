@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use firemage_webui_component_controls::{Field, Modal, Notice};
+use firemage_webui_component_controls::{AliasHint, Field, Modal, Notice};
 use firemage_webui_provider_api::{encode, request, text};
 use firemage_webui_provider_auth::use_auth;
 use serde_json::{Value, json};
@@ -52,7 +52,7 @@ pub fn Save(
                 if busy() || !auth.is_admin() { return; }
                 let Some(vm) = chosen.clone() else { return; };
                 let alias = alias();
-                if let Err(message) = firemage_wire::ensure_asset_alias(&alias) { error.set(message.to_string()); return; }
+                if let Err(message) = firemage_wire::ensure_alias("snapshot alias", &alias) { error.set(message.to_string()); return; }
                 busy.set(true); error.set(String::new());
                 spawn(async move {
                     match request("POST", &format!("/v1/vms/{}/snapshots", encode(&text(&vm, "id"))), Some(json!({"alias":alias})), &auth.csrf()).await {
@@ -68,6 +68,7 @@ pub fn Save(
                     datalist { id: "snapshot-save-vms", for vm in &choices { option { value: crate::model::vm_choice(vm), r#"{text(vm, "owner_id")}"# } } }
                 }
                 Field { id: "snapshot-save-alias", label: "Alias", value: alias, required: true, disabled: busy(), placeholder: "review-checkpoint" }
+                AliasHint { kind: "snapshot alias", value: alias() }
                 if let Some(Err(message)) = rows.read().as_ref() { Notice { message: message.clone() } }
                 if choices.is_empty() && rows.read().is_some() { p { class: "muted small", "Pause a jailed VM before saving a snapshot." } }
                 p { class: "muted small", "Saves guest state, memory and disks. The VM stays paused." }

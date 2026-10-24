@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+firemage-asset-install = { path = "../asset-install" }
+firemage-outbound = { path = "../outbound" }
 anyhow.workspace = true
 libc = "0.2"
 tokio.workspace = true
@@ -12,9 +14,13 @@ reqwest.workspace = true
 sha2.workspace = true
 hex.workspace = true
 serde_json.workspace = true
+firemage-redact = { path = "../redact" }
 firemage-wire = { path = "../wire" }
 firemage-oci = { path = "../oci" }
 base64 = "0.22"
 
 [dev-dependencies]
 tempfile.workspace = true
+axum.workspace = true
+rcgen = "0.14"
+tokio-rustls.workspace = true

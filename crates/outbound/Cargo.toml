@@ -1,0 +1,34 @@
+[package]
+name = "firemage-outbound"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ipnet.workspace = true
+firemage-socks-protocol = { path = "../socks-protocol" }
+firemage-outbound-types = { path = "../outbound-types" }
+tokio.workspace = true
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+base64 = "0.22"
+webpki-roots = "1"
+rustls-native-certs = "0.8.4"
+tokio-rustls.workspace = true
+futures-util = "0.3"
+nix = { version = "0.29", features = ["net"] }
+
+anyhow.workspace = true
+async-trait = "0.1"
+reqwest = { workspace = true, features = ["socks"] }
+url.workspace = true
+firemage-egress-policy = { path = "../egress-policy" }
+firemage-network-types = { path = "../network-types" }
+firemage-request-signing = { path = "../request-signing" }
+
+[dev-dependencies]
+tokio.workspace = true
+rcgen = "0.13"
+tempfile.workspace = true

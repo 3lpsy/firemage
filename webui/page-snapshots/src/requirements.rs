@@ -19,14 +19,18 @@ pub fn Requirements(snapshot: Value) -> Element {
                 dt { "Memory" } dd { r#"{snapshot["memory_mib"]} MiB"# }
                 dt { "Saved network" } dd { if network.is_null() { "None" } else { r#"{snapshot["network_definition"]["name"].as_str().unwrap_or_else(|| network["network"].as_str().unwrap_or_default())}"# } }
                 if !definition.is_null() {
-                    dt { "Subnet" } dd { class: "mono", r#"{text(definition, "subnet")}"# }
-                    dt { "Gateway" } dd { class: "mono", r#"{text(definition, "gateway")}"# }
+                    for (key, label) in [("subnet", "IPv4 subnet"), ("subnet6", "IPv6 subnet"), ("gateway", "IPv4 gateway"), ("gateway6", "IPv6 gateway")] {
+                        if let Some(value) = definition[key].as_str() { dt { "{label}" } dd { class: "mono vm-guest-address", "{value}" } }
+                    }
                     dt { "Network policy" } dd { r#"{text(&definition["policy"], "mode")}"#
                         if let Some(address) = definition["policy"]["address"].as_str() { " · {address}" }
+                        if let Some(address) = definition["policy"]["address6"].as_str() { " · {address}" }
                     }
                 }
                 if !network.is_null() {
-                    dt { "Guest IPv4" } dd { class: "mono", r#"{text(network, "address")}"# }
+                    for (key, label) in [("address", "Guest IPv4"), ("address6", "Guest IPv6")] {
+                        if let Some(value) = network[key].as_str() { dt { "{label}" } dd { class: "mono vm-guest-address", "{value}" } }
+                    }
                     dt { "Guest MAC" } dd { class: "mono", r#"{text(network, "mac")}"# }
                 }
                 dt { "Initrd" } dd { if requirements["initrd"] == true { "Required" } else { "None" } }

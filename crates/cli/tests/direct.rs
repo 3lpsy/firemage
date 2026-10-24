@@ -1,4 +1,4 @@
-//! End-to-end `direct` flow against the stub VMM that exits on `InstanceStart`.
+//! Direct catalog and failed-run lifecycle with a VMM that exits before guest control.
 //! Needs `mkfs.ext4` (seed disk). Output collection needs `debugfs` and is skipped without it.
 use std::{path::Path, process::Command};
 
@@ -107,8 +107,21 @@ fn direct_init_apply_run_twice_and_dispose() {
     let mut forced = init.clone();
     forced.push("--force");
     ok(&forced);
-    let check = direct(&["check"]);
-    ok(&check.iter().map(String::as_str).collect::<Vec<_>>());
+    // Doctor reads the directory without its lock and always prints JSON; host rows vary.
+    let doctor = direct(&["doctor", "--json"]);
+    let output = firemage(&doctor.iter().map(String::as_str).collect::<Vec<_>>());
+    assert!(matches!(output.status.code(), Some(0 | 1)), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let row = |id: &str| {
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| check["id"] == id)
+            .unwrap()["status"]
+            .clone()
+    };
+    assert_eq!((row("config"), row("listen")), ("ok".into(), "skip".into()));
 
     // Build the manifest with the CLI.
     let workspace = root.path().join("m");
@@ -132,8 +145,9 @@ mode = 420
 [vm]
 name = "job"
 kind = "job"
+guest_agent = true
 security = { mode = "trusted" }
-rootfs = { kind = "oci", image = "example.invalid/runner:stable", size_mib = 128 }
+rootfs = { kind = "oci", image = "example.invalid/runner:stable", size_mib = 128, connection = { route = { mode = "direct" } } }
 "#,
     )
     .unwrap();
@@ -243,7 +257,10 @@ rootfs = { kind = "oci", image = "example.invalid/runner:stable", size_mib = 128
         std::fs::write(vm_dir.join("rootfs.ext4"), b"root disk").unwrap();
     }
 
-    // Two back-to-back Job runs: distinct run ids, run dirs and (with debugfs) output dirs.
+    // The fake prepared disk advertises managed init so the boot reaches guest control.
+    std::fs::write(vm_dir.join("oci-init-version"), b"5\n").unwrap();
+
+    // Early VMM death fails boot; both attempts retain distinct run records and disks.
     let mut start = direct(&["vm", "start", &id]);
     if has_debugfs {
         start.extend([
@@ -252,8 +269,11 @@ rootfs = { kind = "oci", image = "example.invalid/runner:stable", size_mib = 128
         ]);
     }
     let (status, stderr) = code(&start.iter().map(String::as_str).collect::<Vec<_>>());
-    assert_eq!(status, 255, "{stderr}");
-    assert!(stderr.contains("guest wrote no exit code"), "{stderr}");
+    assert_eq!(status, 1, "{stderr}");
+    assert!(
+        stderr.contains("guest process exited before mount control became ready"),
+        "{stderr}"
+    );
     let runs = json(
         &direct(&["vm", "run", "list", &id])
             .iter()
@@ -264,7 +284,11 @@ rootfs = { kind = "oci", image = "example.invalid/runner:stable", size_mib = 128
     let mut second = start.clone();
     second.extend(["--env".to_owned(), "X=1".to_owned()]);
     let (status, stderr) = code(&second.iter().map(String::as_str).collect::<Vec<_>>());
-    assert_eq!(status, 255, "{stderr}");
+    assert_eq!(status, 1, "{stderr}");
+    assert!(
+        stderr.contains("guest process exited before mount control became ready"),
+        "{stderr}"
+    );
     let runs = json(
         &direct(&["vm", "run", "list", &id])
             .iter()
@@ -273,6 +297,17 @@ rootfs = { kind = "oci", image = "example.invalid/runner:stable", size_mib = 128
     );
     let runs = runs["runs"].as_array().unwrap();
     assert_eq!(runs.len(), 2);
+    for run in runs {
+        assert_eq!(run["state"], "failed", "{run}");
+        assert!(run["finished_at"].is_number(), "{run}");
+        assert!(
+            run["error"]
+                .as_str()
+                .unwrap()
+                .contains("guest process exited before mount control became ready"),
+            "{run}"
+        );
+    }
     assert_eq!(
         (runs[0]["number"].as_u64(), runs[1]["number"].as_u64()),
         (Some(2), Some(1))
@@ -286,7 +321,8 @@ rootfs = { kind = "oci", image = "example.invalid/runner:stable", size_mib = 128
             && run_dir(&runs[1]).join("disk.ext4").is_file()
     );
     if has_debugfs {
-        assert!(data.join("outputs/job/1").is_dir() && data.join("outputs/job/2").is_dir());
+        // Failed startup retains run disks but never collects outputs from an unbooted guest.
+        assert!(!data.join("outputs/job").exists());
     }
     let logs = json(
         &direct(&["vm", "logs", &id, "--run", runs[1]["id"].as_str().unwrap()])

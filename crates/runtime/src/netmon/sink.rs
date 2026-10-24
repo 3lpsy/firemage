@@ -9,6 +9,21 @@ pub(crate) struct RuntimeSink {
     pub captures: Captures,
 }
 impl EgressSink for RuntimeSink {
+    fn websocket(
+        &self,
+        event: ProxyEvent,
+    ) -> std::sync::Arc<dyn firemage_egress_proxy::WebSocketSink> {
+        let capture = self
+            .captures
+            .lock()
+            .expect("captures")
+            .get(&event.vm)
+            .cloned();
+        capture
+            .and_then(|capture| super::websocket::bind(capture, event))
+            .unwrap_or_else(|| std::sync::Arc::new(NoopWebSocket))
+    }
+
     fn emit(&self, event: ProxyEvent) {
         let capture = self
             .captures
@@ -23,12 +38,28 @@ impl EgressSink for RuntimeSink {
 }
 
 /// Maps a proxy outcome onto the stored event shape; the guest is the source of every row.
-pub(crate) fn convert(event: ProxyEvent, guest: std::net::Ipv4Addr) -> NetworkEvent {
+pub(crate) fn convert(event: ProxyEvent, guest: std::net::IpAddr) -> NetworkEvent {
+    let proto = match &event.kind {
+        ProxyKind::Socks {
+            transport: firemage_wire::SocksTransport::Udp,
+        } => "udp",
+        _ => "tcp",
+    };
     let (kind, detail) = match &event.kind {
+        ProxyKind::Socks { transport } => (
+            NetworkEventKind::Tunnel,
+            Some(json!({"protocol":"socks5","transport":transport,"route":event.detail})),
+        ),
         ProxyKind::Http | ProxyKind::Connect => (NetworkEventKind::Http, event.detail.clone()),
+        ProxyKind::UnixTunnel { name, grant } => (
+            NetworkEventKind::Tunnel,
+            Some(json!({"name": name, "target": format!("unix:{grant}")})),
+        ),
         ProxyKind::Tunnel { name, target } => (
             NetworkEventKind::Tunnel,
-            Some(json!({"name": name, "target": format!("{}:{}", target.0, target.1)})),
+            Some(
+                json!({"name": name, "target": if target.0.contains(':') { format!("[{}]:{}", target.0, target.1) } else { format!("{}:{}", target.0, target.1) }}),
+            ),
         ),
     };
     NetworkEvent {
@@ -36,8 +67,8 @@ pub(crate) fn convert(event: ProxyEvent, guest: std::net::Ipv4Addr) -> NetworkEv
         at: event.at_ms,
         run: None,
         kind,
-        proto: Some("tcp".into()),
-        src: Some(guest.into()),
+        proto: Some(proto.into()),
+        src: Some(event.guest.unwrap_or(guest)),
         src_port: None,
         dst: None,
         dst_port: event.port,
@@ -54,4 +85,9 @@ pub(crate) fn convert(event: ProxyEvent, guest: std::net::Ipv4Addr) -> NetworkEv
         headers: event.headers,
         detail,
     }
+}
+
+struct NoopWebSocket;
+impl firemage_egress_proxy::WebSocketSink for NoopWebSocket {
+    fn update(&self, _: ProxyEvent) {}
 }

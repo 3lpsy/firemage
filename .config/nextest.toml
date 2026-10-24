@@ -1,5 +1,31 @@
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 2 }
 
+# Browser journeys drive many pages each; give them headroom on loaded runners.
+[[profile.default.overrides]]
+filter = "package(firemage-webui-e2e)"
+slow-timeout = { period = "60s", terminate-after = 4 }
+
+# The 50k journal test needs the runner's full I/O budget.
+[[profile.default.overrides]]
+filter = "package(firemage-mount-sync) & test(=fifty_thousand_entries_with_two_attachments_persist)"
+threads-required = "num-test-threads"
+slow-timeout = { period = "60s", terminate-after = 10 }
+
+# Reserve I/O for the concurrent ancestor-swap security check.
+[[profile.default.overrides]]
+filter = "package(firemage-mount-fs) & test(=concurrent_ancestor_swaps_never_follow_outside_symlinks)"
+threads-required = "num-test-threads"
+
+# Stateful command matrices need the I/O budget without competing with timed PTY tests.
+[[profile.default.overrides]]
+filter = "package(firemage-network) & (test(=routing::tests::recovery_tests::pending_admission_retains_gate_and_unreachable_routes_through_every_owned_phase) | test(=routing::tests::foreign_route_tests::ipv4_foreign_references_survive_suspend_remove_and_recovery) | test(=routing::tests::foreign_route_tests::ipv6_foreign_references_survive_suspend_remove_and_recovery))"
+threads-required = "num-test-threads"
+
+# Executable replacement fixtures copy and fsync the test binary; reserve the I/O budget.
+[[profile.default.overrides]]
+filter = "package(firemage-server) & (test(=update_install::execute::tests::update_failed_exec_restores_original_without_touching_schema) | test(=update_install::execute::tests::update_reexec_retains_data_lock_argv_environment_and_completion_journal))"
+threads-required = "num-test-threads"
+
 [profile.ci.junit]
 path = "junit.xml"

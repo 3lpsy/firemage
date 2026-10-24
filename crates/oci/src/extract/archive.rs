@@ -7,13 +7,15 @@ use std::{
     path::Path,
 };
 
+/// Decompresses `source` into an unnamed file in `spool_dir`, checking the diff ID and every
+/// header before any entry reaches the tree.
 pub(super) fn spool(
-    path: &Path,
+    source: File,
+    spool_dir: &Path,
     media_type: &str,
     expected_diff_id: &str,
     budget: &mut ExtractionBudget,
 ) -> Result<File> {
-    let source = File::open(path)?;
     let mut reader: Box<dyn Read> = match media_type {
         "application/vnd.oci.image.layer.v1.tar"
         | "application/vnd.docker.image.rootfs.diff.tar" => Box::new(source),
@@ -28,11 +30,8 @@ pub(super) fn spool(
         }
         _ => bail!("unsupported OCI layer media type: {media_type}"),
     };
-    let mut output = tempfile::tempfile_in(
-        path.parent()
-            .context("OCI archive has no parent directory")?,
-    )
-    .context("create private OCI decompression spool")?;
+    let mut output =
+        tempfile::tempfile_in(spool_dir).context("create private OCI decompression spool")?;
     let mut hash = Sha256::new();
     let mut buffer = [0; 64 * 1024];
     loop {

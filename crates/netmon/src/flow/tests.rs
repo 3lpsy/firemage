@@ -58,6 +58,27 @@ fn both_directions_share_one_key() {
 }
 
 #[test]
+fn dual_family_capture_keeps_direction_and_partial_transports_unknown() {
+    let guest6 = "fd70::2".parse().unwrap();
+    let remote6 = "fd70::1".parse().unwrap();
+    let mut table = FlowTable::new_many(vec![GUEST, guest6], true).unwrap();
+    let outgoing = packet(Proto::Tcp, guest6, 41000, remote6, 443, 100);
+    let incoming = packet(Proto::Tcp, remote6, 443, guest6, 41000, 80);
+    table.observe(&outgoing, b"", false, 1000, 1);
+    table.observe(&incoming, b"", true, 1001, 1);
+    let mut fragment = outgoing;
+    fragment.src_port = None;
+    fragment.dst_port = None;
+    table.observe(&fragment, b"", true, 1002, 1);
+    table.flush(2000);
+    let rows = table.take_events();
+    let complete = rows.iter().find(|row| row.src_port == Some(41000)).unwrap();
+    assert_eq!((complete.bytes_out, complete.bytes_in), (100, 80));
+    let partial = rows.iter().find(|row| row.src_port.is_none()).unwrap();
+    assert_eq!(partial.verdict, Verdict::Unknown);
+}
+
+#[test]
 fn bucket_row_sums_bytes_by_direction() {
     let mut table = FlowTable::new(GUEST, true);
     table.observe(&out(443), b"", true, 1_000, 1);
@@ -327,4 +348,135 @@ fn listener_changes_apply_to_later_buckets() {
     table.observe(&tunnel, b"", true, 61_000, 1);
     table.flush(62_000);
     assert_eq!(table.take_events()[0].verdict, Verdict::Proxied);
+}
+
+#[test]
+fn draining_pending_denied_dns_preserves_its_verdict() {
+    for flush in [false, true] {
+        let mut table = FlowTable::new(GUEST, true);
+        let query = packet(Proto::Udp, GUEST, 5353, REMOTE, 53, 80);
+        table.observe_denied(
+            &query,
+            &dns_message(7, 0x0100, "blocked.example", 1, 0),
+            true,
+            59_999,
+        );
+        if flush {
+            table.flush(60_000);
+        } else {
+            table.expire(65_000);
+        }
+        let dns = table
+            .take_events()
+            .into_iter()
+            .find(|event| event.kind == NetworkEventKind::Dns)
+            .unwrap();
+        assert_eq!(dns.verdict, Verdict::Denied);
+    }
+}
+
+#[test]
+fn pending_dns_retains_denial_after_its_flow_is_evicted() {
+    for flush in [false, true] {
+        let mut table = FlowTable::with_capacity(GUEST, true, 1);
+        let query = packet(Proto::Udp, GUEST, 5353, REMOTE, 53, 80);
+        table.observe_denied(
+            &query,
+            &dns_message(7, 0x0100, "blocked.example", 1, 0),
+            true,
+            0,
+        );
+        table.observe(&out(443), b"", true, 1, 1);
+        if flush {
+            table.flush(5_000);
+        } else {
+            table.expire(5_000);
+        }
+        let dns = table
+            .take_events()
+            .into_iter()
+            .find(|event| event.kind == NetworkEventKind::Dns)
+            .unwrap();
+        assert_eq!(dns.verdict, Verdict::Denied);
+    }
+}
+
+#[test]
+fn reused_dns_sockets_keep_emitting_transactions_across_bucket_rollover() {
+    for proto in [Proto::Udp, Proto::Tcp] {
+        let mut table = FlowTable::new(GUEST, true);
+        let query = packet(proto, GUEST, 5353, REMOTE, 53, 80);
+        let answer = packet(proto, REMOTE, 53, GUEST, 5353, 120);
+        for index in 0..8u16 {
+            let at = if index < 4 {
+                i64::from(index) * 100
+            } else {
+                MINUTE + i64::from(index) * 100
+            };
+            let name = format!("query{index}.example.com");
+            let framed = |flags| {
+                let message = dns_message(index, flags, &name, 1, 0);
+                if proto == Proto::Tcp {
+                    let mut bytes = (message.len() as u16).to_be_bytes().to_vec();
+                    bytes.extend(message);
+                    bytes
+                } else {
+                    message
+                }
+            };
+            table.observe(&query, &framed(0x0100), true, at, 1);
+            table.observe(&answer, &framed(0x8180), false, at + 10, 1);
+            let events = table.take_events();
+            let dns: Vec<_> = events
+                .iter()
+                .filter(|event| event.kind == NetworkEventKind::Dns)
+                .collect();
+            assert_eq!(dns.len(), 1, "missing transaction {index} on {proto:?}");
+            assert_eq!(dns[0].host.as_deref(), Some(name.as_str()));
+            assert_eq!(dns[0].duration_ms, Some(10));
+        }
+    }
+}
+
+#[test]
+fn dns_decode_budget_reports_drops_and_resumes_next_second() {
+    let mut table = FlowTable::new(GUEST, true);
+    let query = packet(Proto::Udp, GUEST, 5353, REMOTE, 53, 80);
+    let answer = packet(Proto::Udp, REMOTE, 53, GUEST, 5353, 120);
+    for _ in 0..crate::limits::DNS_DECODE_PPS {
+        table.observe(&query, b"invalid dns", true, 0, 1);
+        assert!(table.take_events().is_empty());
+    }
+    table.observe(
+        &query,
+        &dns_message(1, 0x0100, "example.com", 1, 0),
+        true,
+        1,
+        1,
+    );
+    assert_eq!(table.take_dropped(), 1);
+    assert_eq!(table.take_dropped(), 0);
+    table.observe(
+        &query,
+        &dns_message(1, 0x0100, "example.com", 1, 0),
+        true,
+        1000,
+        1,
+    );
+    table.observe(
+        &answer,
+        &dns_message(1, 0x8180, "example.com", 1, 1),
+        false,
+        1010,
+        1,
+    );
+    assert_eq!(
+        table
+            .take_events()
+            .iter()
+            .filter(|event| event.kind == NetworkEventKind::Dns)
+            .count(),
+        1
+    );
+    assert_eq!(table.take_dropped(), 0);
 }

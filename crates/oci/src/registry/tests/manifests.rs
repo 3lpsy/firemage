@@ -33,14 +33,13 @@ async fn selects_host_platform_and_verifies_the_index_and_manifest() {
             ),
     )
     .await;
-    let mut registry = server.registry(&index_digest, RegistryCredentials::Anonymous);
-    assert!(registry.manifest().await.unwrap().layers().is_empty());
+    let (_cache, mut pull) = server.pull(&format!("@{index_digest}"));
+    assert!(pull.manifest().await.unwrap().layers().is_empty());
     let corrupt =
         Server::start(Router::new().fallback(get(|| async { b"corrupt".as_slice() }))).await;
-    let mut registry = corrupt.registry(&index_digest, RegistryCredentials::Anonymous);
+    let (_cache, mut pull) = corrupt.pull(&format!("@{index_digest}"));
     assert!(
-        registry
-            .manifest()
+        pull.manifest()
             .await
             .unwrap_err()
             .to_string()
@@ -73,15 +72,11 @@ async fn blob_hash_and_declared_size_are_checked() {
     let server =
         Server::start(Router::new().fallback(get(|| async { (StatusCode::OK, "wrong") }))).await;
     let mut registry = server.registry(&digest(b"right"), RegistryCredentials::Anonymous);
-    let descriptor = serde_json::from_value(json!({"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":digest(b"right"),"size":5})).unwrap();
-    assert!(
-        registry
-            .blob_bytes(&descriptor, 1024)
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("digest mismatch")
-    );
+    let blob = super::super::download::Kind::Blob;
+    for (size, error) in [(5, "digest mismatch"), (6, "size mismatch")] {
+        let result = registry.fetch(blob, &digest(b"right"), Some(size)).await;
+        assert!(result.unwrap_err().to_string().contains(error));
+    }
 }
 
 #[tokio::test]

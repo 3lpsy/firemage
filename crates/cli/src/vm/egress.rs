@@ -4,7 +4,11 @@ use firemage_wire::{AssignEgressPolicy, EgressStatus, Vm};
 #[derive(clap::Subcommand)]
 pub enum Command {
     /// Bind a catalog policy by alias or id; a running VM switches routes in place.
-    Assign { id: String, policy: String },
+    Assign {
+        id: String,
+        #[arg(required = true, num_args = 1..)]
+        policies: Vec<String>,
+    },
     /// Remove the policy binding.
     Clear { id: String },
     /// Inspect effective proxy and tunnel routes.
@@ -13,17 +17,20 @@ pub enum Command {
 
 pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
     match command {
-        Command::Assign { id, policy } => {
-            let policy_id = crate::resolve::policy(backend, &policy).await?;
+        Command::Assign { id, policies } => {
+            let mut policy_ids = Vec::new();
+            for policy in policies {
+                policy_ids.push(crate::resolve::policy(backend, &policy).await?);
+            }
             crate::print(
                 &backend
-                    .assign_egress_policy(&crate::resolve::vm(backend, &id).await?, Some(policy_id))
+                    .assign_egress_policies(&crate::resolve::vm(backend, &id).await?, policy_ids)
                     .await?,
             )
         }
         Command::Clear { id } => crate::print(
             &backend
-                .assign_egress_policy(&crate::resolve::vm(backend, &id).await?, None)
+                .assign_egress_policies(&crate::resolve::vm(backend, &id).await?, Vec::new())
                 .await?,
         ),
         Command::Status { id } => crate::print(
@@ -41,10 +48,10 @@ impl Backend {
             Self::Direct(direct) => direct.runtime().egress_status(&direct.owner, id).await,
         }
     }
-    pub async fn assign_egress_policy(
+    pub async fn assign_egress_policies(
         &self,
         id: &str,
-        policy_id: Option<String>,
+        policy_ids: Vec<String>,
     ) -> anyhow::Result<Vm> {
         match self {
             Self::Remote(client) => {
@@ -52,14 +59,16 @@ impl Backend {
                     .request(
                         "PUT",
                         &format!("/v1/vms/{id}/egress-policy"),
-                        Some(&AssignEgressPolicy { policy_id }),
+                        Some(&AssignEgressPolicy {
+                            policy_ids: policy_ids.into(),
+                        }),
                     )
                     .await
             }
             Self::Direct(direct) => {
                 let vm = direct
                     .runtime()
-                    .assign_egress_policy(&direct.owner, id, policy_id)
+                    .assign_egress_policies(&direct.owner, id, policy_ids)
                     .await?;
                 direct.record("vm.egress.policy", id).await?;
                 Ok(vm)

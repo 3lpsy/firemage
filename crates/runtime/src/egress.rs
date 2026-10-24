@@ -7,19 +7,47 @@ impl Runtime {
     pub async fn secrets(&self) -> anyhow::Result<&firemage_secrets::Vault> {
         self.secrets
             .get_or_try_init(|| async {
-                firemage_secrets::Vault::new(self.db.clone(), &self.config.data_dir()).await
+                let transport = firemage_secrets::VaultHttpTransport::new(
+                    self.config
+                        .outbound_private_hosts
+                        .clone()
+                        .unwrap_or_default(),
+                );
+                let vault = firemage_secrets::Vault::new(self.db.clone(), &self.config.data_dir())
+                    .await?
+                    .with_remote(
+                        Arc::new(transport),
+                        self.config
+                            .outbound_dns_delegations
+                            .clone()
+                            .unwrap_or_default(),
+                    );
+                Ok::<_, anyhow::Error>(if self.local_resource_actor.is_some() {
+                    vault.with_direct_owner()
+                } else {
+                    vault
+                })
             })
             .await
     }
     pub async fn egress(&self) -> anyhow::Result<&firemage_egress_proxy::EgressManager> {
         self.egress
-            .get_or_try_init(|| {
+            .get_or_try_init(|| async {
                 firemage_egress_proxy::EgressManager::new_with_sink(
                     self.config.data_dir().join("egress"),
                     Arc::new(crate::netmon::RuntimeSink {
                         captures: self.captures.clone(),
                     }),
                 )
+                .await?
+                .with_socks_udp_grants(Arc::new(crate::socks_network::Grants))?
+                .with_client_identities(Arc::new(
+                    crate::credential_runtime::Connector {
+                        db: self.db.clone(),
+                        authority: self.resource_owner_authority()?,
+                        state: self.credential_runtime.clone(),
+                    },
+                ))
             })
             .await
     }
@@ -28,23 +56,7 @@ impl Runtime {
         owner: &str,
         spec: &VmSpec,
     ) -> anyhow::Result<Option<EgressPolicy>> {
-        let mut policy = if let Some(id) = &spec.egress_policy {
-            let row = firemage_queries::egress_policy(&self.db, owner, id).await?;
-            let mut policy = self.resolve_catalog_policy(owner, &row).await?;
-            if let Some(http) = &mut policy.http {
-                http.port = spec.egress_http_port;
-            }
-            Some(policy)
-        } else {
-            spec.egress.clone()
-        };
-        if let Some(policy) = &mut policy
-            && policy.inherit_upstream
-            && policy.upstream.is_none()
-        {
-            policy.upstream = self.config.egress_upstream.clone();
-        }
-        Ok(policy)
+        self.compose_egress(owner, spec, None, None, true).await
     }
     pub(crate) async fn is_restricted_network(
         &self,
@@ -69,6 +81,55 @@ impl Runtime {
             "raw boot-source mutations are disabled; select a kernel through the VM configuration"
         );
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
+        crate::memory_reclaim::ensure_raw_request(&spec, input)?;
+
+        anyhow::ensure!(
+            spec.mounts.is_empty()
+                || input.method == "GET"
+                || !["/actions", "/vm", "/snapshot", "/vsock"]
+                    .iter()
+                    .any(|prefix| input.path == *prefix
+                        || input.path.starts_with(&format!("{prefix}/"))),
+            "mounted VMs require managed lifecycle operations"
+        );
+        if input.method != "GET"
+            && let Some(binding) = firemage_queries::hardware_row(&self.db, &row.id).await?
+            && !serde_json::from_str::<firemage_wire::HardwareGrants>(&binding.desired)?
+                .grants
+                .is_empty()
+        {
+            anyhow::ensure!(
+                ![
+                    "/actions",
+                    "/vm",
+                    "/snapshot",
+                    "/vsock",
+                    "/network-interfaces"
+                ]
+                .iter()
+                .any(|path| input.path == *path || input.path.starts_with(&format!("{path}/"))),
+                "VMs with hardware grants require managed lifecycle and network operations"
+            );
+        }
+        if input.method != "GET"
+            && !firemage_queries::identity_bindings(&self.db, &row.owner_id, &row.id)
+                .await?
+                .1
+                .is_empty()
+        {
+            anyhow::ensure!(
+                ![
+                    "/actions",
+                    "/vm",
+                    "/snapshot",
+                    "/vsock",
+                    "/network-interfaces"
+                ]
+                .iter()
+                .any(|path| input.path == *path || input.path.starts_with(&format!("{path}/"))),
+                "VMs with credential grants require managed lifecycle and network operations"
+            );
+        }
         let is_unrestricted = self.config.allow_unrestricted_raw_api == Some(true)
             && match spec.security.mode {
                 firemage_wire::IsolationMode::Jailed => false,
@@ -92,6 +153,14 @@ impl Runtime {
                 "raw host resource mutations require trusted/external mode and host allow_unrestricted_raw_api; jailed VMs always require managed configuration"
             );
         }
+        if input.method != "GET" && (input.path == "/mmds" || input.path.starts_with("/mmds/")) {
+            anyhow::ensure!(
+                spec.network
+                    .as_ref()
+                    .is_some_and(|net| net.address.is_some()),
+                "Native MMDS requires IPv4; use a dual-stack network for metadata."
+            );
+        }
         if input.method != "GET" && self.is_restricted_network(&row.owner_id, &spec).await? {
             anyhow::ensure!(
                 !["/network-interfaces", "/vsock", "/snapshot/load"]
@@ -107,6 +176,17 @@ impl Runtime {
         owner: &str,
         spec: &VmSpec,
     ) -> anyhow::Result<()> {
+        if let Some(attachment) = &spec.network {
+            let row = firemage_queries::network(&self.db, owner, &attachment.network).await?;
+            let network: NetworkSpec = serde_json::from_str(&row.spec)?;
+            network.identity(attachment)?;
+            anyhow::ensure!(
+                spec.metadata.is_none() || attachment.address.is_some(),
+                "Native MMDS requires IPv4; use a dual-stack network for metadata."
+            );
+        }
+        self.validate_mount_dependencies(owner, spec).await?;
+        self.validate_service_dependencies(owner, spec).await?;
         self.validate_registry_dependencies(owner, spec).await?;
         self.validate_asset_attachments(owner, spec).await?;
         self.validate_secret_attachments(owner, spec).await?;
@@ -116,8 +196,10 @@ impl Runtime {
                 "Firemage-only networking requires a managed VM"
             );
         }
-        if let Some(policy) = self.effective_egress(owner, spec).await? {
+        if let Some(policy) = self.compose_egress(owner, spec, None, None, false).await? {
+            self.validate_policy_references(owner, &policy).await?;
             policy.validate()?;
+            self.ensure_egress_credentials(owner, &policy).await?;
             let net = spec
                 .network
                 .as_ref()
@@ -129,18 +211,14 @@ impl Runtime {
                 "egress requires a Firemage-only network"
             );
             for name in policy.secret_names() {
-                self.secrets()
-                    .await?
-                    .resolve(owner, name)
+                firemage_queries::secret(&self.db, owner, name)
                     .await
                     .context("referenced egress secret is unavailable")?;
             }
         }
         for value in spec.environment.values() {
             if let EnvironmentValue::Secret { secret } = value {
-                self.secrets()
-                    .await?
-                    .resolve(owner, secret)
+                firemage_queries::secret(&self.db, owner, secret)
                     .await
                     .context("referenced environment secret is unavailable")?;
             }
@@ -162,7 +240,9 @@ impl Runtime {
         spec: &VmSpec,
         network: &NetworkSpec,
     ) -> anyhow::Result<()> {
+        self.ensure_runtime_network_identity(row, spec).await?;
         if let Some(policy) = self.effective_egress(&row.owner_id, spec).await? {
+            self.ensure_hardware_ports(&row.id, Some(&policy)).await?;
             anyhow::ensure!(
                 matches!(network.policy, NetworkPolicy::FiremageOnly),
                 "egress requires a Firemage-only network"
@@ -170,25 +250,27 @@ impl Runtime {
             let net = spec.network.as_ref().context("missing egress network")?;
             self.egress()
                 .await?
-                .register(
+                .register_network(
                     &row.id,
-                    net.address,
-                    network.gateway,
-                    policy,
-                    Arc::new(self.secrets().await?.scoped(row.owner_id.clone())),
+                    network.identity(net)?,
+                    policy.clone(),
+                    self.egress_secrets(&row.owner_id).await?,
+                    self.resolve_unix_grants(&row.owner_id, Some(&policy))?,
                 )
                 .await?;
         }
         Ok(())
     }
     pub(crate) async fn unregister_egress(&self, id: &str) {
+        let _ = self.stop_hardware_services(id).await;
+        let _ports = self.lock(&format!("broker-ports:{id}")).await;
         if let Some(manager) = self.egress.get() {
             manager.unregister(id).await;
         }
     }
     pub async fn is_egress_active(&self, id: &str) -> bool {
         if let Some(manager) = self.egress.get() {
-            manager.is_registered(id).await
+            manager.is_egress_registered(id).await
         } else {
             false
         }

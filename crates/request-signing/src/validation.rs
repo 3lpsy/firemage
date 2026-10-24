@@ -23,6 +23,30 @@ pub fn validate(
             ensure_source(source)?;
         }
         match signing {
+            SigningConfig::AwsProvider {
+                region,
+                service,
+                provider,
+            } => {
+                for value in [region, service] {
+                    anyhow::ensure!(
+                        !value.is_empty()
+                            && value.len() <= 64
+                            && value
+                                .bytes()
+                                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'),
+                        "invalid AWS region or service"
+                    );
+                }
+                anyhow::ensure!(
+                    !provider.is_empty()
+                        && provider.len() <= 128
+                        && provider
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte)),
+                    "invalid AWS provider reference"
+                );
+            }
             SigningConfig::AwsSigv4 {
                 region,
                 service,

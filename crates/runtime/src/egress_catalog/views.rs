@@ -89,7 +89,6 @@ impl Runtime {
             input: EgressPolicyInput {
                 alias: row.alias,
                 policy: serde_json::from_str(&row.spec)?,
-                upstream_proxy_id: row.upstream_proxy_id,
             },
             vm_count: vms.len(),
             vms,
@@ -107,12 +106,38 @@ impl Runtime {
                 alias: p.alias,
             })
             .collect();
-        let vms: Vec<_> = firemage_queries::proxy_vms(&self.db, &row.owner_id, &row.id)
-            .await?
-            .into_iter()
-            .map(vm)
-            .collect();
+        let mut vm_rows = firemage_queries::proxy_vms(&self.db, &row.owner_id, &row.id).await?;
+        for resource in
+            firemage_queries::proxy_resource_vms(&self.db, &row.owner_id, &row.id).await?
+        {
+            if !vm_rows.iter().any(|row| row.id == resource.id) {
+                vm_rows.push(resource);
+            }
+        }
+        let vms: Vec<_> = vm_rows.into_iter().map(vm).collect();
+        let server_trusts: Vec<_> =
+            firemage_queries::proxy_server_trusts(&self.db, &row.owner_id, &row.id)
+                .await?
+                .into_iter()
+                .map(|trust| EgressPolicyReference {
+                    id: trust.id,
+                    alias: trust.alias,
+                })
+                .collect();
+        let proxy: firemage_wire::UpstreamProxy = serde_json::from_str(&row.spec)?;
+        let udp_capability = match self.egress.get() {
+            Some(manager) => manager.socks_udp_capability(&row.id, &proxy),
+            None => firemage_wire::UdpCapability {
+                state: if proxy.udp.is_some() {
+                    firemage_wire::UdpCapabilityState::NotChecked
+                } else {
+                    firemage_wire::UdpCapabilityState::Disabled
+                },
+                checked_at_ms: None,
+            },
+        };
         Ok(CatalogUpstreamProxy {
+            udp_capability,
             id: row.id,
             owner_id: row.owner_id,
             revision: u64::try_from(row.revision)?,
@@ -123,6 +148,8 @@ impl Runtime {
             },
             vm_count: vms.len(),
             vms,
+            server_trust_count: server_trusts.len(),
+            server_trusts,
             policy_count: policies.len(),
             policies,
         })

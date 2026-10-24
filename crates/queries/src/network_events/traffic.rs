@@ -5,6 +5,7 @@ use sea_orm::{
     ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     sea_query::{Expr, Func, SimpleExpr},
 };
+use std::collections::HashMap;
 
 /// Per-VM totals, top destinations (host, bytes) and the denied count of one window.
 pub type TrafficTotals = (Vec<VmTraffic>, Vec<(String, u64)>, u64);
@@ -50,12 +51,16 @@ pub async fn network_traffic(
         .all(db)
         .await?;
     let unsigned = |value: Option<i64>| value.unwrap_or_default().max(0) as u64;
+    let rows: HashMap<_, _> = rows
+        .into_iter()
+        .map(|(id, bytes_in, bytes_out, denied, count)| (id, (bytes_in, bytes_out, denied, count)))
+        .collect();
     let mut total_denied = 0;
     let mut per_vm = Vec::new();
     for (id, name) in vms {
-        let found = rows.iter().find(|row| &row.0 == id);
+        let found = rows.get(id);
         let (bytes_in, bytes_out, denied, count) = match found {
-            Some((_, i, o, d, n)) => (unsigned(*i), unsigned(*o), unsigned(*d), *n as u64),
+            Some((i, o, d, n)) => (unsigned(*i), unsigned(*o), unsigned(*d), *n as u64),
             None => (0, 0, 0, 0),
         };
         total_denied += denied;

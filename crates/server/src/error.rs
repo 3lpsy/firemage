@@ -11,6 +11,9 @@ impl From<anyhow::Error> for Error {
                 || error.is::<firemage_queries::CatalogRevisionConflict>()
                 || error.is::<firemage_queries::CatalogInUse>()
                 || error.is::<firemage_runtime::CaptureActive>()
+                || error.is::<firemage_runtime::NoMainTerminal>()
+                || error.is::<firemage_runtime::VmRevisionConflict>()
+                || error.is::<firemage_runtime::MountRetryConflict>()
             {
                 StatusCode::CONFLICT
             } else if error.is::<firemage_queries::NotFound>() {
@@ -24,7 +27,10 @@ impl From<anyhow::Error> for Error {
 }
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
-        (self.0, Json(serde_json::json!({"error":self.1}))).into_response()
+        let text = crate::request_log::ErrorText::new(&self.1);
+        let mut response = (self.0, Json(serde_json::json!({"error":self.1}))).into_response();
+        response.extensions_mut().insert(text);
+        response
     }
 }
 pub type Result<T> = std::result::Result<T, Error>;
@@ -51,7 +57,9 @@ pub async fn json_errors(response: Response) -> Response {
     } else {
         String::from_utf8_lossy(&bytes).into_owned()
     };
+    let text = crate::request_log::ErrorText::masked(&message);
     let mut result = Error(status, message).into_response();
+    result.extensions_mut().insert(text);
     for (name, value) in &parts.headers {
         if name != axum::http::header::CONTENT_TYPE && name != axum::http::header::CONTENT_LENGTH {
             result.headers_mut().append(name, value.clone());

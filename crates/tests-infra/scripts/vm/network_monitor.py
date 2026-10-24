@@ -41,7 +41,8 @@ def await_rows(harness, vm, description, keep, **query):
 
 
 def rows_above(harness, vm, floor):
-    return wait_for(f"{vm} rows above {floor}", lambda: (s := summary(harness, vm))["rows"] > floor and s, timeout=60)
+    # Flow buckets close after 60 seconds plus 5 seconds of grace, then reader/writer ticks.
+    return wait_for(f"{vm} rows above {floor}", lambda: (s := summary(harness, vm))["rows"] > floor and s, timeout=90)
 
 
 def expect_status(harness, method, path, body, code):
@@ -73,7 +74,9 @@ def evidence(harness, vms):
     for vm in vms:
         with contextlib.suppress(Exception):
             report = {"summary": summary(harness, vm), "events": events(harness, vm, limit=1000)}
-            (harness.results / f"network-{vm}.json").write_text(json.dumps(report, indent=1))
+            path = harness.results / f"network-{vm}.json"
+            path.write_text(json.dumps(report, indent=1))
+            path.chmod(0o644)
 
 
 def download(harness, path):
@@ -138,6 +141,7 @@ class Responder:
 
 
 def network_monitoring(harness):
+    first_vm = len(harness.vms)
     monitored = []
     try:
         with Fixture(harness, "monitoring-acceptance", prefix="fmn", low=220, span=20) as fx:
@@ -150,8 +154,9 @@ def network_monitoring(harness):
                 clear(harness, monitored, vm, run)
                 monitored.append(persistent_markers(harness, unrestricted))
                 monitored.append(restart_recovery(harness, fx, unrestricted))
+                monitored.append(live_monitoring(harness, fx, unrestricted))
     finally:
-        evidence(harness, monitored)
+        evidence(harness, harness.vms[first_vm:])
 
 
 def open_network(harness, fx):
@@ -253,7 +258,7 @@ printf 'unrestricted-ok\\n' > /firemage/output/result
     await_rows(harness, vm, "decoded DNS row", lambda e: e.get("host") == QNAME, run=run, kind="dns")
     await_rows(harness, vm, "SNI flow row", lambda e: e.get("host") == QNAME, run=run, kind="flow")
     totals = summary(harness, vm, run)
-    # Stopped runs keep the persisted totals, not the per-rule counters.
+    # Stopped runs keep persisted traffic totals and rule counters.
     assert totals["denied_packets"] > 0, totals
     assert not any(e.get("dst_port") == 9 for e in events(harness, vm, run=run, limit=1000)), "host probe became a row"
     print("PASS network monitoring: unrestricted DNS qname and SNI decoding, live clear refused, host probe counted only", flush=True)
@@ -334,13 +339,83 @@ while :; do curl -sS --max-time 3 -o /dev/null http://{fx.target}:{fx.plain_port
                         network=attach(harness, network), monitoring=METADATA)
     harness.action(vm, "start")
     before = rows_above(harness, vm, 2)
+    def boot_markers():
+        return [e for e in events(harness, vm, kind="marker", limit=1000) if detail(e, "kind") == "boot"]
+    assert len(boot_markers()) == 1, boot_markers()
     expect_status(harness, "POST", f"/v1/vms/{vm}/network/clear", {}, 409)
     harness.stop_server()
     harness.start_server()
     harness.state(vm, "running", timeout=20)
+    wait_for("recovered network capture active", lambda: summary(harness, vm)["active"], timeout=10)
+    assert len(boot_markers()) == 1, boot_markers()
     after = rows_above(harness, vm, before["rows"] + 2)
     assert after["active"], after
     harness.action(vm, "stop")
     harness.state(vm, "stopped")
-    print(f"PASS network monitoring: rows kept arriving across a daemon restart ({before['rows']} -> {after['rows']})", flush=True)
+    harness.action(vm, "start")
+    wait_for("second actual boot marker", lambda: len(boot_markers()) == 2, timeout=30)
+    harness.action(vm, "stop")
+    harness.state(vm, "stopped")
+    print(f"PASS network monitoring: rows across daemon restart ({before['rows']} -> {after['rows']}), "
+          "no extra boot marker, actual guest restart adds one", flush=True)
+    return vm
+
+
+def live_monitoring(harness, fx, network):
+    """Start unmonitored, change capture levels on one boot, then preserve finished Job settings."""
+    script = f"""set -eu
+printf 'FIREMAGE_MONITOR_READY\\n'
+while :; do curl -sS --max-time 3 -o /dev/null http://{fx.target}:{fx.plain_port}/ || true; sleep 1; done
+"""
+    vm = harness.define("monitoring-live", script, kind="job", network=attach(harness, network))
+    harness.action(vm, "start")
+    wait_for("unmonitored guest ready", lambda: "FIREMAGE_MONITOR_READY" in harness.console(vm))
+    run = harness.runs(vm)[0]["id"]
+    before = harness.request("GET", f"/v1/vms/{vm}")
+    assert not summary(harness, vm)["active"]
+
+    def update(setting):
+        result = harness.request("PATCH", f"/v1/vms/{vm}/monitoring", setting)
+        assert result["state"] == "running", result
+        assert harness.runs(vm)[0]["id"] == run, "monitoring edit started another Job run"
+        if "pid" in before:
+            assert result.get("pid") == before["pid"], "monitoring edit restarted the VMM"
+        observed = summary(harness, vm)
+        assert observed["enabled"] == setting["network"] and observed["active"] == setting["network"], observed
+        return observed
+
+    pcap = {"network": True, "level": "pcap"}
+    update(pcap)
+    wait_for("live pcap packets", lambda: summary(harness, vm)["pcap_bytes"] > 24, timeout=15)
+    first_pcap = download(harness, f"/v1/vms/{vm}/network/pcap?run={run}")
+    first_totals = update(METADATA)
+    assert download(harness, f"/v1/vms/{vm}/network/pcap?run={run}").startswith(first_pcap)
+    update(pcap)
+    wait_for("resumed pcap packets", lambda: summary(harness, vm)["pcap_bytes"] > len(first_pcap), timeout=15)
+    retained = download(harness, f"/v1/vms/{vm}/network/pcap?run={run}")
+    assert retained.startswith(first_pcap), "capture re-enable replaced existing pcap records"
+    assert parse_pcap(retained) >= parse_pcap(first_pcap)
+    stopped = update({"network": False, "level": "metadata"})
+    assert stopped["allowed_bytes"] >= first_totals["allowed_bytes"], (first_totals, stopped)
+    assert stopped["pcap_bytes"] >= len(first_pcap)
+    markers = [detail(event, "kind") for event in events(harness, vm, kind="marker", limit=1000)]
+    assert "monitoring-enabled" in markers and "monitoring-level-changed" in markers and "monitoring-disabled" in markers, markers
+    assert "boot" not in markers and "stop" not in markers, markers
+    harness.action(vm, "stop")
+    harness.state(vm, "stopped")
+    current = harness.request("GET", f"/v1/vms/{vm}")
+    current["spec"]["monitoring"] = METADATA
+    harness.request("PUT", f"/v1/vms/{vm}", current["spec"])
+    assert not summary(harness, vm, run)["enabled"], "completed run followed the edited VM default"
+    harness.request("POST", f"/v1/vms/{vm}/actions", {"action": "start", "overrides": {"monitoring": pcap}})
+    harness.state(vm, "running")
+    overridden_run = harness.runs(vm)[0]["id"]
+    assert summary(harness, vm)["level"] == "pcap"
+    harness.request("PATCH", f"/v1/vms/{vm}/monitoring", METADATA)
+    assert summary(harness, vm)["level"] == "metadata", "explicit command retained the active run override"
+    assert harness.runs(vm)[0]["id"] == overridden_run
+    harness.action(vm, "stop")
+    harness.state(vm, "stopped")
+    assert not summary(harness, vm, run)["enabled"]
+    print("PASS network monitoring: live enable, level changes, disable, pcap/history retained, completed Job setting stable", flush=True)
     return vm

@@ -29,7 +29,7 @@ pub struct DeniedPacket {
 pub fn parse_message(bytes: &[u8]) -> anyhow::Result<Vec<DeniedPacket>> {
     let mut out = Vec::new();
     let mut offset = 0;
-    while bytes.len() - offset >= NETLINK_HEADER_LEN {
+    while bytes.len().saturating_sub(offset) >= NETLINK_HEADER_LEN {
         let message = NetlinkMessage::<NetfilterMessage>::deserialize(&bytes[offset..])
             .context("netlink message")?;
         let len = message.header.length as usize;
@@ -53,6 +53,7 @@ fn denied_from_nlas(nlas: Vec<PacketNla>) -> Option<DeniedPacket> {
     let mut hook = HOOK_INGRESS;
     let mut data = None;
     let mut at = None;
+    let mut capture = None;
     for nla in nlas {
         match nla {
             PacketNla::PacketHdr(hdr) => {
@@ -69,13 +70,20 @@ fn denied_from_nlas(nlas: Vec<PacketNla>) -> Option<DeniedPacket> {
                 let usec = u64::from_be_bytes(raw[8..].try_into().ok()?);
                 at = Some((sec * 1000 + usec / 1000) as i64);
             }
+            PacketNla::Prefix(prefix) => {
+                capture = match prefix.to_str().unwrap_or("") {
+                    "fm:inet:out" => Some(true),
+                    "fm:inet:in" => Some(false),
+                    _ => None,
+                }
+            }
             PacketNla::Payload(payload) => data = Some(payload),
             _ => {}
         }
     }
     let data = data?;
     // Egress logs start at the Ethernet header; ingress logs have it pulled already.
-    let (packet, from_guest) = if hook == HOOK_EGRESS {
+    let (packet, from_guest) = if capture.is_none() && hook == HOOK_EGRESS {
         let wire_len = data
             .get(ETHERNET_HEADER_LEN..)
             .and_then(wire_len_from_l3)
@@ -83,7 +91,10 @@ fn denied_from_nlas(nlas: Vec<PacketNla>) -> Option<DeniedPacket> {
         (parse_ethernet(&data, wire_len)?, false)
     } else {
         let wire_len = wire_len_from_l3(&data).unwrap_or((data.len() + ETHERNET_HEADER_LEN) as u32);
-        (parse_l3(&data, hw_protocol, wire_len)?, true)
+        (
+            parse_l3(&data, hw_protocol, wire_len)?,
+            capture.unwrap_or(true),
+        )
     };
     Some(DeniedPacket {
         from_guest,

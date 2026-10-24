@@ -7,7 +7,7 @@ impl Engine {
         let runtime = self.runtime.clone();
         tokio::spawn(async move {
             loop {
-                crate::refresh_all(&runtime).await;
+                crate::refresh_idle(&runtime).await;
                 tokio::time::sleep(interval).await;
             }
         })
@@ -18,5 +18,7 @@ impl Engine {
 pub async fn shutdown_signal() {
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .expect("signal handler");
-    tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term.recv() => {} }
+    let signal =
+        tokio::select! { _ = tokio::signal::ctrl_c() => "SIGINT", _ = term.recv() => "SIGTERM" };
+    tracing::info!(signal, "shutdown requested");
 }

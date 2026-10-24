@@ -9,8 +9,30 @@ use serde_json::Value;
 #[component]
 pub fn Kernels() -> Element {
     let auth = use_auth();
-    let mut rows = use_resource(|| async { get("/v1/kernels").await });
     let mut search = use_signal(String::new);
+    let pagination = use_pagination(search());
+    let mut refresh = use_signal(|| 0u32);
+    let refreshed = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(None::<u32>)));
+    let mut rows = use_resource(move || {
+        let page = *pagination.state.read();
+        let revision = refresh();
+        let fresh = refreshed.get() != Some(revision);
+        let path = format!(
+            "/v1/kernels/page?page={}&per_page={}&search={}&refresh={fresh}",
+            page.page,
+            page.size,
+            encode(&search())
+        );
+        let refreshed = refreshed.clone();
+        async move {
+            let result = get(&path).await;
+            if result.is_ok() {
+                refreshed.set(Some(revision));
+            }
+            result
+        }
+    });
+    let mut reimport = use_signal(|| None::<Value>);
     let mut adding = use_signal(|| false);
     let mut alias = use_signal(|| None::<Value>);
     let mut deleting = use_signal(String::new);
@@ -28,7 +50,7 @@ pub fn Kernels() -> Element {
                 }
             }
             div { class: "actions",
-                button { class: "icon-button", title: "Refresh kernels", "aria-label": "Refresh kernels", onclick: move |_| rows.restart(), Icon { name: "refresh", size: 16 } }
+                button { class: "icon-button", title: "Refresh kernels", "aria-label": "Refresh kernels", onclick: move |_| refresh += 1, Icon { name: "refresh", size: 16 } }
                 if auth.is_admin() {
                     button { class: "primary", onclick: move |_| adding.set(true), "+ Add kernel" }
                 }
@@ -40,9 +62,7 @@ pub fn Kernels() -> Element {
         }
         match rows.read().as_ref() {
             Some(Ok(value)) => {
-                let filtered: Vec<_> = value.as_array().into_iter().flatten().filter(|row| {
-                    format!("{} {}", text(row, "name"), text(row, "alias")).to_lowercase().contains(&search().to_lowercase())
-                }).collect();
+                let filtered: Vec<_> = value["items"].as_array().into_iter().flatten().collect();
                 rsx! {
                     if filtered.is_empty() {
                         Empty { title: if search().is_empty() { "No kernels available" } else { "No matching kernels" }, description: "Add a kernel or refresh after placing one in the server's kernel directory." }
@@ -50,7 +70,7 @@ pub fn Kernels() -> Element {
                         table { class: "kernel-table",
                             thead { tr { th { "KERNEL" } th { "ALIAS" } th { "SIZE" } th { "aria-label": "Actions" } } }
                             tbody {
-                                for row in filtered {
+                                for row in filtered.iter().copied() {
                                     tr { key: r#"{text(row, "name")}"#,
                                         td { class: "mono", r#"{text(row, "name")}"# }
                                         td { if text(row, "alias").is_empty() { "None" } else { r#"{text(row, "alias")}"# } }
@@ -59,6 +79,7 @@ pub fn Kernels() -> Element {
                                             if auth.is_admin() {
                                                 div { class: "actions end",
                                                     button { onclick: { let row = row.clone(); move |_| alias.set(Some(row.clone())) }, "Edit alias" }
+                                                    button { disabled: busy(), onclick: {let row=row.clone();move |_|reimport.set(Some(row.clone()))}, "Reimport URL" }
                                                     button { class: "danger subtle", disabled: busy() || row["vm_count"].as_u64().unwrap_or(0) > 0, title: if row["vm_count"].as_u64().unwrap_or(0) > 0 { "Referenced by a VM" } else { "Remove kernel from disk" },
                                                         onclick: { let name = text(row, "name"); move |_| deleting.set(name.clone()) }, "Delete"
                                                     }
@@ -70,11 +91,13 @@ pub fn Kernels() -> Element {
                             }
                         }
                     }
+                    Pager { pagination, total: value["total"].as_u64().unwrap_or(0) as usize, resource_total: value["resource_total"].as_u64().unwrap_or(0) as usize, busy: rows.pending(), label: "Kernel pages" }
                 }
             },
             Some(Err(message)) => rsx! { Notice { message: message.clone() } },
             None => rsx! { p { "Loading kernels…" } },
         }
+        if let Some(row) = reimport() { editor::AddKernel { existing: Some(row), onclose: move |_| reimport.set(None), onsaved: move |_| {reimport.set(None);rows.restart();} } }
         if adding() {
             editor::AddKernel { onclose: move |_| adding.set(false), onsaved: move |_| { adding.set(false); rows.restart(); } }
         }

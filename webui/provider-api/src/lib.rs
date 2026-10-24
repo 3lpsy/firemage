@@ -1,15 +1,49 @@
 //! Same-origin JSON transport. Authentication stays in HttpOnly cookies.
+mod error;
+mod host;
+mod response;
+mod session;
+#[cfg(test)]
+mod tests;
+mod vm;
+pub use error::ApiError;
+pub use host::authority_host;
 use serde_json::Value;
+pub use session::advance_session;
+pub use vm::{update_vm, use_vm_edit_source, use_vm_updates};
 pub async fn request(
     method: &str,
     path: &str,
     body: Option<Value>,
     csrf: &str,
 ) -> Result<Value, String> {
+    request_if_match(method, path, body, csrf, None).await
+}
+
+pub async fn request_if_match(
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+    csrf: &str,
+    revision: Option<&str>,
+) -> Result<Value, String> {
+    Ok(request_status(method, path, body, csrf, revision).await?)
+}
+
+/// `request_if_match` keeping the HTTP status, for callers that treat a 409 conflict specially.
+pub async fn request_status(
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+    csrf: &str,
+    revision: Option<&str>,
+) -> Result<Value, ApiError> {
     if !path.starts_with("/v1/") || path.starts_with("//") {
-        return Err("Invalid API path".into());
+        return Err(ApiError::local("Invalid API path"));
     }
-    let method = method.parse().map_err(|_| "Invalid HTTP method")?;
+    let method = method
+        .parse()
+        .map_err(|_| ApiError::local("Invalid HTTP method"))?;
     let mut builder = gloo_net::http::RequestBuilder::new(path)
         .method(method)
         .credentials(web_sys::RequestCredentials::SameOrigin)
@@ -17,12 +51,19 @@ pub async fn request(
     if !csrf.is_empty() {
         builder = builder.header("X-CSRF-Token", csrf);
     }
+    if let Some(revision) = revision.filter(|revision| !revision.is_empty()) {
+        builder = builder.header("If-Match", &format!("\"{revision}\""));
+    }
     let request = match body {
-        Some(body) => builder.json(&body).map_err(|e| e.to_string())?,
-        None => builder.build().map_err(|e| e.to_string())?,
+        Some(body) => builder.json(&body).map_err(ApiError::local)?,
+        None => builder.build().map_err(ApiError::local)?,
     };
-    let response = request.send().await.map_err(|e| e.to_string())?;
-    response_value(response, path).await
+    let generation = session::generation();
+    let response = request
+        .send()
+        .await
+        .map_err(|_| ApiError::interrupted(generation, None))?;
+    response_value(response, path, generation).await
 }
 
 pub async fn upload(path: &str, bytes: &[u8], csrf: &str) -> Result<Value, String> {
@@ -38,6 +79,7 @@ pub async fn upload_blob(path: &str, blob: &web_sys::Blob, csrf: &str) -> Result
     if !path.starts_with("/v1/") || path.starts_with("//") {
         return Err("Invalid API path".into());
     }
+    let generation = session::generation();
     let response = gloo_net::http::RequestBuilder::new(path)
         .method(gloo_net::http::Method::POST)
         .credentials(web_sys::RequestCredentials::SameOrigin)
@@ -48,14 +90,15 @@ pub async fn upload_blob(path: &str, blob: &web_sys::Blob, csrf: &str) -> Result
         .map_err(|error| error.to_string())?
         .send()
         .await
-        .map_err(|error| error.to_string())?;
-    response_value(response, path).await
+        .map_err(|_| ApiError::interrupted(generation, None).to_string())?;
+    Ok(response_value(response, path, generation).await?)
 }
 
 async fn upload_bytes(method: &str, path: &str, bytes: &[u8], csrf: &str) -> Result<Value, String> {
     if !path.starts_with("/v1/") || path.starts_with("//") {
         return Err("Invalid API path".into());
     }
+    let generation = session::generation();
     let response = gloo_net::http::RequestBuilder::new(path)
         .method(method.parse().map_err(|_| "Invalid HTTP method")?)
         .credentials(web_sys::RequestCredentials::SameOrigin)
@@ -66,26 +109,23 @@ async fn upload_bytes(method: &str, path: &str, bytes: &[u8], csrf: &str) -> Res
         .map_err(|e| e.to_string())?
         .send()
         .await
-        .map_err(|e| e.to_string())?;
-    response_value(response, path).await
+        .map_err(|_| ApiError::interrupted(generation, None).to_string())?;
+    Ok(response_value(response, path, generation).await?)
 }
 
-async fn response_value(response: gloo_net::http::Response, path: &str) -> Result<Value, String> {
+async fn response_value(
+    response: gloo_net::http::Response,
+    path: &str,
+    generation: u64,
+) -> Result<Value, ApiError> {
     let status = response.status();
-    let text = response.text().await.map_err(|e| e.to_string())?;
-    let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-    if status == 401 && path != "/v1/browser/login" {
-        notify_session_expired();
-    }
-    if !(200..300).contains(&status) {
-        let reason = value["error"]
-            .as_str()
-            .or(value["message"].as_str())
-            .unwrap_or("Request failed");
-        return Err(format!("{reason} (HTTP {status})"));
-    }
-    Ok(value)
+    let text = response
+        .text()
+        .await
+        .map_err(|_| ApiError::interrupted(generation, Some(status)))?;
+    response::decode(status, &text, path, generation, notify_session_expired)
 }
+
 pub async fn get(path: &str) -> Result<Value, String> {
     request("GET", path, None, "").await
 }

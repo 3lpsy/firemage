@@ -1,16 +1,20 @@
 #[test]
 fn redirects_allow_release_handoffs_but_reject_downgrades_credentials_and_private_targets() {
     use crate::download::redirect_target;
+    let strict = firemage_outbound::PublicResolver::default();
     let origin = reqwest::Url::parse("https://example.com/releases/kernel").unwrap();
     let target = redirect_target(
         &origin,
         "https://cdn.example.com/assets/kernel?signature=value",
         0,
+        &strict,
     )
     .unwrap();
     assert_eq!(target.host_str(), Some("cdn.example.com"));
     assert_eq!(
-        redirect_target(&target, "../vmlinux", 1).unwrap().as_str(),
+        redirect_target(&target, "../vmlinux", 1, &strict)
+            .unwrap()
+            .as_str(),
         "https://cdn.example.com/vmlinux"
     );
     for location in [
@@ -25,35 +29,57 @@ fn redirects_allow_release_handoffs_but_reject_downgrades_credentials_and_privat
         "https://[::ffff:127.0.0.1]/kernel",
         "//192.168.1.1/kernel",
     ] {
-        assert!(redirect_target(&origin, location, 0).is_err(), "{location}");
-    }
-    let mut current = origin;
-    for followed in 0..5 {
-        current = redirect_target(&current, "/next", followed).unwrap();
-    }
-    assert!(redirect_target(&current, "/sixth", 5).is_err());
-}
-
-#[test]
-fn redirect_dns_answers_must_all_be_public_before_a_connection_is_pinned() {
-    use crate::download::ensure_addresses;
-    let public: std::net::SocketAddr = "93.184.215.14:443".parse().unwrap();
-    assert!(ensure_addresses(&[public]).is_ok());
-    assert!(ensure_addresses(&[]).is_err());
-    for address in [
-        "127.0.0.1:443",
-        "100.64.0.1:443",
-        "169.254.169.254:443",
-        "[::1]:443",
-        "[fc00::1]:443",
-        "[::ffff:127.0.0.1]:443",
-        "192.0.2.1:443",
-    ] {
         assert!(
-            ensure_addresses(&[public, address.parse().unwrap()]).is_err(),
-            "{address}"
+            redirect_target(&origin, location, 0, &strict).is_err(),
+            "{location}"
         );
     }
+    let mut current = origin.clone();
+    for followed in 0..5 {
+        current = redirect_target(&current, "/next", followed, &strict).unwrap();
+    }
+    assert!(redirect_target(&current, "/sixth", 5, &strict).is_err());
+    let allowlisted = firemage_outbound::PublicResolver::new(&["10.0.0.1".into()]);
+    redirect_target(&origin, "https://10.0.0.1/kernel", 0, &allowlisted).unwrap();
+    assert!(redirect_target(&origin, "https://10.0.0.2/kernel", 0, &allowlisted).is_err());
+}
+
+// Every hop resolves through the allowlist before its addresses are pinned.
+#[tokio::test]
+async fn hops_pin_private_addresses_only_for_allowlisted_hosts() {
+    use crate::download::pinned_policy;
+    use firemage_outbound::PublicResolver;
+    let policy = firemage_outbound::ClientPolicy::default();
+    let url = |text: &str| reqwest::Url::parse(text).unwrap();
+    let strict = PublicResolver::default();
+    for hop in ["https://localhost/kernel", "https://10.0.0.5/kernel"] {
+        assert!(
+            pinned_policy(&url(hop), &policy, &strict).await.is_err(),
+            "{hop}"
+        );
+    }
+    let allowlisted = PublicResolver::new(&["localhost".into(), "10.0.0.5".into()]);
+    let pinned = pinned_policy(&url("https://localhost/kernel"), &policy, &allowlisted)
+        .await
+        .unwrap();
+    assert!(
+        pinned.resolved["localhost"]
+            .iter()
+            .all(|address| address.ip().is_loopback())
+    );
+    let pinned = pinned_policy(&url("https://10.0.0.5:8443/kernel"), &policy, &allowlisted)
+        .await
+        .unwrap();
+    assert_eq!(
+        pinned.resolved["10.0.0.5"],
+        ["10.0.0.5:8443".parse::<std::net::SocketAddr>().unwrap()]
+    );
+    let globbed = PublicResolver::new(&["*.localhost".into()]);
+    assert!(
+        pinned_policy(&url("https://localhost/kernel"), &policy, &globbed)
+            .await
+            .is_err()
+    );
 }
 
 async fn response(bytes: &'static [u8]) -> reqwest::Response {
@@ -155,4 +181,27 @@ fn replace_swaps_existing_files_in_place_and_never_creates_new_names() {
     catalog.overwrite("asset", b"fits").unwrap();
     assert_eq!(std::fs::read(root.path().join("asset")).unwrap(), b"fits");
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn list_reports_modification_times_and_sweep_removes_only_import_temps() {
+    let root = tempfile::tempdir().unwrap();
+    let catalog = crate::Directory::open(root.path(), 0, 8).unwrap();
+    catalog.upload("asset", b"data").unwrap();
+    let when = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    std::fs::File::options()
+        .write(true)
+        .open(root.path().join("asset"))
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+    let entries = catalog.list().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].modified, when);
+    let (_, abandoned) = catalog.temporary().unwrap().keep().unwrap();
+    std::fs::create_dir(root.path().join(".import-directory")).unwrap();
+    assert_eq!(catalog.sweep_temporaries().unwrap(), 1);
+    assert!(!root.path().join(abandoned.file_name().unwrap()).exists());
+    assert!(root.path().join(".import-directory").is_dir());
+    assert_eq!(catalog.list().unwrap().len(), 1);
 }

@@ -1,7 +1,9 @@
 # page-config
 
-Validated TOML editing with revision checks and active/pending settings.
+Administrator server configuration page at `#config`, hosted by the app shell.
 
-- `page` crate in the desktop web UI.
-- Rendered by the authenticated app shell.
-- Mutations use the server session and CSRF token.
+- Validates TOML and previews changes before a revision-checked save with session CSRF protection.
+- The TOML editor, the review dialog and the effective settings (`effective.rs`) use the shared highlighted code components.
+- Shows effective settings, command-line/environment overrides and pending restart changes.
+- Host-only settings remain deployment-owned; redacted placeholders preserve stored credentials.
+- Reload confirms discarding unsaved changes. Saving does not restart the server or interrupt running VMs.

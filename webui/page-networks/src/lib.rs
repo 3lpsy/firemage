@@ -1,6 +1,8 @@
 //! Named network policy inventory and editor.
 mod editor;
+mod fields;
 mod gateway;
+mod model;
 #[cfg(test)]
 mod tests;
 mod traffic;
@@ -14,6 +16,7 @@ use serde_json::Value;
 pub fn Networks() -> Element {
     let auth = use_auth();
     let mut refresh = use_signal(|| 0);
+    let pagination = use_pagination(String::new());
     let mut editor = use_signal(|| None::<Value>);
     let mut deleting = use_signal(|| None::<Value>);
     let mut error = use_signal(String::new);
@@ -23,6 +26,7 @@ pub fn Networks() -> Element {
         async { get("/v1/networks").await }
     });
     rsx! {
+        style { {include_str!("style.css")} }
         div { class: "heading",
             div {
                 div { class: "eyebrow", "CONNECTIVITY" }
@@ -46,7 +50,7 @@ pub fn Networks() -> Element {
                 "VMs have no interface until you attach a network."
             }
             Info { title: "Network policies",
-                "Firemage only routes guest requests through that VM’s HTTP proxy rules and TCP tunnels. Isolated blocks traffic through the host. Specific host IP permits one host IP address. Unrestricted enables routed access. A VM with no network attachment has no network device."
+                "Firemage only routes guest requests through the VM's HTTP proxy rules and TCP tunnels. Isolated allows only explicit service or hardware grants. Specific host IP permits selected host addresses. Unrestricted enables routed access. A VM with no network attachment has no network device."
             }
         }
         match rows.read().as_ref() {
@@ -61,15 +65,15 @@ pub fn Networks() -> Element {
                         thead {
                             tr {
                                 th { "NAME" }
-                                th { "SUBNET" }
-                                th { "GATEWAY" }
+                                th { "SUBNETS" }
+                                th { "GATEWAYS" }
                                 th { "POLICY" }
                                 th { "" }
                                 th { "aria-label": "Traffic" }
                             }
                         }
                         tbody {
-                            for row in value.as_array().into_iter().flatten() {
+                            for row in pagination.slice(value.as_array().map_or(&[][..], Vec::as_slice)) {
                                 {
                                 let id = text(row, "id");
                                 let name = text(row, "name");
@@ -80,13 +84,21 @@ pub fn Networks() -> Element {
                                     td {
                                         strong { "{name}" }
                                     }
-                                    td { class: "mono", r#"{row["subnet"].as_str().unwrap_or_default()}"# }
-                                    td { class: "mono", r#"{row["gateway"].as_str().unwrap_or_default()}"# }
+                                    td { class: "mono network-address",
+                                        for field in ["subnet", "subnet6"] {
+                                            if let Some(address) = row[field].as_str() { div { "{address}" } }
+                                        }
+                                    }
+                                    td { class: "mono network-address",
+                                        for field in ["gateway", "gateway6"] {
+                                            if let Some(address) = row[field].as_str() { div { "{address}" } }
+                                        }
+                                    }
                                     td {
                                         Status { value: text(&row["policy"], "mode") }
-                                        if row["policy"]["address"].is_string() {
-                                            small { class: "mono",
-                                                r#"{row["policy"]["address"].as_str().unwrap_or_default()}"#
+                                        for field in ["address", "address6"] {
+                                            if let Some(address) = row["policy"][field].as_str() {
+                                                small { class: "mono network-address", "{address}" }
                                             }
                                         }
                                     }
@@ -112,10 +124,9 @@ pub fn Networks() -> Element {
                                         }
                                     }
                                     td { class: "vm-row-chevron",
-                                        button { class: "icon-button network-traffic-toggle", r#type: "button", title: "Toggle traffic details",
-                                            "aria-label": "Toggle {name} details", "aria-expanded": "{open}",
+                                        RowDisclosure { class: "network-traffic-toggle", open,
+                                            label: "Toggle {name} details",
                                             onclick: move |_| expanded.set(if open { None } else { Some(toggle_id.clone()) }),
-                                            Icon { name: "chevron-right", size: 16 }
                                         }
                                     }
                                 }
@@ -130,6 +141,7 @@ pub fn Networks() -> Element {
                         }
                     }
                 }
+                Pager { pagination, total: value.as_array().map_or(0, Vec::len) }
             },
             Some(Err(e)) => rsx! {
                 Notice { message: e.clone() }

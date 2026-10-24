@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use firemage_webui_component_controls::{Notice, size};
+use firemage_webui_component_controls::{Notice, Pager, size, use_pagination};
 use firemage_webui_provider_api::{encode, get};
 use serde_json::Value;
 
@@ -38,7 +38,7 @@ pub fn Traffic(id: String, name: String) -> Element {
                 h3 { "Traffic on {name}" }
                 select { id: "network-window-{id}", "aria-label": "Traffic window", value: "{window}",
                     onchange: move |event| window.set(event.value()),
-                    for (label, value, _) in WINDOWS { option { key: "{value}", value: "{value}", "{label}" } }
+                    for (label, value, _) in WINDOWS { option { key: "{value}", value: "{value}", selected: window() == value, "{label}" } }
                 }
             }
             match traffic.read().as_ref() {
@@ -52,6 +52,7 @@ pub fn Traffic(id: String, name: String) -> Element {
 
 #[component]
 fn Report(value: Value) -> Element {
+    let pagination = use_pagination(String::new());
     let vms: Vec<Value> = value["vms"].as_array().cloned().unwrap_or_default();
     let destinations: Vec<(String, u64)> = value["top_destinations"]
         .as_array()
@@ -67,10 +68,11 @@ fn Report(value: Value) -> Element {
     }
     rsx! {
         div { class: "network-traffic-grid",
+            div {
             table { class: "network-traffic-vms",
                 thead { tr { th { "VM" } th { class: "num", "BYTES IN" } th { class: "num", "BYTES OUT" } th { class: "num", "DENIED" } th { class: "num", "ROWS" } } }
                 tbody {
-                    for vm in vms {
+                    for vm in pagination.slice(&vms).iter().cloned() {
                         tr { key: "{vm[\"id\"]}",
                             td { a { class: "table-link", href: "#vms/{vm[\"id\"].as_str().unwrap_or_default()}/network", "{vm[\"name\"].as_str().unwrap_or_default()}" } }
                             td { class: "num mono", "{bytes(&vm, \"bytes_in\")}" }
@@ -80,6 +82,8 @@ fn Report(value: Value) -> Element {
                         }
                     }
                 }
+            }
+            Pager { pagination, total: vms.len(), label: "Network VM pages" }
             }
             div {
                 h4 { "Top destinations" }

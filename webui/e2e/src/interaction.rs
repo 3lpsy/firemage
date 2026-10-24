@@ -5,20 +5,10 @@ use thirtyfour::prelude::*;
 
 impl Harness {
     pub async fn element(&self, by: By) -> Result<WebElement> {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-        loop {
-            if let Ok(element) = self.driver.find(by.clone()).await
-                && element.is_displayed().await.unwrap_or(false)
-                && element.is_enabled().await.unwrap_or(false)
-            {
-                return Ok(element);
-            }
-            anyhow::ensure!(
-                tokio::time::Instant::now() < deadline,
-                "element did not become visible: {by:?}"
-            );
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+        self.find_element(by, true).await
+    }
+    pub async fn visible_element(&self, by: By) -> Result<WebElement> {
+        self.find_element(by, false).await
     }
     pub async fn button(&self, label: &str) -> Result<()> {
         self.click(By::XPath(format!("//button[normalize-space(.)='{label}']")))
@@ -38,6 +28,13 @@ impl Harness {
                 Err(error) => return Err(error).with_context(|| format!("click target: {by:?}")),
             }
         }
+    }
+    // Catalog tab labels carry a count span, so the button text starts with the label.
+    pub async fn tab(&self, label: &str) -> Result<()> {
+        self.click(By::XPath(format!(
+            "//div[contains(@class,'tabs')]//button[starts-with(normalize-space(.),'{label}')]"
+        )))
+        .await
     }
     pub async fn vm_details(&self, name: &str) -> Result<()> {
         self.element(By::Css(format!(
@@ -68,7 +65,7 @@ impl Harness {
         Ok(())
     }
     pub async fn value(&self, id: &str) -> Result<String> {
-        self.element(By::Id(id))
+        self.visible_element(By::Id(id))
             .await?
             .prop("value")
             .await?
@@ -83,11 +80,21 @@ impl Harness {
             for option in select.find_all(By::Tag("option")).await? {
                 if option.prop("value").await?.as_deref() == Some(value) {
                     option.click().await?;
-                    anyhow::ensure!(
-                        select.prop("value").await?.as_deref() == Some(value),
-                        "select {id} did not retain option {value}"
-                    );
-                    return Ok(());
+                    // Navigation can replace the select after the click; read the current DOM.
+                    loop {
+                        let selected = self.driver.execute(
+                            "return document.getElementById(arguments[0])?.value === arguments[1]",
+                            vec![serde_json::json!(id), serde_json::json!(value)],
+                        ).await?;
+                        if selected.json() == &serde_json::json!(true) {
+                            return Ok(());
+                        }
+                        anyhow::ensure!(
+                            tokio::time::Instant::now() < deadline,
+                            "select {id} did not retain option {value}"
+                        );
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
                 }
             }
             anyhow::ensure!(
@@ -98,12 +105,28 @@ impl Harness {
         }
     }
     pub async fn navigate(&self, page: &str) -> Result<()> {
-        self.element(By::XPath(format!(
-            "//aside[contains(@class,'sidebar')]//button[contains(normalize-space(.),'{page}')]"
-        )))
-        .await?
-        .click()
-        .await?;
+        let mobile = self
+            .driver
+            .execute(
+                "return !!document.querySelector('#navigation-button')?.getClientRects().length",
+                vec![],
+            )
+            .await?
+            .convert::<bool>()?;
+        if mobile {
+            self.click(By::Id("navigation-button")).await?;
+            self.click(By::XPath(format!(
+                "//*[@id='navigation-menu']//button[normalize-space(.)='{page}']"
+            )))
+            .await?;
+        } else {
+            self.element(By::XPath(format!(
+                "//aside[contains(@class,'sidebar')]//button[contains(normalize-space(.),'{page}')]"
+            )))
+            .await?
+            .click()
+            .await?;
+        }
         self.element(By::XPath(format!(
             "//main//h1[normalize-space(.)='{page}']"
         )))
@@ -117,32 +140,11 @@ impl Harness {
         .await?;
         Ok(())
     }
-    pub async fn absent(&self, by: By) -> Result<()> {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-        loop {
-            if self.driver.find_all(by.clone()).await?.is_empty() {
-                return Ok(());
-            }
-            anyhow::ensure!(
-                tokio::time::Instant::now() < deadline,
-                "element remained present: {by:?}"
-            );
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    }
     pub async fn login(&self, username: &str) -> Result<()> {
         self.fill("login-username", username).await?;
         self.fill("login-password", PASSWORD).await?;
         self.button("Sign in").await?;
         self.element(By::Css(".app-shell")).await?;
-        Ok(())
-    }
-    pub async fn logout(&self) -> Result<()> {
-        self.element(By::Css("button[aria-label='Sign out']"))
-            .await?
-            .click()
-            .await?;
-        self.element(By::Id("login-username")).await?;
         Ok(())
     }
     pub async fn row_button(&self, text: &str, button: &str) -> Result<()> {

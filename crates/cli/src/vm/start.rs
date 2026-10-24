@@ -1,4 +1,4 @@
-use crate::backend::Backend;
+use crate::{backend::Backend, tail::LogTail};
 use firemage_manifest::Output;
 use firemage_wire::{LogStream, RunOverrides, VmAction};
 
@@ -53,7 +53,9 @@ pub async fn start(
             );
             let started = backend.action(id, VmAction::Start { overrides }).await?;
             if wait {
-                crate::print(&super::spec::wait(client, id, timeout, exit_code).await?)
+                crate::print(
+                    &super::spec::wait_started(client, &started, timeout, exit_code).await?,
+                )
             } else {
                 crate::print(&started)
             }
@@ -67,35 +69,60 @@ pub async fn start(
     }
 }
 
-/// Prints one log page, or follows the stream until Ctrl-C.
-pub async fn logs(
-    backend: &Backend,
-    id: &str,
-    run: Option<&str>,
-    stream: Option<LogStream>,
-    follow: bool,
-) -> anyhow::Result<()> {
-    if !follow {
-        return crate::print(&backend.read_log(id, run, stream, None).await?);
+/// What `vm logs` reads: one page, one rotated segment, the whole history, or a live tail.
+pub struct LogRead {
+    pub run: Option<String>,
+    pub stream: Option<LogStream>,
+    pub follow: bool,
+    pub segment: Option<u64>,
+    pub full: bool,
+}
+
+/// Prints one log page, every segment then the live file (`--full`), or follows until Ctrl-C.
+pub async fn logs(backend: &Backend, id: &str, read: LogRead) -> anyhow::Result<()> {
+    let run = read.run.as_deref();
+    if read.full {
+        let first = backend.read_log(id, run, read.stream, None, None).await?;
+        for n in 1..=first.segments {
+            dump(backend, id, run, first.stream, Some(n)).await?;
+        }
+        return dump(backend, id, run, first.stream, None).await;
     }
-    use std::io::Write;
-    let mut offset = Some(0);
+    if !read.follow {
+        let page = backend
+            .read_log(id, run, read.stream, None, read.segment)
+            .await?;
+        return crate::print(&page);
+    }
+    let mut tail = LogTail::new(read.stream, run);
     let mut signal = Box::pin(firemage_engine::shutdown_signal());
     loop {
-        let page = backend.read_log(id, run, stream, offset).await?;
-        if page.reset {
-            offset = Some(0);
-            continue;
-        }
-        if !page.text.is_empty() {
-            let mut out = std::io::stdout().lock();
-            out.write_all(page.text.as_bytes())?;
-            out.flush()?;
-        }
-        offset = Some(page.offset);
+        tail.pump(backend, id).await?;
         tokio::select! {
             _ = tokio::time::sleep(std::time::Duration::from_millis(500)) => {}
             _ = &mut signal => return Ok(()),
         }
+    }
+}
+
+/// Writes one whole file (a segment, or the live log until it ends or rotates) to stdout.
+async fn dump(
+    backend: &Backend,
+    id: &str,
+    run: Option<&str>,
+    stream: LogStream,
+    segment: Option<u64>,
+) -> anyhow::Result<()> {
+    let mut offset = 0;
+    loop {
+        let page = backend
+            .read_log(id, run, Some(stream), Some(offset), segment)
+            .await?;
+        let bytes = crate::tail::bytes(&page);
+        if page.reset || bytes.is_empty() {
+            return Ok(());
+        }
+        crate::tail::write(&bytes)?;
+        offset = page.offset;
     }
 }

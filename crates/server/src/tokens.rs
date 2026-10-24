@@ -9,6 +9,8 @@ use axum::{
     http::StatusCode,
 };
 use firemage_wire::{ApiToken, CreateApiToken, Token};
+
+const MAX_API_TOKENS: u64 = 256;
 // Refresh and logout act on the session credential itself, so they stay session-only.
 pub async fn refresh(identity: Identity, State(app): State<App>) -> Result<Json<Token>> {
     identity.ensure_session()?;
@@ -61,14 +63,19 @@ pub async fn create(
         identity.credential.kind != "api" || input.expires_at <= identity.credential.expires_at,
         "an API token cannot mint a token that outlives it"
     );
+    let maximum = app.management.snapshot().api_token_max_ttl()?;
+    crate::ensure!(
+        input.expires_at <= firemage_queries::now().saturating_add(maximum),
+        "API tokens may live at most {maximum} seconds"
+    );
     let token = firemage_auth::new_token("api");
-    firemage_queries::insert_credential(
+    firemage_queries::insert_api_credential(
         &app.runtime.db,
         &identity.user.id,
         firemage_auth::token_hash(&token),
-        "api",
         &input.name,
         input.expires_at,
+        MAX_API_TOKENS,
     )
     .await?;
     app.record(&identity, "token.create", &input.name).await?;

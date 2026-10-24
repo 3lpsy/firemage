@@ -23,6 +23,9 @@ with open(os.environ["ENGINE_LOG"], "a") as output:
 failure = os.environ.get("ENGINE_FAIL", "")
 if failure and (failure == args[0] or failure in args):
     sys.exit(42)
+# A podman push reports the pushed manifest's digest here, which toolchain.sh prints for the pin.
+if "--digestfile" in args:
+    Path(args[args.index("--digestfile") + 1]).write_text("sha256:" + "d" * 64)
 '''
 
 
@@ -35,7 +38,7 @@ class DockerCommands(unittest.TestCase):
         (ROOT / "target").mkdir(exist_ok=True)
         self.temporary = tempfile.TemporaryDirectory(prefix="docker-tests-", dir=ROOT / "target")
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name) / "project with spaces"
+        self.root = Path(self.temporary.name).resolve() / "project with spaces"
         scripts = self.root / "ci/build"
         scripts.mkdir(parents=True)
         shutil.copy2(ROOT / "justfile", self.root)
@@ -70,7 +73,7 @@ class DockerCommands(unittest.TestCase):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
 
     def test_recipes_select_profile_and_dispatch(self):
-        for recipe in ("build", "release", "check", "test", "test-cli", "test-crates", "test-doc", "fmt", "fmt-check", "lint", "verify", "run"):
+        for recipe in ("build", "release", "check", "test", "test-cli", "test-crates", "test-doc", "fmt", "fmt-check", "lint", "verify", "run", "infra-runner-build", "test-infra-command", "test-webui", "test-e2e"):
             with self.subTest(recipe=recipe):
                 calls = self.invoke("docker-" + recipe)
                 self.assertEqual([call["args"][0] for call in calls],
@@ -78,7 +81,7 @@ class DockerCommands(unittest.TestCase):
                 run = calls[-1]["args"]
                 self.assertEqual(run[-2:], ["/workspace/ci/build/container-entry.sh", recipe])
                 if recipe not in ("fmt", "fmt-check"):
-                    profile = "release" if recipe == "release" else "dev"
+                    profile = "release" if recipe in ("release", "infra-runner-build") else "dev"
                     self.assertIn("PROFILE=" + profile, values(calls[1]["args"], "--build-arg"))
                     self.assertTrue(run[-3].endswith(":" + profile))
 
@@ -104,8 +107,9 @@ class DockerCommands(unittest.TestCase):
         self.env.update(CONTAINER_ENGINE=str(podman),
                         FIREMAGE_TOOLCHAIN_IMAGE="example.invalid/firemage-toolchain:latest",
                         FIREMAGE_TOOLCHAIN_CACHE="example.invalid/cache/toolchain")
-        calls = self.invoke("ci-toolchain")
+        calls = self.invoke("docker-toolchain-publish")
         self.assertEqual([call["args"][0] for call in calls], ["build", "push"])
+        self.assertIn("--digestfile", calls[1]["args"])
         build = calls[0]["args"]
         self.assertIn("--pull", build)
         self.assertIn("--layers", build)
@@ -116,7 +120,7 @@ class DockerCommands(unittest.TestCase):
     def test_failed_build_never_pushes(self):
         self.env["FIREMAGE_TOOLCHAIN_IMAGE"] = "example.invalid/firemage-toolchain:latest"
         self.env["ENGINE_FAIL"] = "build"
-        calls = self.invoke("ci-toolchain", success=False)
+        calls = self.invoke("docker-toolchain-publish", success=False)
         self.assertEqual([call["args"][0] for call in calls], ["build"])
 
     def test_incremental_mounts_user_and_environment(self):

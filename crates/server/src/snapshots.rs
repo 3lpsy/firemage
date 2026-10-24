@@ -38,7 +38,7 @@ pub async fn upload(
     body: Body,
 ) -> Result<Json<Snapshot>> {
     identity.ensure_admin()?;
-    firemage_wire::ensure_asset_alias(&input.alias)?;
+    firemage_wire::ensure_alias("snapshot alias", &input.alias)?;
     let temporary = tempfile::Builder::new()
         .prefix("upload-")
         .tempfile_in(app.runtime.snapshot_directory()?)

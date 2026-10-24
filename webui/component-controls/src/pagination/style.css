@@ -1,0 +1,6 @@
+.table-pagination{display:flex;align-items:center;gap:16px;padding:12px 0;border-top:1px solid var(--line);min-height:58px;font-size:12px;flex-wrap:wrap}
+.table-page-size{display:flex;align-items:center;gap:8px}.table-page-size select{width:auto;min-width:65px;padding:5px 8px}
+.table-page-range{font-variant-numeric:tabular-nums;white-space:nowrap}.table-page-buttons{display:flex;align-items:center;gap:4px;margin-left:auto}
+.table-page-buttons button{min-width:30px;padding:5px 8px;font-variant-numeric:tabular-nums}.table-page-buttons button.current{border-color:var(--purple);color:var(--purple);background:var(--purple-soft)}
+.page-gap{padding:0 3px}.table-pagination button:disabled{opacity:.4}
+@media(max-width:600px){.table-page-buttons{margin-left:0;flex-wrap:wrap}.table-pagination{gap:10px}}

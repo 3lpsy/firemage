@@ -15,7 +15,7 @@ pub async fn editor(h: &Harness, id: &str) -> Result<()> {
         "userdata editor changed pasted script bytes"
     );
     let state = h.driver.execute(
-        "const input = document.getElementById(arguments[0]); const paint = input.parentElement.querySelector('.shell-editor-paint'); input.setSelectionRange(0, 9); return {text:paint.textContent, hidden:paint.getAttribute('aria-hidden'), elements:paint.querySelectorAll('img,script').length, selected:input.value.slice(input.selectionStart,input.selectionEnd)}",
+        "const input = document.getElementById(arguments[0]); const paint = input.parentElement.querySelector('.syntax-paint'); input.setSelectionRange(0, 9); return {text:paint.textContent, hidden:paint.getAttribute('aria-hidden'), elements:paint.querySelectorAll('img,script').length, selected:input.value.slice(input.selectionStart,input.selectionEnd)}",
         vec![json!(id)],
     ).await?;
     ensure!(
@@ -32,7 +32,7 @@ pub async fn editor(h: &Harness, id: &str) -> Result<()> {
         vec![json!(id)],
     ).await?;
     let scroll = h.driver.execute_async(
-        "const id=arguments[0], done=arguments[arguments.length-1]; requestAnimationFrame(()=>requestAnimationFrame(()=>{const input=document.getElementById(id); const code=input.parentElement.querySelector('.shell-editor-paint code'); const matrix=new DOMMatrix(getComputedStyle(code).transform); done({left:input.scrollLeft,top:input.scrollTop,x:matrix.m41,y:matrix.m42});}));",
+        "const id=arguments[0], done=arguments[arguments.length-1]; requestAnimationFrame(()=>requestAnimationFrame(()=>{const input=document.getElementById(id); const code=input.parentElement.querySelector('.syntax-paint code'); const matrix=new DOMMatrix(getComputedStyle(code).transform); done({left:input.scrollLeft,top:input.scrollTop,x:matrix.m41,y:matrix.m42});}));",
         vec![json!(id)],
     ).await?;
     let state = scroll.json();

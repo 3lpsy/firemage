@@ -1,0 +1,7 @@
+Host readiness checks: the direct-mode preflight gate and the full `firemage doctor` report.
+
+- `report(config, Scope)` is the gate behind direct `vm start`, `vm create --start` and `apply`: the warnings and failures of `preflight::checks`. It never runs version probes or doctor-only checks. `Scope::from_specs` derives what a set of VMs needs; `Scope::host` is everything a configuration could ask for.
+- Each gate rule is split into gathered facts (`preflight::Facts`, collected only for the scope, so the nftables and nflog probes run only for networked scopes) and a pure `preflight::rules` that returns one row per check id. Tests pin every finding's id and severity on the facts.
+- `run(Source)` loads a server file or a direct directory (never failing: a broken file is the `config` row, with TOML errors reduced to line, column and a message without values), then adds version probes, cgroup controllers, the service-map cgroup plan (`firemage-cgroup`'s read-only planner), catalog paths, the OCI layer cache size (read-only `firemage_oci::footprint`), worker tools, hardware sockets through the real Unix connector, mount roots and the listen probe.
+- `CATALOG` is the ordered id and group list; every report has one row per id. Fail means Firemage or the jailer would refuse, Warn a risk, Skip out of scope.
+- Side effects: the transient `fmprobe<pid>` nftables table and an nflog bind, a brief bind of a TCP listen address nothing answers on, and hardware socket connections as the hardware uid:gid. No lock, database or data-directory writes.

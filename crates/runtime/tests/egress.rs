@@ -152,9 +152,13 @@ async fn recovery_failure_keeps_management_available_and_records_error() {
             .error
             .as_deref()
             .unwrap()
-            .contains("VM egress recovery failed")
+            .contains("VM network recovery failed")
     );
     assert!(dir.path().join("egress-pending").join(&row.id).is_file());
     assert!(!runtime.is_egress_active(&row.id).await);
-    assert!(runtime.refresh(recovered).await.unwrap().error.is_some());
+    let expected = recovered.error.clone();
+    let refreshed = runtime.refresh(recovered).await.unwrap();
+    assert_eq!(refreshed.state, "unknown");
+    assert_eq!(refreshed.error, expected);
+    assert!(dir.path().join("egress-pending").join(&row.id).is_file());
 }

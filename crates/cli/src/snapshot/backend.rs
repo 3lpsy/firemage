@@ -31,13 +31,12 @@ impl Backend {
                     .get::<SnapshotLimits>("/v1/snapshots/limits")
                     .await?
                     .max_bytes;
-                let bytes = crate::upload::read(file, limit, false)?;
                 let mut url = reqwest::Url::parse("http://localhost/v1/snapshots")?;
                 url.query_pairs_mut()
                     .append_pair("alias", &input.alias)
                     .append_pair("trusted", if input.trusted { "true" } else { "false" });
                 let path = format!("{}?{}", url.path(), url.query().unwrap_or_default());
-                client.post_bytes(&path, bytes).await
+                client.post_file(&path, file, limit).await
             }
             Self::Direct(direct) => {
                 let snapshot = direct
@@ -52,14 +51,15 @@ impl Backend {
     pub async fn download_snapshot(&self, id: &str, output: &Path) -> anyhow::Result<()> {
         match self {
             Self::Remote(client) => {
-                let limit = client
-                    .get::<SnapshotLimits>("/v1/snapshots/limits")
-                    .await?
-                    .max_bytes;
-                let bytes = client
-                    .get_bytes(&format!("/v1/snapshots/{id}/download"), limit)
-                    .await?;
-                crate::save_new(output, &bytes)
+                // Owners may download but not read the admin-only limits; bound by the listing.
+                let limit = match client.get::<SnapshotLimits>("/v1/snapshots/limits").await {
+                    Ok(limits) => limits.max_bytes,
+                    Err(_) => self.snapshot(id).await?.size_bytes,
+                };
+                let path = format!("/v1/snapshots/{id}/download");
+                let size = client.download_to(&path, output, limit).await?;
+                eprintln!("Saved {size} bytes to {}", output.display());
+                Ok(())
             }
             Self::Direct(direct) => {
                 let (mut file, snapshot) = direct

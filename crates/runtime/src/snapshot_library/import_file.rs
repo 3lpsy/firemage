@@ -11,7 +11,7 @@ impl Runtime {
         input: SnapshotUpload,
         source: &Path,
     ) -> anyhow::Result<Snapshot> {
-        firemage_wire::ensure_asset_alias(&input.alias)?;
+        firemage_wire::ensure_alias("snapshot alias", &input.alias)?;
         let limit = self.config.snapshot_max_bytes();
         let metadata = tokio::fs::metadata(source).await?;
         anyhow::ensure!(metadata.is_file(), "snapshot source must be a regular file");

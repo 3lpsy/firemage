@@ -4,57 +4,12 @@ use firemage_wire::VmAction;
 
 pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
     match command {
+        Command::Hardware(command) => crate::hardware::run_vm(command, backend).await,
         Command::List => crate::print(&backend.vms().await?),
         Command::Get { id } => {
             crate::print(&backend.vm(&crate::resolve::vm(backend, &id).await?).await?)
         }
-        Command::Create {
-            vm,
-            input,
-            replace,
-            start,
-            wait,
-            timeout,
-            exit_code,
-            flags,
-        } => {
-            // The flags define the VM itself; per-run overrides belong to `vm start`.
-            anyhow::ensure!(start || flags.is_empty(), "outputs require --start");
-            anyhow::ensure!(
-                input.is_empty() || vm.file.is_some(),
-                "--input applies to --file specs"
-            );
-            let vm = match (vm.file.clone(), vm.is_by_fields()) {
-                // A raw spec is defined as is; ids inside it are the caller's business.
-                (Some(file), false) => {
-                    anyhow::ensure!(!replace, "--replace applies to VMs defined by name");
-                    let spec = super::spec::spec(&file, input)?;
-                    if let Some(direct) = backend.direct().filter(|_| start) {
-                        let scope = firemage_engine::Scope::from_specs([&spec]);
-                        crate::direct::ensure_preflight(direct.engine.config(), &scope)?;
-                    }
-                    backend.define(spec).await?
-                }
-                _ => {
-                    let toml = vm.document()?;
-                    if let Some(direct) = backend.direct().filter(|_| start) {
-                        let doc = firemage_runtime::parse_vm_config(&toml)?;
-                        let scope = firemage_engine::Scope::from_specs([&doc.vm]);
-                        crate::direct::ensure_preflight(direct.engine.config(), &scope)?;
-                    }
-                    if replace {
-                        crate::upsert::vm_document(backend, toml, None).await?
-                    } else {
-                        backend.import_vm(toml, None).await?
-                    }
-                }
-            };
-            if !start {
-                return crate::print(&vm);
-            }
-            eprintln!("VM {}", vm.id);
-            super::start::start(backend, &vm.id, None, &flags, wait, timeout, exit_code).await
-        }
+        Command::Create(args) => super::create::create(args, backend).await,
         Command::Start {
             id,
             overrides,
@@ -119,41 +74,19 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
                     .await?,
             )
         }
-        Command::Stop { id } => crate::print(
-            &backend
-                .action(&crate::resolve::vm(backend, &id).await?, VmAction::Stop)
-                .await?,
-        ),
-        Command::Pause { id } => crate::print(
-            &backend
-                .action(&crate::resolve::vm(backend, &id).await?, VmAction::Pause)
-                .await?,
-        ),
-        Command::Resume { id } => crate::print(
-            &backend
-                .action(&crate::resolve::vm(backend, &id).await?, VmAction::Resume)
-                .await?,
-        ),
-        Command::Shutdown { id } => crate::print(
-            &backend
-                .action(&crate::resolve::vm(backend, &id).await?, VmAction::Shutdown)
-                .await?,
-        ),
-        Command::Refresh { id } => crate::print(
-            &backend
-                .action(&crate::resolve::vm(backend, &id).await?, VmAction::Refresh)
-                .await?,
-        ),
-        Command::Prepare { id } => crate::print(
-            &backend
-                .action(&crate::resolve::vm(backend, &id).await?, VmAction::Prepare)
-                .await?,
-        ),
-        Command::Launch { id } => crate::print(
-            &backend
-                .action(&crate::resolve::vm(backend, &id).await?, VmAction::Launch)
-                .await?,
-        ),
+        Command::Rebuild {
+            id,
+            image,
+            size_mib,
+        } => super::volume::rebuild(backend, &id, image, size_mib).await,
+        Command::Volume(command) => super::volume::run(command, backend).await,
+        Command::Stop { id } => super::stop::stop(backend, &id).await,
+        Command::Pause { id } => action(backend, &id, VmAction::Pause).await,
+        Command::Resume { id } => action(backend, &id, VmAction::Resume).await,
+        Command::Shutdown { id } => action(backend, &id, VmAction::Shutdown).await,
+        Command::Refresh { id } => action(backend, &id, VmAction::Refresh).await,
+        Command::Prepare { id } => action(backend, &id, VmAction::Prepare).await,
+        Command::Launch { id } => action(backend, &id, VmAction::Launch).await,
         Command::Wait {
             id,
             timeout,
@@ -214,10 +147,19 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
             stream,
             run,
             follow,
+            segment,
+            full,
         } => {
             let vm = crate::resolve::vm(backend, &id).await?;
             let run = crate::resolve::run(backend, &vm, run.as_deref()).await?;
-            super::start::logs(backend, &vm, run.as_deref(), stream, follow).await
+            let read = super::start::LogRead {
+                run,
+                stream,
+                follow,
+                segment,
+                full,
+            };
+            super::start::logs(backend, &vm, read).await
         }
         Command::LaunchPlan { id } => crate::print(
             &backend
@@ -228,7 +170,17 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
         Command::Snapshot(command) => super::snapshot::run(command, backend).await,
         Command::Attachment(command) => super::attachment::run(command, backend).await,
         Command::Run(command) => super::run::run(command, backend).await,
+        Command::Monitoring { id, level } => super::monitoring::run(backend, &id, &level).await,
         Command::Network(command) => super::network::run(command, backend).await,
+        Command::Service(command) => super::service::run(command, backend).await,
         Command::File(command) => super::file::run(command, backend).await,
+        Command::Shell(args) => super::shell::run(backend, args).await,
+        Command::Attach(args) => super::attach::run(backend, args).await,
+        Command::Session(command) => super::session::run(command, backend).await,
     }
+}
+
+async fn action(backend: &Backend, id: &str, action: VmAction) -> anyhow::Result<()> {
+    let vm = crate::resolve::vm(backend, id).await?;
+    crate::print(&backend.action(&vm, action).await?)
 }

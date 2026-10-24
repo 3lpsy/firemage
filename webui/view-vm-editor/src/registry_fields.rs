@@ -89,14 +89,11 @@ fn SecretChoice(
     rsx! {
         div { class: "field",
             SecretFieldLabel { id: id.clone(), label, onrefresh, help }
-            select { id, value: "{value}", required, onchange: move |event| onchange.call(event.value()),
-                option { value: "", if required { "Choose a secret" } else { "System trust store" } }
-                for row in rows.as_array().into_iter().flatten() {
-                    option { value: r#"{text(row, "name")}"#, r#"{text(row, "name")}"# }
-                }
-                if !value.is_empty() && !rows.as_array().into_iter().flatten().any(|row| row["name"] == value) {
-                    option { value: "{value}", "{value} (not available to this account)" }
-                }
+            firemage_webui_component_controls::ResourceSelect {
+                id, value, required,
+                placeholder: if required { "Choose a secret" } else { "System trust store" },
+                options: rows.as_array().into_iter().flatten().map(|row| { let name = text(row, "name"); (name.clone(), name) }).collect(),
+                onchange,
             }
         }
     }

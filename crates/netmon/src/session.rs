@@ -10,7 +10,7 @@ use crate::{
 use anyhow::Context as _;
 use firemage_wire::NetworkEvent;
 use std::{
-    net::{IpAddr, Ipv4Addr},
+    net::IpAddr,
     path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard,
@@ -32,7 +32,7 @@ pub struct PcapConfig {
 pub struct SessionConfig {
     /// TAP interface name.
     pub interface: String,
-    pub guest: Ipv4Addr,
+    pub guests: Vec<IpAddr>,
     pub nflog_group: Option<u16>,
     pub pcap: Option<PcapConfig>,
     /// Gateway proxy and tunnel endpoints whose flows are `proxied`.
@@ -82,6 +82,13 @@ impl Context {
         }
     }
 
+    pub fn take_events(&self, table: &mut FlowTable) -> Vec<NetworkEvent> {
+        self.shared
+            .dropped
+            .fetch_add(table.take_dropped(), Ordering::Relaxed);
+        table.take_events()
+    }
+
     pub fn emit_all(&self, events: Vec<NetworkEvent>) {
         for event in events {
             self.emit(event);
@@ -107,23 +114,36 @@ pub struct Session {
 impl Session {
     /// Binds AF_PACKET before any traffic, binds nflog when a group is given, then starts the readers.
     pub fn start(config: SessionConfig, sink: Arc<dyn Sink>) -> anyhow::Result<Session> {
+        let socket = config.nflog_group.map(nflog::Socket::open).transpose()?;
+        Self::start_reserved(config, sink, socket)
+    }
+
+    /// Keeps the selected nflog group bound from rule installation through reader startup.
+    pub fn start_reserved(
+        config: SessionConfig,
+        sink: Arc<dyn Sink>,
+        nflog_socket: Option<nflog::Socket>,
+    ) -> anyhow::Result<Session> {
+        anyhow::ensure!(
+            config.nflog_group == nflog_socket.as_ref().map(nflog::Socket::group),
+            "nflog reservation does not match capture configuration"
+        );
         let socket = RawSocket::open(&config.interface)
             .with_context(|| format!("open AF_PACKET on {}", config.interface))?;
-        let nflog_socket = match config.nflog_group {
-            Some(group) => Some(nflog::Socket::open(group).map_err(anyhow::Error::from)?),
-            None => None,
-        };
         let pcap = config
             .pcap
             .as_ref()
             .map(Ring::open)
             .transpose()
-            .context("open pcap ring")?;
+            .map_err(|error| {
+                let message = format!("open pcap ring: {error}");
+                anyhow::Error::new(error).context(message)
+            })?;
         let shared = Arc::new(Shared::default());
         if let Some(ring) = &pcap {
             shared.pcap_bytes.store(ring.bytes(), Ordering::Relaxed);
         }
-        let table = FlowTable::new(IpAddr::V4(config.guest), nflog_socket.is_some())
+        let table = FlowTable::new_many(config.guests, nflog_socket.is_some())?
             .with_listeners(config.listeners.clone());
         let ctx = Context {
             shared,
@@ -132,19 +152,27 @@ impl Session {
             sink,
         };
         let packet_ctx = ctx.clone();
+        let buffer =
+            crate::limits::read_buffer(config.pcap.as_ref().is_some_and(|p| p.full_payload));
         let packet_thread = std::thread::Builder::new()
             .name("netmon-packet".into())
-            .spawn(move || packet::reader::run(socket, packet_ctx))
+            .spawn(move || packet::reader::run(socket, packet_ctx, buffer))
             .context("spawn packet reader")?;
         let nflog_thread = match nflog_socket {
             Some(socket) => {
                 let nflog_ctx = ctx.clone();
-                Some(
-                    std::thread::Builder::new()
-                        .name("netmon-nflog".into())
-                        .spawn(move || nflog::reader::run(socket, nflog_ctx))
-                        .context("spawn nflog reader")?,
-                )
+                match std::thread::Builder::new()
+                    .name("netmon-nflog".into())
+                    .spawn(move || nflog::reader::run(socket, nflog_ctx))
+                {
+                    Ok(thread) => Some(thread),
+                    Err(error) => {
+                        // A failed second spawn must not detach the already-running packet reader.
+                        ctx.shared.stop.store(true, Ordering::Release);
+                        let _ = packet_thread.join();
+                        return Err(error).context("spawn nflog reader");
+                    }
+                }
             }
             None => None,
         };
@@ -166,7 +194,7 @@ impl Session {
         let events = {
             let mut table = lock(&self.ctx.table);
             table.flush(now_ms());
-            table.take_events()
+            self.ctx.take_events(&mut table)
         };
         self.ctx.emit_all(events);
         self.ctx.flush_pcap();
@@ -199,7 +227,7 @@ impl Session {
         }
     }
 
-    /// Drops since the last call: sink refusals, kernel `tp_drops` and netlink ENOBUFS.
+    /// Drops since the last call: sink refusals, DNS decode limits, kernel `tp_drops` and netlink ENOBUFS.
     pub fn take_dropped(&self) -> u64 {
         self.ctx.shared.dropped.swap(0, Ordering::Relaxed)
     }
@@ -225,5 +253,5 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[cfg(test)]
-#[path = "session_tests.rs"]
+#[path = "tests/session_tests.rs"]
 mod tests;

@@ -1,4 +1,4 @@
-use crate::selection::*;
+use crate::{retention::policy_text, selection::*};
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -31,5 +31,18 @@ fn only_finished_runs_are_deletable() {
     assert_eq!(
         firemage_webui_component_controls::size(3 * 1024 * 1024 * 1024),
         "3.0 GiB"
+    );
+}
+
+#[test]
+fn policy_line_names_the_kept_run_count() {
+    assert_eq!(policy_text(&json!({"kind":"job"})), None);
+    assert_eq!(
+        policy_text(&json!({"keep_latest":1})).unwrap(),
+        "Keeps the latest finished run."
+    );
+    assert_eq!(
+        policy_text(&json!({"keep_latest":10})).unwrap(),
+        "Keeps the latest 10 finished runs."
     );
 }

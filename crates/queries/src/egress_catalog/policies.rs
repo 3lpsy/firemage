@@ -47,8 +47,16 @@ async fn validate(
 ) -> anyhow::Result<()> {
     firemage_wire::ensure_asset_id(owner)?;
     input.validate()?;
-    if let Some(id) = &input.upstream_proxy_id {
+    for id in input.policy.proxy_references() {
         super::upstream_proxy(db, owner, id).await?;
+    }
+    for id in input.policy.provider_references() {
+        let row = crate::credential_provider(db, owner, id).await?;
+        let source: firemage_wire::ProviderSource = serde_json::from_str(&row.spec)?;
+        anyhow::ensure!(
+            source.is_aws_provider(),
+            "egress signing requires an AWS credential provider"
+        );
     }
     validation::secrets(db, owner, input.policy.secret_names()).await
 }
@@ -58,6 +66,7 @@ pub async fn insert_egress_policy(
     input: &EgressPolicyInput,
 ) -> anyhow::Result<egress_policies::Model> {
     let tx = db.begin().await?;
+    crate::reserve_secret_graph(&tx, owner).await?;
     validate(&tx, owner, input).await?;
     let row = egress_policies::ActiveModel {
         id: Set(uuid::Uuid::new_v4().to_string()),
@@ -65,10 +74,10 @@ pub async fn insert_egress_policy(
         alias: Set(input.alias.clone()),
         revision: Set(1),
         spec: Set(serde_json::to_string(&input.policy)?),
-        upstream_proxy_id: Set(input.upstream_proxy_id.clone()),
     }
     .insert(&tx)
     .await?;
+    super::references::replace_policy_proxies(&tx, &row).await?;
     tx.commit().await?;
     Ok(row)
 }
@@ -81,6 +90,7 @@ pub async fn update_egress_policy(
     validation::ids(owner, id)?;
     let revision = validation::revision(input.revision)?;
     let tx = db.begin().await?;
+    crate::reserve_secret_graph(&tx, owner).await?;
     egress_policy(&tx, owner, id).await?;
     validate(&tx, owner, &input.input).await?;
     let result = egress_policies::Entity::update_many()
@@ -92,10 +102,6 @@ pub async fn update_egress_policy(
             egress_policies::Column::Spec,
             Expr::value(serde_json::to_string(&input.input.policy)?),
         )
-        .col_expr(
-            egress_policies::Column::UpstreamProxyId,
-            Expr::value(input.input.upstream_proxy_id.clone()),
-        )
         .col_expr(egress_policies::Column::Revision, Expr::value(revision + 1))
         .filter(egress_policies::Column::Id.eq(id))
         .filter(egress_policies::Column::OwnerId.eq(owner))
@@ -106,6 +112,7 @@ pub async fn update_egress_policy(
         return Err(validation::CatalogRevisionConflict.into());
     }
     let row = egress_policy(&tx, owner, id).await?;
+    super::references::replace_policy_proxies(&tx, &row).await?;
     tx.commit().await?;
     Ok(row)
 }
@@ -115,6 +122,7 @@ pub async fn delete_egress_policy(
     id: &str,
 ) -> anyhow::Result<()> {
     let tx = db.begin().await?;
+    crate::reserve_secret_graph(&tx, owner).await?;
     egress_policy(&tx, owner, id).await?;
     if !super::policy_vms(&tx, owner, id).await?.is_empty() {
         return Err(validation::CatalogInUse.into());

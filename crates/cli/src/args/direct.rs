@@ -21,11 +21,9 @@ pub enum DirectCommand {
         #[arg(long)]
         force: bool,
     },
-    /// Report privilege and tooling findings; --strict exits 1 on any finding.
-    Check {
-        #[arg(long)]
-        strict: bool,
-    },
+    /// Check this host for the directory's settings without opening it; exits 1 on a failure.
+    #[command(alias = "check")]
+    Doctor(crate::args::DoctorFlags),
     /// Upsert every manifest resource, then run its VMs in order.
     Apply {
         manifest: PathBuf,
@@ -41,7 +39,7 @@ pub enum DirectCommand {
     Dispose {
         #[arg(long)]
         yes: bool,
-        /// Dispose a directory that has no firemage.toml marker.
+        /// Dispose a directory that has no firemage.toml but still holds firemage.db or server.lock.
         #[arg(long)]
         force: bool,
     },

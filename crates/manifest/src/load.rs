@@ -1,6 +1,7 @@
-use crate::{AssetEntry, Entry, KernelEntry, Manifest, Output, PolicyEntry, SecretEntry};
+use crate::read::read_toml;
+use crate::{AssetEntry, Entry, KernelEntry, Manifest, PolicyEntry, ResolvedVm, SecretEntry};
 use anyhow::Context;
-use firemage_wire::{Asset, NetworkSpec, RunOverrides, UpstreamProxyInput, VmConfigDocument};
+use firemage_wire::{NetworkSpec, UpstreamProxyInput};
 use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
 
@@ -11,17 +12,15 @@ pub struct Loaded {
     pub base: PathBuf,
 }
 
-/// One VM with its document loaded and relative local disk paths absolutized.
-#[derive(Debug, Clone)]
-pub struct ResolvedVm {
-    pub document: VmConfigDocument,
-    pub outputs: Vec<Output>,
-    pub overrides: Option<RunOverrides>,
-}
-
 /// A manifest with every file reference read; what `validate` and `apply` work on.
 #[derive(Debug, Clone)]
 pub struct Resolved {
+    pub identities: Vec<firemage_wire::ManifestIdentity>,
+    pub server_trust: Vec<firemage_wire::ManifestServerTrust>,
+    pub identity_bindings: Vec<firemage_wire::ManifestIdentityBindings>,
+    pub service_maps: Vec<firemage_wire::ServiceMapDefinition>,
+    pub mounts: Vec<firemage_wire::MountDefinition>,
+    pub credential_providers: Vec<firemage_wire::CredentialProviderInput>,
     pub base: PathBuf,
     pub kernels: Vec<KernelEntry>,
     pub assets: Vec<AssetEntry>,
@@ -32,50 +31,52 @@ pub struct Resolved {
     pub vms: Vec<ResolvedVm>,
 }
 
-/// Replaces `${NAME}` with the environment variable `NAME`; `$$` is one literal dollar, so
-/// `$${NAME}` stays as written. Every referenced variable must be set, so a missing value
-/// fails before anything is created.
-pub fn interpolate(text: &str) -> anyhow::Result<String> {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find('$') {
-        let (head, tail) = rest.split_at(start);
-        out.push_str(head);
-        if let Some(after) = tail.strip_prefix("$$") {
-            out.push('$');
-            rest = after;
-        } else if tail.starts_with("${") {
-            let end = tail.find('}').context("unterminated ${ in manifest")?;
-            let name = &tail[2..end];
-            crate::ensure_env_name(name)?;
-            let value = std::env::var(name).with_context(|| {
-                format!("manifest references unset environment variable {name}")
-            })?;
-            out.push_str(&value);
-            rest = &tail[end + 1..];
-        } else {
-            out.push('$');
-            rest = &tail[1..];
-        }
-    }
-    out.push_str(rest);
-    Ok(out)
+/// Manifest text up to this size; referenced documents are capped at 1 MiB.
+const MANIFEST_MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+/// The manifest with `${VAR}` interpolated; what `load` and the apply paths read.
+pub fn parse(text: &str) -> anyhow::Result<Manifest> {
+    ensure_size(text)?;
+    parse_manifest(&crate::interpolate_toml(text)?)
 }
 
-pub fn parse(text: &str) -> anyhow::Result<Manifest> {
-    anyhow::ensure!(text.len() <= 4 * 1024 * 1024, "manifest exceeds 4 MiB");
-    let text = interpolate(text)?;
-    let manifest: Manifest = toml::from_str(&text).context("invalid manifest TOML")?;
+/// The manifest as written, for `manifest add|remove`, which rewrite the file: `${VAR}` and
+/// `$$` inside strings survive byte for byte. A template outside a string cannot parse.
+pub fn parse_raw(text: &str) -> anyhow::Result<Manifest> {
+    ensure_size(text)?;
+    parse_manifest(text).map_err(|error| {
+        if text.contains("${") {
+            anyhow::anyhow!(
+                "manifest add and remove rewrite the file and cannot keep this ${{VAR}}: {error:#}; edit it by hand"
+            )
+        } else {
+            error
+        }
+    })
+}
+
+fn ensure_size(text: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        text.len() as u64 <= MANIFEST_MAX_BYTES,
+        "manifest exceeds 4 MiB"
+    );
+    Ok(())
+}
+
+fn parse_manifest(text: &str) -> anyhow::Result<Manifest> {
+    let mut manifest: Manifest =
+        firemage_redact::from_toml(text).context("invalid manifest TOML")?;
     anyhow::ensure!(
         manifest.version == 1,
         "unsupported manifest version {}; expected version = 1",
         manifest.version
     );
+    crate::vm::type_configs(text, &mut manifest)?;
     Ok(manifest)
 }
 
 pub fn load(path: &Path) -> anyhow::Result<Loaded> {
-    let text = std::fs::read_to_string(path)
+    let text = crate::read::read_text(path, MANIFEST_MAX_BYTES)
         .with_context(|| format!("reading manifest {}", path.display()))?;
     let base = std::fs::canonicalize(path)?
         .parent()
@@ -87,12 +88,6 @@ pub fn load(path: &Path) -> anyhow::Result<Loaded> {
     })
 }
 
-fn read_toml<T: DeserializeOwned>(base: &Path, file: &crate::RelPath) -> anyhow::Result<T> {
-    let path = file.resolve(base)?;
-    let text = std::fs::read_to_string(&path)?;
-    anyhow::ensure!(text.len() <= 1024 * 1024, "{} exceeds 1 MiB", file.as_str());
-    toml::from_str(&text).with_context(|| format!("invalid TOML in {}", file.as_str()))
-}
 fn entry<T: DeserializeOwned + Clone>(base: &Path, entry: &Entry<T>) -> anyhow::Result<T> {
     match entry {
         Entry::File { file } => read_toml(base, file),
@@ -104,31 +99,25 @@ impl Loaded {
     pub fn resolve(&self) -> anyhow::Result<Resolved> {
         let m = &self.manifest;
         let base = &self.base;
-        let mut vms = Vec::with_capacity(m.vms.len());
-        for vm in &m.vms {
-            let mut document: VmConfigDocument = match (&vm.file, &vm.config) {
-                (Some(file), None) => read_toml(base, file)?,
-                (None, Some(config)) => config.clone(),
-                _ => anyhow::bail!("each VM entry needs exactly one of file or config"),
-            };
-            absolutize_local(base, &mut document)?;
-            let mut overrides = vm.overrides.clone();
-            if let Some(file) = &vm.userdata_file {
-                anyhow::ensure!(
-                    overrides.as_ref().is_none_or(|o| o.userdata.is_none()),
-                    "a VM entry names userdata_file or overrides.userdata, not both"
-                );
-                let text = std::fs::read_to_string(file.resolve(base)?)?;
-                anyhow::ensure!(text.len() <= 1024 * 1024, "{} exceeds 1 MiB", file.as_str());
-                overrides.get_or_insert_default().userdata = Some(interpolate(&text)?);
-            }
-            vms.push(ResolvedVm {
-                document,
-                outputs: vm.outputs.clone(),
-                overrides,
-            });
-        }
         Ok(Resolved {
+            identities: m.identities.clone(),
+            server_trust: m.server_trust.clone(),
+            identity_bindings: m.identity_bindings.clone(),
+            service_maps: m
+                .service_maps
+                .iter()
+                .map(|value| entry(base, value))
+                .collect::<anyhow::Result<_>>()?,
+            mounts: m
+                .mounts
+                .iter()
+                .map(|value| entry(base, value))
+                .collect::<anyhow::Result<_>>()?,
+            credential_providers: m
+                .credential_providers
+                .iter()
+                .map(|value| entry(base, value))
+                .collect::<anyhow::Result<_>>()?,
             base: base.clone(),
             kernels: m.kernels.clone(),
             assets: m.assets.clone(),
@@ -145,30 +134,15 @@ impl Loaded {
             egress: m
                 .egress
                 .iter()
-                .map(|e| entry(base, e))
+                .map(|e| crate::egress::resolve(base, e))
                 .collect::<anyhow::Result<_>>()?,
-            secrets: m.secrets.clone(),
-            vms,
+            secrets: crate::secrets::resolve(base, &m.secrets)?,
+            vms: m
+                .vms
+                .iter()
+                .enumerate()
+                .map(|(index, vm)| crate::vm::resolve(base, index + 1, vm))
+                .collect::<anyhow::Result<_>>()?,
         })
     }
-}
-
-/// Relative `Asset::Local` paths are manifest-relative; absolute ones pass through so an
-/// export round-trips. The runtime still enforces `local_asset_roots` on both.
-fn absolutize_local(base: &Path, document: &mut VmConfigDocument) -> anyhow::Result<()> {
-    let vm = &mut document.vm;
-    for asset in vm
-        .rootfs
-        .iter_mut()
-        .chain(vm.initrd.iter_mut())
-        .chain(vm.drives.iter_mut().map(|drive| &mut drive.asset))
-    {
-        if let Asset::Local { path } = asset
-            && path.is_relative()
-        {
-            let relative = crate::RelPath::new(path.to_string_lossy().into_owned())?;
-            *path = base.join(relative.as_str());
-        }
-    }
-    Ok(())
 }

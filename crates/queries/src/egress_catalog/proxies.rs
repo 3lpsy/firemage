@@ -63,9 +63,17 @@ pub async fn insert_upstream_proxy(
     input: &UpstreamProxyInput,
 ) -> anyhow::Result<upstream_proxies::Model> {
     let tx = db.begin().await?;
+    crate::reserve_secret_graph(&tx, owner).await?;
     validate(&tx, owner, input).await?;
+    let id = uuid::Uuid::new_v4().to_string();
+    crate::ensure_secret_graph(
+        &tx,
+        owner,
+        crate::GraphReplacement::Proxy(&id, &input.proxy, input.ca_secret.as_deref()),
+    )
+    .await?;
     let row = upstream_proxies::ActiveModel {
-        id: Set(uuid::Uuid::new_v4().to_string()),
+        id: Set(id),
         owner_id: Set(owner.into()),
         alias: Set(input.alias.clone()),
         revision: Set(1),
@@ -86,8 +94,15 @@ pub async fn update_upstream_proxy(
     validation::ids(owner, id)?;
     let revision = validation::revision(input.revision)?;
     let tx = db.begin().await?;
+    crate::reserve_secret_graph(&tx, owner).await?;
     upstream_proxy(&tx, owner, id).await?;
     validate(&tx, owner, &input.input).await?;
+    crate::ensure_secret_graph(
+        &tx,
+        owner,
+        crate::GraphReplacement::Proxy(id, &input.input.proxy, input.input.ca_secret.as_deref()),
+    )
+    .await?;
     let result = upstream_proxies::Entity::update_many()
         .col_expr(
             upstream_proxies::Column::Alias,
@@ -123,9 +138,28 @@ pub async fn delete_upstream_proxy(
     id: &str,
 ) -> anyhow::Result<()> {
     let tx = db.begin().await?;
+    crate::reserve_secret_graph(&tx, owner).await?;
     upstream_proxy(&tx, owner, id).await?;
-    if !super::proxy_policies(&tx, owner, id).await?.is_empty() {
+    if crate::route_migration::is_migrated_snapshot_proxy_referenced(&tx, owner, id).await?
+        || !super::proxy_policies(&tx, owner, id).await?.is_empty()
+        || !super::proxy_server_trusts(&tx, owner, id).await?.is_empty()
+        || !super::proxy_resource_vms(&tx, owner, id).await?.is_empty()
+        || !super::proxy_resource_mounts(&tx, owner, id)
+            .await?
+            .is_empty()
+        || !crate::proxy_catalog_sources(&tx, owner, id)
+            .await?
+            .is_empty()
+    {
         return Err(validation::CatalogInUse.into());
+    }
+    for row in crate::credential_providers(&tx, owner).await? {
+        let source: firemage_wire::ProviderSource = serde_json::from_str(&row.spec)?;
+        if let firemage_wire::ProviderSource::VaultKv(provider) = source
+            && matches!(provider.connection.route, firemage_wire::OutboundRoute::Proxy { proxy } if proxy == id)
+        {
+            return Err(validation::CatalogInUse.into());
+        }
     }
     upstream_proxies::Entity::delete_many()
         .filter(upstream_proxies::Column::Id.eq(id))

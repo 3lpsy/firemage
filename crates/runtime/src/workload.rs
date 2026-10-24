@@ -10,8 +10,12 @@ impl Runtime {
             && self.directory(id).join("rootfs.ext4").try_exists()?
         {
             anyhow::ensure!(
-                std::fs::read(self.directory(id).join("oci-init-version"))
-                    .is_ok_and(|version| version == b"1\n"),
+                self.prepared_init_version(id, spec).is_some_and(|version| {
+                    matches!(
+                        version.as_slice(),
+                        b"1\n" | b"3\n" | b"4\n" | b"5\n" | b"6\n"
+                    )
+                }),
                 "this prepared OCI disk predates configurable workloads; create a new VM for a command override or a Persistent OCI guest"
             );
         }
@@ -19,9 +23,16 @@ impl Runtime {
     }
 }
 
+/// Runs a TTY workload under `firemage-guest --main`. Init and `mount-workload.sh` both source
+/// the script, so the wrap is idempotent, and an empty command still reaches init's own check.
+const TTY_WRAP: &str = r#"if [ "$#" -gt 0 ] && [ -n "$1" ] && [ "$1" != /firemage/input/firemage/firemage-guest ]; then
+    set -- /firemage/input/firemage/firemage-guest --main -- "$@"
+fi
+"#;
+
 /// `firemage/workload.sh` for the managed OCI init. The guest protocol keeps its historical
 /// mode names: `one-shot` for a Job and `keep-alive` for a Persistent VM.
-pub(crate) fn script(kind: VmKind, command: Option<&[String]>) -> String {
+pub(crate) fn script(kind: VmKind, command: Option<&[String]>, tty: bool) -> String {
     let mode = match kind {
         VmKind::Job => "one-shot",
         VmKind::Persistent => "keep-alive",
@@ -34,9 +45,12 @@ pub(crate) fn script(kind: VmKind, command: Option<&[String]>) -> String {
         }
         script += "\n";
     }
+    if tty {
+        script += TTY_WRAP;
+    }
     script
 }
 
 #[cfg(test)]
-#[path = "workload_tests.rs"]
+#[path = "tests/workload_tests.rs"]
 mod tests;

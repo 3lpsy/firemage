@@ -16,7 +16,12 @@ async fn dispose_is_idempotent_and_ignores_dead_sockets() {
             ..Default::default()
         },
     );
-    assert!(runtime.dispose_host_state("unknown").await.is_empty());
+    assert!(
+        runtime
+            .dispose_host_state("01234567-89ab-cdef-0123-456789abcdef")
+            .await
+            .is_empty()
+    );
     let vm = runtime
         .define(
             &user.id,

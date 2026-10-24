@@ -5,6 +5,7 @@ use firemage_webui_routes::NetworkTab;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Filters {
     pub verdict: String,
+    pub protocol: String,
     pub q: String,
     pub port: String,
     pub since: Option<i64>,
@@ -18,6 +19,7 @@ pub fn kinds(tab: NetworkTab) -> &'static str {
         NetworkTab::Proxy => "http",
         NetworkTab::Tunnels => "tunnel",
         NetworkTab::Dns => "dns",
+        NetworkTab::Service => "",
     }
 }
 
@@ -32,6 +34,9 @@ pub fn query(
     let mut parts = vec![format!("kind={}", kinds(tab))];
     if let Some(run) = run.filter(|run| !run.is_empty()) {
         parts.push(format!("run={}", encode(run)));
+    }
+    if tab == NetworkTab::Proxy && matches!(filters.protocol.as_str(), "http" | "websocket") {
+        parts.push(format!("protocol={}", filters.protocol));
     }
     if !filters.verdict.is_empty() {
         parts.push(format!("verdict={}", encode(&filters.verdict)));

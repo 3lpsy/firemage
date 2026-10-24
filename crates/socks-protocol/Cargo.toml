@@ -1,0 +1,9 @@
+[package]
+name = "firemage-socks-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+tokio = { workspace = true, features = ["io-util"] }

@@ -47,6 +47,8 @@ pub enum AppliedAction {
     Created,
     Updated,
     Unchanged,
+    /// A VM kept its stored definition because its state cannot take the change.
+    Pending,
 }
 
 /// One resource after apply: its manifest key (name or alias), catalog id and, for a
@@ -59,6 +61,15 @@ pub struct AppliedResource {
     pub action: AppliedAction,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<AppliedRun>,
+    /// VM fields this apply changed or, when pending, the fields still waiting.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
+    /// The VM was running, paused or ready when its change applied.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live: bool,
+    /// Why a pending VM kept its stored definition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 impl AppliedResource {
     pub fn new(key: &str, id: Option<String>, action: AppliedAction) -> Self {
@@ -67,7 +78,28 @@ impl AppliedResource {
             id,
             action,
             run: None,
+            fields: Vec::new(),
+            live: false,
+            reason: None,
         }
+    }
+    /// Refuses a pending VM: starting it would boot the definition the manifest replaces.
+    pub fn ensure_runnable(&self) -> anyhow::Result<()> {
+        if self.action != AppliedAction::Pending {
+            return Ok(());
+        }
+        // A Stop or an unfinished live update defers before any field is compared.
+        anyhow::ensure!(
+            !self.fields.is_empty(),
+            "VM {} cannot take changes now ({}); apply again once it settles",
+            self.key,
+            self.reason.as_deref().unwrap_or("its state is changing")
+        );
+        anyhow::bail!(
+            "VM {} has changes waiting for a restart ({}); stop it and apply again",
+            self.key,
+            self.fields.join(", ")
+        )
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,6 +112,14 @@ pub struct AppliedRun {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ManifestApplied {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secret_sources: Vec<AppliedResource>,
+    pub server_trust: Vec<AppliedResource>,
+    pub identity_bindings: Vec<AppliedResource>,
+    pub service_maps: Vec<AppliedResource>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mounts: Vec<AppliedResource>,
+    pub credential_providers: Vec<AppliedResource>,
     pub kernels: Vec<AppliedResource>,
     pub assets: Vec<AppliedResource>,
     pub networks: Vec<AppliedResource>,

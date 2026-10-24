@@ -42,6 +42,12 @@ impl Runtime {
         }
         if is_restore {
             self.ensure_prepared_assets(row, spec).await?;
+            anyhow::ensure!(
+                !self.is_rootfs_growth_required(&row.id, spec)?,
+                "root disk growth is pending; start the VM normally before restoring a snapshot"
+            );
+        } else {
+            self.ensure_rootfs_size(row, spec).await?;
         }
         let args = self.config.firecracker_args.as_deref().unwrap_or_default();
         anyhow::ensure!(
@@ -113,6 +119,10 @@ impl Runtime {
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
-        anyhow::bail!("Firecracker socket did not become ready; inspect Firecracker logs")
+        // Firecracker's or the jailer's last stderr line names the cause, such as a missing loader.
+        let cause = crate::logs::last_line(&disks.logs.join("firecracker-stderr.log"))
+            .map(|line| format!(": {line}"))
+            .unwrap_or_default();
+        anyhow::bail!("Firecracker socket did not become ready{cause}; inspect Firecracker logs")
     }
 }

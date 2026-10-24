@@ -25,7 +25,8 @@ impl std::str::FromStr for LogStream {
     }
 }
 
-/// One window of a log file; `offset` is where the next read continues.
+/// One window of a log file; `offset` is where the next read continues. `reset` says the
+/// file shrank or rotated since `offset`; `segments` counts the rotated history files.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LogPage {
     pub text: String,
@@ -35,10 +36,21 @@ pub struct LogPage {
     pub reset: bool,
     pub stream: LogStream,
     pub legacy_available: bool,
+    #[serde(default)]
+    pub segments: u64,
 }
 
 /// Exported portable VM configuration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct VmConfigExport {
     pub toml: String,
+}
+
+/// The document holds environment values and userdata; only its size prints.
+impl std::fmt::Debug for VmConfigExport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VmConfigExport")
+            .field("toml", &firemage_redact::Len(self.toml.len()))
+            .finish()
+    }
 }

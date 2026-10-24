@@ -7,7 +7,7 @@ fn spec(name: &str, gateway: &str) -> NetworkSpec {
 }
 
 #[tokio::test]
-async fn networks_are_owner_scoped_and_refuse_edits_while_referenced() {
+async fn networks_are_owner_scoped_and_allow_only_compatible_edits_while_referenced() {
     let directory = tempfile::tempdir().unwrap();
     let db = firemage_queries::connect("sqlite::memory:").await.unwrap();
     let alice = firemage_queries::add_user(&db, "alice".into(), None, true, None)
@@ -54,6 +54,63 @@ async fn networks_are_owner_scoped_and_refuse_edits_while_referenced() {
         .update_network(&alice.id, "lan", spec("lan2", "10.9.0.1"))
         .await
         .unwrap();
+    let mut policy = spec("lan2", "10.9.0.1");
+    policy.policy = firemage_wire::NetworkPolicy::HostOnly {
+        address6: None,
+        address: Some("10.9.0.1".parse().unwrap()),
+    };
+    let updated = runtime
+        .update_network(&alice.id, &net.id, policy)
+        .await
+        .unwrap();
+    assert_eq!(updated.id, net.id);
+    assert_eq!(
+        firemage_queries::vm(&runtime.db, &alice.id, &vm.id)
+            .await
+            .unwrap()
+            .state,
+        "defined"
+    );
+    let row = firemage_queries::vm(&runtime.db, &alice.id, &vm.id)
+        .await
+        .unwrap();
+    firemage_queries::set_vm_state(&runtime.db, row, "starting", None, None)
+        .await
+        .unwrap();
+    let mut renamed = updated.spec;
+    renamed.name = "lan3".into();
+    runtime
+        .update_network(&alice.id, &net.id, renamed.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        firemage_queries::vm(&runtime.db, &alice.id, &vm.id)
+            .await
+            .unwrap()
+            .state,
+        "starting"
+    );
+    // A rename follows the 0.23 alias rule.
+    renamed.name = "lan_3".into();
+    let error = runtime
+        .update_network(&alice.id, &net.id, renamed.clone())
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().starts_with("network name must be"),
+        "{error}"
+    );
+    renamed.name = "lan2".into();
+    runtime
+        .update_network(&alice.id, &net.id, renamed)
+        .await
+        .unwrap();
+    let row = firemage_queries::vm(&runtime.db, &alice.id, &vm.id)
+        .await
+        .unwrap();
+    firemage_queries::set_vm_state(&runtime.db, row, "defined", None, None)
+        .await
+        .unwrap();
     let error = runtime
         .update_network(&alice.id, "lan2", spec("lan2", "10.9.0.3"))
         .await
@@ -64,4 +121,48 @@ async fn networks_are_owner_scoped_and_refuse_edits_while_referenced() {
     runtime.delete(&alice.id, &vm.id).await.unwrap();
     runtime.delete_network(&alice.id, "lan2").await.unwrap();
     assert!(runtime.networks(None).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn gateways_never_take_a_vm_address() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = firemage_queries::connect("sqlite::memory:").await.unwrap();
+    let owner = firemage_queries::add_user(&db, "alice".into(), None, true, None)
+        .await
+        .unwrap();
+    let runtime = Runtime::new(
+        db,
+        firemage_config::Server {
+            data_dir: Some(directory.path().into()),
+            ..Default::default()
+        },
+    );
+    runtime
+        .create_network(&owner.id, spec("a", "10.9.0.1"))
+        .await
+        .unwrap();
+    runtime
+        .define(
+            &owner.id,
+            serde_json::from_value(json!({"name":"vm","network":{"network":"a","address":"10.9.0.2","mac":"02:00:00:00:00:01"}})).unwrap(),
+        )
+        .await
+        .unwrap();
+    // A second network may reuse the subnet and gateway, never a VM's address.
+    runtime
+        .create_network(&owner.id, spec("b", "10.9.0.1"))
+        .await
+        .unwrap();
+    let error = runtime
+        .create_network(&owner.id, spec("c", "10.9.0.2"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("assigned to VM vm"), "{error}");
+    let error = runtime
+        .update_network(&owner.id, "b", spec("b", "10.9.0.2"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("assigned to VM vm"), "{error}");
 }

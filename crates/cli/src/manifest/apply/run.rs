@@ -1,10 +1,7 @@
 use super::ApplyOptions;
-use crate::{backend::Backend, direct::RunOutcome};
+use crate::{backend::Backend, direct::RunOutcome, tail::LogTail};
 use firemage_wire::{LogStream, ManifestVm, Vm, VmAction, VmState};
-use std::{
-    io::Write,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 /// Starts one applied VM over the API and follows it: echoes its serial console until it
 /// stops (or Ctrl-C stops it), then mirrors the exit code and fetches the declared outputs.
@@ -15,14 +12,10 @@ pub async fn follow(
     options: &ApplyOptions,
 ) -> anyhow::Result<RunOutcome> {
     let is_job = vm.config.vm.kind().is_job();
-    let mut offset = 0;
-    // A Persistent serial log is appended across boots; start after what is already there.
-    if !is_job
-        && let Ok(page) = backend
-            .read_log(id, None, Some(LogStream::Serial), None)
-            .await
-    {
-        offset = page.offset;
+    // The serial echo is best effort: a read error never ends the run.
+    let mut tail = LogTail::new(Some(LogStream::Serial), None);
+    if !is_job {
+        tail.skip_existing(backend, id).await;
     }
     let overrides = vm.overrides.clone();
     // The handler is armed before the start, as under direct: Ctrl-C during a long start is
@@ -30,13 +23,17 @@ pub async fn follow(
     let mut signal = Box::pin(firemage_engine::shutdown_signal());
     let mut interrupted = false;
     let mut start = Box::pin(backend.action(id, VmAction::Start { overrides }));
-    tokio::select! {
-        result = &mut start => { result?; }
+    let started = tokio::select! {
+        result = &mut start => result?,
         _ = &mut signal => {
             interrupted = true;
             eprintln!("interrupted; waiting for the start to settle ...");
-            start.await?;
+            start.await?
         }
+    };
+    let run_id = crate::job_follow::started_run(&started)?;
+    if run_id.is_some() {
+        tail = LogTail::new(Some(LogStream::Serial), run_id.as_deref());
     }
     let deadline = Instant::now() + Duration::from_secs(options.timeout);
     let current = loop {
@@ -47,13 +44,18 @@ pub async fn follow(
             }
         }
         if !options.quiet {
-            offset = pump(backend, id, offset).await;
+            let _ = tail.pump(backend, id).await;
         }
         if interrupted {
             eprintln!("stopping {} ...", vm.config.vm.name);
-            break backend.action(id, VmAction::Stop).await?;
+            let mut stopped = backend
+                .action(id, crate::job_follow::stop_action(run_id.as_deref()))
+                .await?;
+            crate::job_follow::observe(backend, &mut stopped, run_id.as_deref()).await?;
+            break stopped;
         }
-        let current = backend.action(id, VmAction::Refresh).await?;
+        let mut current = backend.action(id, VmAction::Refresh).await?;
+        crate::job_follow::observe(backend, &mut current, run_id.as_deref()).await?;
         if matches!(current.state, VmState::Stopped | VmState::Failed) {
             break current;
         }
@@ -63,12 +65,12 @@ pub async fn follow(
         );
     };
     if !options.quiet {
-        pump(backend, id, offset).await;
+        let _ = tail.pump(backend, id).await;
     }
     finish(
         backend,
         current,
-        is_job,
+        run_id.as_deref(),
         vm,
         &options.output_dir,
         interrupted,
@@ -76,38 +78,15 @@ pub async fn follow(
     .await
 }
 
-/// Prints the serial text after `offset`; a rotated log restarts from the beginning.
-async fn pump(backend: &Backend, id: &str, offset: u64) -> u64 {
-    match backend
-        .read_log(id, None, Some(LogStream::Serial), Some(offset))
-        .await
-    {
-        Ok(page) if page.reset => 0,
-        Ok(page) => {
-            if !page.text.is_empty() {
-                let mut out = std::io::stdout().lock();
-                let _ = out.write_all(page.text.as_bytes());
-                let _ = out.flush();
-            }
-            page.offset
-        }
-        Err(_) => offset,
-    }
-}
-
 async fn finish(
     backend: &Backend,
-    vm: Vm,
-    is_job: bool,
+    mut vm: Vm,
+    run_id: Option<&str>,
     entry: &ManifestVm,
     output_dir: &std::path::Path,
     interrupted: bool,
 ) -> anyhow::Result<RunOutcome> {
-    let run = if is_job {
-        backend.runs(&vm.id).await?.runs.into_iter().next()
-    } else {
-        None
-    };
+    let run = crate::job_follow::observe(backend, &mut vm, run_id).await?;
     if vm.state == VmState::Failed {
         eprintln!("VM failed: {}", vm.error.clone().unwrap_or_default());
     }
@@ -134,3 +113,7 @@ async fn finish(
         network: None,
     })
 }
+
+#[cfg(test)]
+#[path = "../tests/follow_tests.rs"]
+mod tests;

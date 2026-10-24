@@ -1,4 +1,4 @@
-use crate::{Resolved, ensure_env_name};
+use crate::Resolved;
 
 /// A local file or an import URL, never both.
 fn ensure_one_source(what: &str, file: bool, url: bool) -> anyhow::Result<()> {
@@ -8,8 +8,8 @@ fn ensure_one_source(what: &str, file: bool, url: bool) -> anyhow::Result<()> {
 
 impl Resolved {
     /// Offline checks: the file and environment rules of the on-disk schema, then the shared
-    /// document validation with local disks allowed. Returns warnings (referenced environment
-    /// variables that are unset right now); errors are hard failures.
+    /// document validation with local disks allowed. Returns warnings (secret variables unset
+    /// or value files missing right now); errors are hard failures.
     pub fn validate(&self) -> anyhow::Result<Vec<String>> {
         for kernel in &self.kernels {
             ensure_one_source(
@@ -24,33 +24,60 @@ impl Resolved {
                 asset.file.is_some(),
                 asset.url.is_some(),
             )?;
+            if asset.file.is_some() {
+                firemage_wire::FileAssetUpload {
+                    alias: asset.alias.clone(),
+                    filename: asset.filename.clone(),
+                }
+                .validate()?;
+            }
         }
         for secret in &self.secrets {
-            ensure_env_name(&secret.env)?;
+            secret.ensure_valid()?;
         }
         let document = self.document();
         document.validate(true)?;
-        // Direct apply resolves a policy's upstream proxy inside the manifest, so the
-        // reference is checked here rather than against a catalog.
+        // Offline validation resolves every rule and tunnel proxy inside the manifest.
         for policy in &document.egress {
-            if let Some(alias) = &policy.upstream_proxy {
+            for alias in policy.policy.proxy_references() {
                 anyhow::ensure!(
-                    document.upstream_proxies.iter().any(|p| &p.alias == alias),
+                    document.upstream_proxies.iter().any(|p| p.alias == alias),
                     "egress {} references unknown upstream proxy {alias:?}",
                     policy.alias
+                );
+            }
+        }
+        for connection in document
+            .kernels
+            .iter()
+            .filter_map(|row| row.connection.as_ref())
+            .chain(
+                document
+                    .assets
+                    .iter()
+                    .filter_map(|row| row.connection.as_ref()),
+            )
+            .chain(
+                document
+                    .vms
+                    .iter()
+                    .flat_map(|row| row.config.vm.resource_connections()),
+            )
+        {
+            if let firemage_wire::OutboundRoute::Proxy { proxy } = &connection.route {
+                anyhow::ensure!(
+                    document
+                        .upstream_proxies
+                        .iter()
+                        .any(|row| row.alias == *proxy),
+                    "resource references unknown upstream proxy {proxy:?}"
                 );
             }
         }
         Ok(self
             .secrets
             .iter()
-            .filter(|secret| std::env::var_os(&secret.env).is_none())
-            .map(|secret| {
-                format!(
-                    "secret {} reads unset environment variable {}",
-                    secret.name, secret.env
-                )
-            })
+            .filter_map(crate::SecretEntry::warning)
             .collect())
     }
 }

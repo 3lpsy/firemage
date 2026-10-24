@@ -3,8 +3,7 @@ use anyhow::Context;
 use firemage_wire::VmSpec;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
-use tokio::io::AsyncReadExt;
+use std::path::PathBuf;
 
 impl Runtime {
     async fn snapshot_network(&self, owner: &str, spec: &VmSpec) -> anyhow::Result<Value> {
@@ -25,12 +24,20 @@ impl Runtime {
         memory: &str,
     ) -> anyhow::Result<()> {
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
-        if spec.security.mode != firemage_wire::IsolationMode::Jailed
+        if !spec.memory_management.reclaim
+            && spec.security.mode != firemage_wire::IsolationMode::Jailed
+            && spec.network.is_none()
             && !self.is_restricted_network(&row.owner_id, &spec).await?
+            && spec.mounts.is_empty()
+            && self.guest_boot_snapshot(&row.id)?.is_none()
+            && self.rootfs_generation(&row.id)?.is_none()
         {
             return Ok(());
         }
-        let record = self.snapshot_record(row, state, memory).await?;
+        let mut record = self.snapshot_record(row, state, memory).await?;
+        if spec.network.is_some() {
+            record["gateway_mac"] = firemage_network::current_tap_mac(&row.id).await?.into();
+        }
         let path = self.snapshot_record_path(&row.id, &record)?;
         firemage_config::write_private(&path, &serde_json::to_vec(&record)?)
     }
@@ -39,25 +46,75 @@ impl Runtime {
         row: &firemage_orm::vms::Model,
         state: &str,
         memory: &str,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Option<String>> {
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
-        if spec.security.mode != firemage_wire::IsolationMode::Jailed
+        if !spec.memory_management.reclaim
+            && spec.security.mode != firemage_wire::IsolationMode::Jailed
+            && spec.network.is_none()
             && !self.is_restricted_network(&row.owner_id, &spec).await?
+            && spec.mounts.is_empty()
+            && self.guest_boot_snapshot(&row.id)?.is_none()
+            && self.rootfs_generation(&row.id)?.is_none()
+            && !self.has_snapshot_record(&row.id, state).await?
         {
-            return Ok(());
+            return Ok(None);
         }
         let mut expected = self.snapshot_record(row, state, memory).await?;
         let path = self.snapshot_record_path(&row.id, &expected)?;
-        let mut saved: Value = serde_json::from_slice(&tokio::fs::read(path).await.context(
-            "Firemage-only restore requires a snapshot created by this VM through Firemage",
-        )?)?;
+        let saved_bytes = match tokio::fs::read(path).await {
+            Ok(bytes) => bytes,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && !spec.memory_management.reclaim
+                    && spec.security.mode != firemage_wire::IsolationMode::Jailed
+                    && !self.is_restricted_network(&row.owner_id, &spec).await?
+                    && !spec
+                        .network
+                        .as_ref()
+                        .is_some_and(|net| net.address6.is_some())
+                    && spec.mounts.is_empty()
+                    && self.rootfs_generation(&row.id)?.is_none() =>
+            {
+                self.clear_guest_boot_snapshot(&row.id)?;
+                return Ok(None);
+            }
+            Err(error) => {
+                return Err(error)
+                    .context("restore requires a snapshot created by this VM through Firemage");
+            }
+        };
+        let mut saved: Value = serde_json::from_slice(&saved_bytes)?;
+        let gateway_mac = super::snapshot_restore::saved_gateway_mac(&mut saved, &spec)?;
+        let saved_boot = saved
+            .as_object_mut()
+            .and_then(|record| record.remove("guest_boot"));
+        self.ensure_mount_snapshot_control(&spec, saved_boot.as_ref())?;
+        expected
+            .as_object_mut()
+            .context("invalid snapshot record")?
+            .remove("guest_boot");
         self.normalize_snapshot_network(&row.owner_id, &mut saved, &mut expected)
             .await?;
+        super::snapshot_restore::normalize_mounts(&mut saved)?;
+        // The restored helper keeps the session limits and main PTY it booted with.
+        firemage_wire::ensure_same_terminal_limits(
+            super::snapshot_restore::take_web_terminal(&mut saved)?.as_ref(),
+            super::snapshot_restore::take_web_terminal(&mut expected)?.as_ref(),
+        )?;
+        anyhow::ensure!(
+            saved.get("workload_tty") == expected.get("workload_tty"),
+            "workload.tty settings changed since this snapshot; restore them to restore it"
+        );
         anyhow::ensure!(
             saved == expected,
             "snapshot provenance or network configuration changed; restore requires this VM's unchanged managed snapshot"
         );
-        Ok(())
+        if let Some(boot) = saved_boot {
+            self.restore_guest_boot_snapshot(&row.id, &boot)?;
+        } else {
+            self.clear_guest_boot_snapshot(&row.id)?;
+        }
+        Ok(gateway_mac)
     }
     async fn snapshot_record(
         &self,
@@ -72,11 +129,41 @@ impl Runtime {
             "snapshot memory must be a regular file"
         );
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
-        let mut record = json!({"version": 2, "vm_id": row.id, "state": state, "memory": memory, "state_sha256": state_hash(&state).await?, "network": self.snapshot_network(&row.owner_id, &spec).await?, "security": spec.security});
-        if let Some(terminal) = spec.web_terminal {
+        let mut record = json!({"version": 2, "vm_id": row.id, "state": state, "memory": memory, "state_sha256": super::snapshot_restore::state_hash(&state).await?, "network": self.snapshot_network(&row.owner_id, &spec).await?, "security": spec.security});
+        if spec.memory_management.reclaim {
+            record["memory_management"] = serde_json::to_value(spec.memory_management)?;
+        }
+        if let Some(boot) = self.guest_boot_snapshot(&row.id)? {
+            record["guest_boot"] = boot;
+        }
+        if let Some(generation) = self.rootfs_generation(&row.id)? {
+            record["rootfs_generation"] = generation.into();
+        }
+        if let Some(terminal) = &spec.web_terminal {
             record["web_terminal"] = serde_json::to_value(terminal)?;
         }
+        if !spec.mounts.is_empty() {
+            let bindings: Vec<_> = spec
+                .mounts
+                .iter()
+                .map(|mount| mount.data_binding())
+                .collect();
+            record["mounts"] = serde_json::to_value(bindings)?;
+        }
+        // Volumes stay attached in place, so a restore requires the same definitions.
+        if !spec.volumes.is_empty() {
+            record["volumes"] = serde_json::to_value(&spec.volumes)?;
+        }
+        // Only set when on, so records from before `workload.tty` still compare equal.
+        if let Some(main) = firemage_wire::main_config(&spec) {
+            record["workload_tty"] = serde_json::to_value(main)?;
+        }
         Ok(record)
+    }
+    async fn has_snapshot_record(&self, id: &str, state: &str) -> anyhow::Result<bool> {
+        let state = tokio::fs::canonicalize(state).await?;
+        let path = self.snapshot_record_path(id, &json!({"state": state}))?;
+        Ok(tokio::fs::try_exists(path).await?)
     }
     fn snapshot_record_path(&self, id: &str, record: &Value) -> anyhow::Result<PathBuf> {
         let state = record["state"]
@@ -140,28 +227,29 @@ impl Runtime {
     }
 }
 
-async fn state_hash(path: &Path) -> anyhow::Result<String> {
-    let mut file = tokio::fs::File::open(path).await?;
-    let metadata = file.metadata().await?;
-    anyhow::ensure!(
-        metadata.is_file() && metadata.len() <= 64 * 1024 * 1024,
-        "snapshot state must be a regular file up to 64 MiB"
-    );
-    let mut hash = Sha256::new();
-    let mut buffer = [0u8; 65536];
-    let mut total = 0;
-    loop {
-        let count = file.read(&mut buffer).await?;
-        if count == 0 {
-            break;
-        }
-        total += count;
-        anyhow::ensure!(total <= 64 * 1024 * 1024, "snapshot state exceeds 64 MiB");
-        hash.update(&buffer[..count]);
+// Loads a snapshot, naming a Firecracker release mismatch instead of the raw format fault.
+pub(crate) async fn load_snapshot(
+    fc: &firemage_firecracker::Firecracker,
+    load: Value,
+) -> anyhow::Result<()> {
+    fc.call("PUT", "/snapshot/load", load)
+        .await
+        .map(drop)
+        .map_err(describe_load_error)
+}
+
+// Upstream `SnapshotError::InvalidFormatVersion` in `src/vmm/src/snapshot/mod.rs` renders as
+// "Invalid data version: {0}"; recheck the text when upgrading Firecracker.
+fn describe_load_error(error: anyhow::Error) -> anyhow::Error {
+    if error.to_string().contains("Invalid data version") {
+        anyhow::anyhow!(
+            "snapshot was saved by an incompatible Firecracker release and cannot be restored on this host ({error})"
+        )
+    } else {
+        error
     }
-    Ok(format!("{:x}", hash.finalize()))
 }
 
 #[cfg(test)]
-#[path = "snapshot_tests.rs"]
+#[path = "tests/snapshot_tests.rs"]
 mod tests;

@@ -44,13 +44,13 @@ pub async fn catalog_details(h: &Harness, alias: &str) -> Result<()> {
         .await?
         .click()
         .await?;
-    h.absent(By::Css(".egress-catalog-drawer")).await?;
+    h.absent(By::Css(".catalog-drawer")).await?;
     let toggle = format!("button[aria-label='Toggle {alias} details']");
     h.element(By::Css(&toggle))
         .await?
         .send_keys(Key::Enter)
         .await?;
-    h.element(By::Css(".egress-catalog-drawer")).await?;
+    h.element(By::Css(".catalog-drawer")).await?;
     ensure!(
         h.element(By::Css(&toggle))
             .await?
@@ -60,9 +60,61 @@ pub async fn catalog_details(h: &Harness, alias: &str) -> Result<()> {
             == Some("true"),
         "egress chevron lost expanded state"
     );
-    h.click(By::XPath(format!("//table[contains(@class,'egress-catalog-table')]//tr[.//a[normalize-space()='{alias}']]/td[2]"))).await?;
-    h.absent(By::Css(".egress-catalog-drawer")).await?;
+    h.click(By::XPath(format!(
+        "//table[contains(@class,'catalog-table')]//tr[.//a[normalize-space()='{alias}']]/td[2]"
+    )))
+    .await?;
+    h.absent(By::Css(".catalog-drawer")).await?;
     h.click(By::LinkText(alias)).await?;
-    h.element(By::Css(".egress-catalog-drawer")).await?;
+    h.element(By::Css(".catalog-drawer")).await?;
+    Ok(())
+}
+
+// Verify the controls stay attached to their headings on desktop and phone widths.
+pub async fn rule_heading_alignment(h: &Harness) -> Result<()> {
+    super::responsive_forms::check(h, "policy-socks-rules").await?;
+    let window = h.driver.get_window_rect().await?;
+    for (width, height) in [(1440, 1000), (390, 844)] {
+        h.driver.set_window_rect(0, 0, width, height).await?;
+        h.element(By::Id("policy-section-socks"))
+            .await?
+            .scroll_into_view()
+            .await?;
+        let layout = h
+            .driver
+            .execute(
+                r#"
+            const section = document.getElementById('policy-section-socks');
+            const add = section.querySelector('button[aria-label="Add SOCKS rule"]');
+            const heading = add.closest('.section-heading').querySelector('h3');
+            const toggle = document.getElementById('egress-socks-enabled');
+            const summary = section.querySelector('summary');
+            const a = add.getBoundingClientRect(), h = heading.getBoundingClientRect();
+            const t = toggle.getBoundingClientRect(), s = summary.getBoundingClientRect();
+            return {addAligned: Math.abs((a.top+a.bottom-h.top-h.bottom)/2)<3,
+                toggleAligned: t.top>=s.top && t.bottom<=s.bottom,
+                contained: document.documentElement.scrollWidth<=window.innerWidth};
+        "#,
+                vec![],
+            )
+            .await?
+            .json()
+            .clone();
+        ensure!(
+            layout["addAligned"] == true
+                && layout["toggleAligned"] == true
+                && layout["contained"] == true,
+            "SOCKS controls misplaced at {width}px: {layout}"
+        );
+        h.screenshot(&format!("socks-rule-form-{width}")).await?;
+    }
+    h.driver
+        .set_window_rect(
+            window.x,
+            window.y,
+            window.width.try_into()?,
+            window.height.try_into()?,
+        )
+        .await?;
     Ok(())
 }

@@ -1,0 +1,13 @@
+Firemage SSH server probe
+
+Algorithm preference tables and protocol interoperability references are adapted
+from russh 0.63.3, revision f33baf439be8c59c49cb6cb2ae5976c579495bdf.
+https://github.com/Eugeny/russh
+
+Russh is licensed under the Apache License, Version 2.0.
+Copyright 2016 Pierre-Étienne Meunier and the russh contributors.
+The applicable license is retained in LICENSE-APACHE.
+
+Firemage's server-probe framing, negotiation, exchange and verification adapters
+were authored for this crate, with russh's algorithm tables and protocol behavior
+as compatibility references. Cryptographic implementations are dependencies.

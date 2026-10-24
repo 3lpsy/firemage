@@ -1,8 +1,11 @@
 Shared egress catalog and VM egress views.
 
-- `#egress` lists policies and upstream proxies with usage details and protected deletion.
-- Alias links and keyboard-accessible chevrons open resource inspectors; selecting a row again closes its inspector.
-- Policy Create/Edit pages use section navigation and collapsible HTTP, tunnel, upstream and TLS editors; proxy editing uses a dialog.
-- VM forms select reusable policies and preserve their draft while creating one. VM details can assign policies while running.
-- Secret-backed headers, signing and proxy credentials remain references; live updates use revision guards and report server failures.
-- The server enforces ownership, dependency checks, live engine updates and deletion restrictions.
+- `#egress` lists policies and upstream proxies with usage details and protected deletion. Policy rows summarize distinct routes; inspectors show each rule and tunnel's choice. The tabs, search, rows and inspector frame come from `component-layout`'s catalog.
+- Policy Create/Edit pages pair request matching with a Connection column. Each allow rule and TCP destination selects Server default, Direct, or an owned proxy. Deny payloads omit routes; destination CIDRs constrain direct and proxied TCP traffic.
+- Policy and upstream proxy create/edit pages use `component-layout`'s `FormPage`: `#egress/{policies|proxies}/new` and `/{id}/edit`. A rule's + opens the proxy page in place of the policy, which stays mounted but hidden so its draft survives. Focus moves to the proxy alias; Back, Cancel or a save returns focus to that row's selector, and a save also selects the proxy. Members get the administrator notice before an edit page loads.
+- Proxy selectors support search and refresh. Headers, signing and proxy credentials retain secret references. The server enforces ownership, revisions and dependencies.
+- Duplicate preserves the policy's rule routes. VM forms retain their drafts while creating policies, and VM details show each effective route and support live policy assignment. IPv4/IPv6 listener endpoints are listed separately with copy controls.
+- VM Egress groups Policy, Proxy, Rules and Tunnels at `#vms/{id}/egress/{policy|proxy|rules|tunnels}`. Rules and tunnels use compact tables; Proxy holds listener endpoints, highlighted environment variables and CA details. A bare `egress` opens Policy.
+- Rule `clients` and `rewrite_host` have no fields yet; saves keep them, and converting to deny drops `rewrite_host`.
+- HTTP allow rules opt into WebSockets with an idle timeout. Disabling preserves the local draft; saving or converting to deny removes the capability. Existing upstream and CIDR choices apply to the handshake.
+- Tunnel destinations also support named host Unix socket grants. Owner-filtered discovery shows socket availability; switching destination types keeps inactive fields in the draft and omits them on save. Unix traffic is always direct.

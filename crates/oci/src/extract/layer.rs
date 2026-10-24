@@ -17,15 +17,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Applies one compressed layer to `root`; the decompression spool lives in `spool_dir`.
 pub(crate) fn apply_layer(
     root: &Path,
-    archive: &Path,
+    archive: File,
+    spool_dir: &Path,
     media_type: &str,
     expected_diff_id: &str,
     budget: &mut ExtractionBudget,
 ) -> Result<()> {
     let root = Root::with_budget(root, budget)?;
-    let mut file = archive::spool(archive, media_type, expected_diff_id, budget)?;
+    let mut file = archive::spool(archive, spool_dir, media_type, expected_diff_id, budget)?;
     let mut whiteouts = Vec::new();
     let mut paths = BTreeSet::new();
     let mut path_bytes = 0;

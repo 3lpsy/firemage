@@ -5,9 +5,15 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+url.workspace = true
+toml.workspace = true
+firemage-update = { path = "../update" }
+firemage-mount-types = { path = "../mount-types" }
+firemage-redact = { path = "../redact" }
+firemage-outbound = { path = "../outbound" }
 firemage-guest-protocol = { path = "../guest-protocol" }
 futures-util = "0.3"
-tokio-util = { version = "0.7", features = ["io"] }
+tokio-util = { version = "0.7", features = ["io", "rt"] }
 tokio-stream = "0.1"
 firemage-kernels = { path = "../kernels" }
 anyhow.workspace = true
@@ -24,14 +30,30 @@ firemage-auth = { path = "../auth" }
 firemage-runtime = { path = "../runtime" }
 firemage-manifest-apply = { path = "../manifest-apply" }
 firemage-engine = { path = "../engine" }
-axum-server = { version = "0.7", features = ["tls-rustls"] }
+axum-server.workspace = true
 jsonwebtoken = "9"
 base64 = "0.22"
 sha2.workspace = true
 tracing.workspace = true
 libc.workspace = true
 tempfile.workspace = true
+zeroize = "1"
+http-body-util = "0.1"
 
 [dev-dependencies]
+async-trait = "0.1"
+rcgen = "0.13"
+firemage-identity-test-support = { path = "../identity-test-support" }
+firemage-identity-import = { path = "../identity-import" }
+firemage-identity-tls = { path = "../identity-tls" }
+openssl = "0.10.81"
+tokio-rustls.workspace = true
+firemage-logging = { path = "../logging", features = ["capture"] }
+tokio-tungstenite = "0.29"
 firemage-snapshots = { path = "../snapshots" }
+firemage-client = { path = "../client" }
 tower.workspace = true
+
+[[test]]
+name = "credentials_worker"
+harness = false

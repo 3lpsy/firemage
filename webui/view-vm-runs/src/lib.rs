@@ -1,6 +1,8 @@
-//! History tab of a Job VM: every run with state, exit code and disk size, multi-select delete.
+//! History tab of a Job VM: every run with state, exit code and disk usage, multi-select delete.
 mod delete;
+mod disk_usage;
 mod overrides;
+mod retention;
 mod selection;
 mod table;
 use dioxus::prelude::*;
@@ -14,6 +16,7 @@ use std::collections::BTreeSet;
 pub fn RunHistory(vm: Value, onchanged: EventHandler<()>) -> Element {
     let auth = use_auth();
     let id = text(&vm, "id");
+    let policy = retention::policy_text(&vm["spec"]);
     let mut refresh = use_signal(|| 0u32);
     let mut selected = use_signal(BTreeSet::<String>::new);
     // Runs the open delete dialog targets; a per-row delete leaves the multi-selection alone.
@@ -31,7 +34,9 @@ pub fn RunHistory(vm: Value, onchanged: EventHandler<()>) -> Element {
     use_future(move || async move {
         loop {
             gloo_timers::future::TimeoutFuture::new(5000).await;
-            refresh += 1;
+            if !runs.pending() {
+                refresh += 1;
+            }
         }
     });
     let rows = runs
@@ -63,12 +68,13 @@ pub fn RunHistory(vm: Value, onchanged: EventHandler<()>) -> Element {
                 h3 { "History" }
                 div { class: "actions",
                     Info { title: "Run history",
-                        p { "Every start of a Job boots a fresh clone of the base disk. Each run keeps that disk, its serial output, Firecracker logs, status and guest exit code until you delete it." }
+                        p { "Every start of a Job boots a fresh clone of the base disk. Each run keeps that disk, its serial output, Firecracker logs, status and guest exit code until you delete it or Keep latest runs removes it." }
                         p { "Select a run to read its files and logs. Deleting a run removes its disk and logs; the VM definition and base disk stay." }
                     }
                     button { class: "icon-button", title: "Refresh runs", "aria-label": "Refresh runs", onclick: move |_| refresh += 1, Icon { name: "refresh", size: 16 } }
                 }
             }
+            if let Some(policy) = policy { p { class: "muted small", "{policy}" } }
             Notice { message: error() }
             if auth.is_admin() && !rows.is_empty() {
                 div { class: "history-bar",

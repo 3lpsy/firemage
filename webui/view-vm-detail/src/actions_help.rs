@@ -20,7 +20,7 @@ pub fn ActionsHelp() -> Element {
                 dd { "Continues a paused guest from where it stopped." }
                 dt { "Shut down" }
                 dd { "Sends Ctrl+Alt+Del to request shutdown. Requires guest support." }
-                dt { "Stop" }
+                dt { "Force Stop" }
                 dd { "Force-stops Firecracker. Unsaved guest data may be lost." }
                 dt { "Refresh" }
                 dd { "Checks Firecracker and its process to update the displayed VM state." }

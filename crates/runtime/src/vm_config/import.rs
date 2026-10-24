@@ -1,4 +1,5 @@
 use crate::Runtime;
+use crate::VmEdit;
 use anyhow::Context;
 use firemage_wire::{Vm, VmConfigDocument, VmConfigImport, VmConfigPreview, VmSpec};
 
@@ -14,7 +15,7 @@ pub struct ImportOptions {
 /// Parses a portable VM document with the API size limit.
 pub fn parse_vm_config(toml: &str) -> anyhow::Result<VmConfigDocument> {
     anyhow::ensure!(toml.len() <= 1024 * 1024, "VM config import exceeds 1 MiB");
-    toml::from_str(toml).context("invalid portable VM config")
+    firemage_redact::from_toml(toml).context("invalid portable VM config")
 }
 
 impl Runtime {
@@ -52,23 +53,53 @@ impl Runtime {
             None => self.define(owner, spec).await,
         }
     }
+    /// Replaces `existing` from a portable document only where its normalized spec differs.
+    pub async fn converge_vm_document(
+        &self,
+        owner: &str,
+        doc: VmConfigDocument,
+        existing: &str,
+        options: ImportOptions,
+    ) -> anyhow::Result<VmEdit> {
+        let (spec, _) = self
+            .resolve_vm_document(owner, doc, Some(existing), options)
+            .await?;
+        self.converge(owner, existing, spec).await
+    }
     pub async fn import_vm_config(
         &self,
         owner: &str,
         input: &VmConfigImport,
         existing: Option<&str>,
     ) -> anyhow::Result<Vm> {
-        let doc = parse_vm_config(&input.toml)?;
-        self.import_vm_document(
-            owner,
-            doc,
-            input.name.clone(),
-            existing,
-            ImportOptions {
-                keep_address: input.keep_address,
-                ..ImportOptions::default()
-            },
-        )
-        .await
+        self.import_vm_config_if_match(owner, input, existing, None)
+            .await
+    }
+    pub async fn import_vm_config_if_match(
+        &self,
+        owner: &str,
+        input: &VmConfigImport,
+        existing: Option<&str>,
+        revision: Option<&str>,
+    ) -> anyhow::Result<Vm> {
+        let mut doc = parse_vm_config(&input.toml)?;
+        if let Some(name) = &input.name {
+            doc.vm.name.clone_from(name);
+        }
+        let (spec, _) = self
+            .resolve_vm_document(
+                owner,
+                doc,
+                existing,
+                ImportOptions {
+                    keep_address: input.keep_address,
+                    ..ImportOptions::default()
+                },
+            )
+            .await?;
+        match existing {
+            Some(id) => self.update_if_match(owner, id, spec, revision).await,
+            None => self.define(owner, spec).await,
+        }
     }
 }

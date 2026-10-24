@@ -16,6 +16,16 @@ fn query(path: &str, filter: &NetworkEventFilter) -> anyhow::Result<String> {
         };
         pair("run", filter.run.clone());
         pair("kind", filter.kind.clone());
+        pair(
+            "protocol",
+            filter.protocol.map(|protocol| {
+                match protocol {
+                    firemage_wire::NetworkProtocol::Http => "http",
+                    firemage_wire::NetworkProtocol::WebSocket => "websocket",
+                }
+                .to_owned()
+            }),
+        );
         pair("verdict", filter.verdict.map(|v| v.as_str().to_owned()));
         pair("q", filter.q.clone());
         pair("port", filter.port.map(|v| v.to_string()));
@@ -122,7 +132,7 @@ impl Backend {
                 loop {
                     let page = direct
                         .runtime()
-                        .network_events(&direct.owner, id, &filter)
+                        .network_event_page(&direct.owner, id, &filter)
                         .await?;
                     for event in &page.events {
                         lines.push_str(&serde_json::to_string(event)?);
@@ -138,26 +148,41 @@ impl Backend {
             }
         }
     }
-    pub async fn network_pcap(&self, id: &str, run: Option<&str>) -> anyhow::Result<Vec<u8>> {
+    pub async fn download_network_pcap(
+        &self,
+        id: &str,
+        run: Option<&str>,
+        output: &std::path::Path,
+    ) -> anyhow::Result<u64> {
         match self {
             Self::Remote(client) => {
                 client
-                    .get_bytes(
+                    .download_to(
                         &run_query(&format!("/v1/vms/{id}/network/pcap"), run),
+                        output,
                         64 * 1024 * 1024 * 1024,
                     )
                     .await
             }
             Self::Direct(direct) => {
-                use std::io::Read;
                 let mut merged = direct
                     .runtime()
                     .network_pcap(&direct.owner, id, run)
                     .await?
                     .ok_or_else(|| anyhow::anyhow!("no packet capture for this scope"))?;
-                let mut bytes = Vec::new();
-                merged.read_to_end(&mut bytes)?;
-                Ok(bytes)
+                let output = output.to_path_buf();
+                tokio::task::spawn_blocking(move || {
+                    let parent = output
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .unwrap_or(std::path::Path::new("."));
+                    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+                    let size = std::io::copy(&mut merged, &mut file)?;
+                    file.persist_noclobber(&output)
+                        .map_err(|error| error.error)?;
+                    anyhow::Ok(size)
+                })
+                .await?
             }
         }
     }

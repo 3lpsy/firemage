@@ -1,5 +1,5 @@
 use anyhow::Context;
-use firemage_firecracker::Firecracker;
+use firemage_firecracker::{Firecracker, minor_release};
 use firemage_wire::{IsolationMode, SnapshotManifest, VmSpec};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -15,12 +15,47 @@ pub(super) fn ensure_target(manifest: &SnapshotManifest, target: &VmSpec) -> any
         "snapshot architecture differs from this host"
     );
     let source = &manifest.spec;
+    if let Some(firemage_wire::Asset::Oci { size_mib, .. }) = &target.rootfs {
+        let capacity = size_mib
+            .checked_mul(1024 * 1024)
+            .context("root disk size overflow")?;
+        let saved = manifest
+            .files
+            .get("rootfs.ext4")
+            .context("snapshot root disk is missing")?;
+        anyhow::ensure!(
+            saved.size_bytes <= capacity,
+            "snapshot root disk exceeds target root size; increase the target size before restoring"
+        );
+    }
+    anyhow::ensure!(
+        source.mounts.is_empty() || manifest.files.contains_key("mounts-frozen"),
+        "mounted snapshot lacks the workload-freeze contract"
+    );
     anyhow::ensure!(
         source.web_terminal.is_some() == target.web_terminal.is_some(),
         "snapshot Web Terminal capability differs from target VM"
     );
+    firemage_wire::ensure_same_terminal_limits(
+        source.web_terminal.as_ref(),
+        target.web_terminal.as_ref(),
+    )?;
+    // The restored guest runs its main process with or without the PTY it booted with.
+    anyhow::ensure!(
+        firemage_wire::main_config(source) == firemage_wire::main_config(target),
+        "workload.tty settings changed since this snapshot; restore them to restore it"
+    );
+    anyhow::ensure!(
+        source.mounts.len() == target.mounts.len()
+            && source
+                .mounts
+                .iter()
+                .zip(&target.mounts)
+                .all(|(source, target)| source.is_data_binding_equal(target)),
+        "snapshot mount attachments differ from target VM"
+    );
     if manifest.files.contains_key("egress-bootstrap")
-        || source.egress_policy.is_some()
+        || !source.egress_policies.is_empty()
         || source
             .egress
             .as_ref()
@@ -42,6 +77,10 @@ pub(super) fn ensure_target(manifest: &SnapshotManifest, target: &VmSpec) -> any
         "snapshot CPU or memory differs from target VM"
     );
     anyhow::ensure!(
+        source.memory_management == target.memory_management,
+        "snapshot memory management differs from target VM"
+    );
+    anyhow::ensure!(
         source.initrd.is_some() == target.initrd.is_some(),
         "snapshot initrd configuration differs from target VM"
     );
@@ -58,7 +97,8 @@ pub(super) fn ensure_target(manifest: &SnapshotManifest, target: &VmSpec) -> any
     match (&source.network, &target.network) {
         (None, None) => (),
         (Some(source), Some(target)) => anyhow::ensure!(
-            source.address == target.address && source.mac.eq_ignore_ascii_case(&target.mac),
+            source.addresses() == target.addresses()
+                && source.mac()?.eq_ignore_ascii_case(target.mac()?),
             "snapshot guest IP or MAC differs from target VM"
         ),
         _ => anyhow::bail!("snapshot network interface differs from target VM"),
@@ -66,15 +106,42 @@ pub(super) fn ensure_target(manifest: &SnapshotManifest, target: &VmSpec) -> any
     Ok(())
 }
 
-pub(super) async fn ensure_devices(fc: &Firecracker, spec: &VmSpec) -> anyhow::Result<Value> {
+// Snapshot formats change only in minor releases, so a patch upgrade keeps restoring. Loading an
+// older minor's format is upstream behavior this check does not rely on.
+pub(super) fn ensure_firecracker(manifest: &SnapshotManifest, host: &Value) -> anyhow::Result<()> {
+    let host = host["firecracker_version"]
+        .as_str()
+        .context("missing Firecracker version")?;
+    let saved = &manifest.firecracker_version;
+    let is_compatible = match (minor_release(host), minor_release(saved)) {
+        (Some(host), Some(saved)) => host == saved,
+        _ => host == saved,
+    };
+    anyhow::ensure!(
+        is_compatible,
+        "snapshot was saved by Firecracker {saved}; this host runs {host}, which cannot restore it"
+    );
+    Ok(())
+}
+
+pub(super) async fn ensure_devices(
+    fc: &Firecracker,
+    spec: &VmSpec,
+    vsock: bool,
+) -> anyhow::Result<Value> {
     let config = fc.call("GET", "/vm/config", Value::Null).await?;
-    ensure_config(&config, spec)?;
+    ensure_config_with_vsock(&config, spec, vsock)?;
     Ok(config)
 }
 
+#[cfg(test)]
 pub(super) fn ensure_config(config: &Value, spec: &VmSpec) -> anyhow::Result<()> {
+    ensure_config_with_vsock(config, spec, spec.is_provisioned())
+}
+
+fn ensure_config_with_vsock(config: &Value, spec: &VmSpec, vsock: bool) -> anyhow::Result<()> {
     anyhow::ensure!(config.is_object(), "invalid Firecracker configuration");
-    if spec.web_terminal.is_some() {
+    if vsock {
         anyhow::ensure!(
             config["vsock"]["guest_cid"] == crate::web_shell::SHELL_CID
                 && config["vsock"]["uds_path"] == crate::web_shell::JAILED_SHELL_SOCKET,
@@ -86,7 +153,8 @@ pub(super) fn ensure_config(config: &Value, spec: &VmSpec) -> anyhow::Result<()>
             "snapshots do not support unmanaged vsock configuration"
         );
     }
-    for field in ["balloon", "cpu-config", "memory-hotplug"] {
+    crate::memory_reclaim::ensure_configuration(&config["balloon"], spec)?;
+    for field in ["cpu-config", "memory-hotplug"] {
         anyhow::ensure!(
             config[field].is_null(),
             "snapshots do not support unmanaged {field} configuration"
@@ -169,7 +237,7 @@ pub(super) fn ensure_config(config: &Value, spec: &VmSpec) -> anyhow::Result<()>
                 && nics[0]["iface_id"] == "eth0"
                 && nics[0]["guest_mac"]
                     .as_str()
-                    .is_some_and(|mac| mac.eq_ignore_ascii_case(&net.mac)),
+                    .is_some_and(|mac| net.mac().is_ok_and(|own| mac.eq_ignore_ascii_case(own))),
             "snapshot guest network interface differs from VM definition"
         ),
     }

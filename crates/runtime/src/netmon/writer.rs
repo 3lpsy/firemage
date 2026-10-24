@@ -79,13 +79,23 @@ impl Runtime {
                     capture.live.lock().expect("capture totals").dropped += dropped;
                     batch.insert(0, marker(json!({"kind":"dropped","n":dropped})));
                 }
-                if stopping && capture.is_persistent() {
-                    batch.push(marker(json!({"kind":"stop"})));
+                if stopping {
+                    let reason = *capture.stop_reason.lock().expect("capture stop reason");
+                    if let Some(kind) = reason.marker(capture.is_persistent()) {
+                        batch.push(marker(json!({"kind":kind})));
+                    }
                 }
                 runtime.write_batch(&capture, batch).await;
+                if stopping {
+                    super::websocket::close(&capture);
+                }
+                runtime.flush_websockets(&capture).await;
                 ticks += 1;
                 if ticks.is_multiple_of(COUNTER_TICKS) || stopping {
                     runtime.read_counters(&capture).await;
+                    if let Err(error) = runtime.persist_capture_totals(&capture).await {
+                        tracing::warn!(vm = %capture.vm_id, "network capture checkpoint failed: {error}");
+                    }
                 }
                 if stopping {
                     break;
@@ -148,8 +158,9 @@ impl Runtime {
         live.capped |= reached;
     }
 
-    /// Reads the rule counters and accumulates deltas so a `replace_rules` reset loses nothing.
+    /// Reads cumulative rule counters, including the network layer's banked replacements.
     pub(crate) async fn read_counters(&self, capture: &Capture) {
+        let _guard = capture.counter_read.lock().await;
         let Ok(reading) = firemage_network::counters(&capture.vm_id).await else {
             return;
         };

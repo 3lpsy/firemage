@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 use firemage_webui_component_controls::*;
 use firemage_webui_component_value_source::ValueSource;
-use firemage_webui_provider_api::{request, text};
+use firemage_webui_provider_api::update_vm;
 use firemage_webui_provider_auth::use_auth;
 use serde_json::{Value, json};
 
@@ -13,6 +13,7 @@ pub fn EnvironmentEditor(
     #[props(default)] onapply: Option<EventHandler<Value>>,
 ) -> Element {
     let auth = use_auth();
+    let vm = use_signal(|| vm).read().clone();
     let mut rows = use_signal(|| {
         vm["spec"]["environment"]
             .as_object()
@@ -35,10 +36,10 @@ pub fn EnvironmentEditor(
                 let mut spec = vm["spec"].clone();
                 spec["environment"] = Value::Object(environment);
                 if let Some(onapply) = onapply { onapply.call(spec); return; }
-                let path = format!("/v1/vms/{}", text(&vm, "id"));
+                let vm = vm.clone();
                 busy.set(true); error.set(String::new());
                 spawn(async move {
-                    match request("PUT", &path, Some(spec), &auth.csrf()).await {
+                    match update_vm(&vm, spec, &auth.csrf()).await {
                         Ok(_) => onsaved.call(()), Err(message) => error.set(message),
                     }
                     busy.set(false);

@@ -5,8 +5,9 @@ use std::{net::Ipv4Addr, path::PathBuf};
 /// Guest network wiring resolved from the VM's network definition.
 pub(crate) struct ResolvedNetwork {
     pub attachment: NetworkAttachment,
-    pub gateway: Ipv4Addr,
-    pub netmask: Ipv4Addr,
+    pub mac: String,
+    pub gateway: Option<Ipv4Addr>,
+    pub netmask: Option<Ipv4Addr>,
     pub tap: String,
 }
 /// Host paths and devices as Firecracker will see them; missing entries are omitted.
@@ -15,7 +16,7 @@ pub(crate) struct PrepareInputs {
     pub rootfs: PathBuf,
     pub initrd: Option<PathBuf>,
     pub seed: Option<PathBuf>,
-    /// Drive id, path and read-only flag in definition order.
+    /// Drive id, path and read-only flag in definition order; volumes follow user drives.
     pub drives: Vec<(String, PathBuf, bool)>,
     pub vsock: Option<PathBuf>,
     pub network: Option<ResolvedNetwork>,
@@ -29,11 +30,11 @@ pub(crate) fn boot_args(spec: &VmSpec, inputs: &PrepareInputs) -> String {
     if matches!(spec.rootfs, Some(Asset::Oci { .. })) {
         args += " init=/firemage-init";
     }
-    if let Some(net) = &inputs.network {
-        args += &format!(
-            " ip={}::{}:{}::eth0:off",
-            net.attachment.address, net.gateway, net.netmask
-        );
+    if let Some(net) = &inputs.network
+        && let (Some(address), Some(gateway), Some(netmask)) =
+            (net.attachment.address, net.gateway, net.netmask)
+    {
+        args += &format!(" ip={}::{}:{}::eth0:off", address, gateway, netmask);
     }
     args
 }
@@ -43,6 +44,12 @@ pub(crate) fn firecracker_calls(spec: &VmSpec, inputs: &PrepareInputs) -> Vec<Fi
         "/machine-config",
         json!({"vcpu_count":spec.vcpus,"mem_size_mib":spec.memory_mib,"track_dirty_pages":true}),
     )];
+    if spec.memory_management.reclaim {
+        calls.push(FirecrackerCall::put(
+            "/balloon",
+            crate::memory_reclaim::configuration(),
+        ));
+    }
     let mut boot = json!({"kernel_image_path":inputs.kernel,"boot_args":boot_args(spec, inputs)});
     if let Some(initrd) = &inputs.initrd {
         boot["initrd_path"] = json!(initrd);
@@ -73,7 +80,7 @@ pub(crate) fn firecracker_calls(spec: &VmSpec, inputs: &PrepareInputs) -> Vec<Fi
     if let Some(net) = &inputs.network {
         calls.push(FirecrackerCall::put(
             "/network-interfaces/eth0",
-            json!({"iface_id":"eth0","host_dev_name":net.tap,"guest_mac":net.attachment.mac}),
+            json!({"iface_id":"eth0","host_dev_name":net.tap,"guest_mac":net.mac}),
         ));
         if let Some(metadata) = &spec.metadata {
             calls.push(FirecrackerCall::put(

@@ -8,6 +8,7 @@ pub fn FileFields(
     mut files: Signal<Vec<Value>>,
     index: usize,
     mut error: Signal<String>,
+    mut reading: Signal<bool>,
 ) -> Element {
     let file = files.read()[index].clone();
     rsx! {
@@ -18,6 +19,7 @@ pub fn FileFields(
                     input { id: "boot-{index}-upload", r#type: "file", onchange: move |event| {
                         let Some(upload) = event.files().into_iter().next() else { return; };
                         if upload.size() > 4 * 1024 * 1024 { error.set("Boot uploads are limited to 4 MiB each in this editor.".into()); return; }
+                        reading.set(true);
                         spawn(async move {
                             match upload.read_bytes().await {
                                 Ok(bytes) => {
@@ -29,6 +31,7 @@ pub fn FileFields(
                                 },
                                 Err(message) => error.set(format!("Could not read file: {message}")),
                             }
+                            reading.set(false);
                         });
                     } }
                 }

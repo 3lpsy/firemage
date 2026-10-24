@@ -52,6 +52,76 @@ export async function copyContent(kind, value) {
     }
     return "";
   } catch (error) {
-    return error.message || "Copy failed";
+    return error?.message || "Copy failed";
   }
+}
+
+// Terminal modules receive this function through wasm-bindgen, which owns its asset path.
+export function terminalCopyBinder() { return bindTerminalCopy; }
+
+export function terminalText(terminal) {
+  const selection = terminal.getSelection();
+  if (selection.length) return selection;
+  const buffer = terminal.buffer.active;
+  let text = "";
+  for (let index = 0; index < buffer.length; index++) {
+    const line = buffer.getLine(index);
+    if (index && !line.isWrapped) text += "\n";
+    text += line.translateToString(buffer.getLine(index + 1)?.isWrapped !== true);
+  }
+  return text.replace(/\n+$/, "");
+}
+
+export function bindTerminalCopy(terminal, container) {
+  let disposed = false;
+  const notify = (kind, value) => {
+    if (!disposed) document.dispatchEvent(new CustomEvent("firemage-terminal-copy", {
+      detail: { id: container.id, kind, value },
+    }));
+  };
+  let lastLabel;
+  const refresh = () => {
+    const label = terminal.getSelection().length ? "Copy selection" : "Copy output";
+    if (label !== lastLabel) { lastLabel = label; notify("label", label); }
+  };
+  const read = event => {
+    event.detail.text = terminalText(terminal);
+    event.detail.selected = terminal.getSelection().length > 0;
+  };
+  container.addEventListener("firemage-copy-content", read);
+  const selection = terminal.onSelectionChange(refresh);
+  const parsed = terminal.onWriteParsed(refresh);
+  terminal.attachCustomKeyEventHandler(event => {
+    const chord = event.ctrlKey && !event.altKey && !event.metaKey &&
+      ((event.shiftKey && event.key.toLowerCase() === "c") || (!event.shiftKey && event.key === "Insert"));
+    if (!chord || !terminal.getSelection().length) return true;
+    event.preventDefault();
+    if (event.type === "keydown" && !event.repeat) {
+      notify("feedback", "");
+      void copyContent("terminal", container.id).then(error => notify("feedback", error || "Copied"));
+    }
+    return false;
+  });
+  refresh();
+  return {
+    refresh,
+    dispose() {
+      disposed = true;
+      container.removeEventListener("firemage-copy-content", read);
+      selection.dispose();
+      parsed.dispose();
+      terminal.attachCustomKeyEventHandler(() => true);
+    },
+  };
+}
+
+export function observeTerminalCopy(id, callback) {
+  const listener = event => {
+    if (event.detail.id === id) callback(event.detail.kind, event.detail.value);
+  };
+  document.addEventListener("firemage-terminal-copy", listener);
+  const detail = { text: null, selected: false };
+  document.getElementById(id)?.dispatchEvent(new CustomEvent("firemage-copy-content", { detail }));
+  callback("label", detail.selected ? "Copy selection" : "Copy output");
+  return () => document.removeEventListener("firemage-terminal-copy", listener);
 }

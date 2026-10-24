@@ -1,84 +1,173 @@
-use firemage_wire::{NetworkAttachment, NetworkPolicy, NetworkSpec};
-use std::{os::unix::fs::PermissionsExt, process::Command};
+use firemage_network::RoutingContext;
+use firemage_wire::{NetworkAttachment, NetworkSpec};
+use serde_json::{Value, json};
 
 const CHILD: &str = "FIREMAGE_NETWORK_CONTRACT_CHILD";
 const ID: &str = "01234567-89ab-cdef-0123-456789abcdef";
+const TAP: &str = "fm0123456789";
 
 #[tokio::test]
-async fn live_update_keeps_tap_up_and_restores_routes_before_opening_gate() {
-    if std::env::var_os(CHILD).is_some() {
-        let network = NetworkSpec {
-            name: "jobs".into(),
-            subnet: "172.30.0.0/24".parse().unwrap(),
-            gateway: "172.30.0.1".parse().unwrap(),
-            policy: NetworkPolicy::FiremageOnly,
-        };
-        let attachment = NetworkAttachment {
-            network: "jobs".into(),
-            address: "172.30.0.2".parse().unwrap(),
-            mac: "02:00:00:00:00:02".into(),
-        };
-        firemage_network::quiesce(ID).await.unwrap();
-        firemage_network::replace_rules(&[firemage_network::RulesReplacement {
-            id: ID.into(),
-            network: network.clone(),
-            attachment: attachment.clone(),
-            ports: vec![3128],
-            monitor: None,
-        }])
-        .await
-        .unwrap();
-        let result = firemage_network::resume(ID, &network, &attachment).await;
-        assert_eq!(
-            result.is_err(),
-            std::env::var_os("FIREMAGE_NETWORK_FAIL_ROUTE").is_some()
+#[ignore = "requires a disposable privileged mount/network namespace and iproute2/nftables"]
+async fn live_update_fences_foreign_route_failure_and_repairs_before_opening() {
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new("unshare")
+            .args(["--mount", "--net", "--propagation", "private"])
+            .arg(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "live_update_fences_foreign_route_failure_and_repairs_before_opening",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
         );
         return;
     }
+    assert_eq!(unsafe { libc::geteuid() }, 0);
+    assert!(
+        std::process::Command::new("mount")
+            .args(["-t", "tmpfs", "-o", "mode=0755", "tmpfs", "/run"])
+            .status()
+            .unwrap()
+            .success()
+    );
     let directory = tempfile::tempdir().unwrap();
-    for tool in ["nft", "ip"] {
-        let file = directory.path().join(tool);
-        std::fs::write(&file, format!("#!/bin/sh\nprintf '{tool} %s\\n' \"$*\" >> \"$FIREMAGE_NETWORK_TRACE\"\nif [ '{tool}' = nft ]; then /bin/cat >> \"$FIREMAGE_NETWORK_TRACE\"; fi\nif [ '{tool}' = ip ] && [ \"$1\" = route ] && [ -n \"$FIREMAGE_NETWORK_FAIL_ROUTE\" ]; then exit 1; fi\n")).unwrap();
-        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    for failing in [false, true] {
-        let trace = directory
-            .path()
-            .join(if failing { "failure" } else { "success" });
-        let mut command = Command::new(std::env::current_exe().unwrap());
-        command
-            .args([
-                "--exact",
-                "live_update_keeps_tap_up_and_restores_routes_before_opening_gate",
-            ])
-            .env(CHILD, "1")
-            .env("PATH", directory.path())
-            .env("FIREMAGE_NETWORK_TRACE", &trace);
-        if failing {
-            command.env("FIREMAGE_NETWORK_FAIL_ROUTE", "1");
-        }
-        let output = command.output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stdout)
-        );
-        let trace = std::fs::read_to_string(trace).unwrap();
-        let gate = trace.find("add table netdev fm0123456789pending").unwrap();
-        let replacement = trace.find("delete table netdev fm0123456789\n").unwrap();
-        let route = trace
-            .find("ip route replace 172.30.0.2/32 dev fm0123456789")
-            .unwrap();
-        assert!(gate < replacement && replacement < route);
-        assert!(trace.contains("ip addr replace 172.30.0.1/32 dev fm0123456789"));
-        assert!(!trace.contains(" down"));
-        assert!(trace[gate..replacement].contains("hook ingress"));
-        assert!(!trace[gate..replacement].contains("hook egress"));
-        let opened = trace.find("delete table netdev fm0123456789pending\n");
-        if failing {
-            assert!(opened.is_none(), "route failure must retain the gate");
-        } else {
-            assert!(opened.unwrap() > route);
-        }
-    }
+    let routing = RoutingContext::new(directory.path(), 61822, 100).unwrap();
+    let network: NetworkSpec = serde_json::from_value(json!({"name":"jobs", "subnet":"198.18.10.0/24", "gateway":"198.18.10.1", "policy":{"mode":"firemage-only"}})).unwrap();
+    let attachment: NetworkAttachment = serde_json::from_value(
+        json!({"network":"jobs", "address":"198.18.10.2", "mac":"02:00:00:00:00:02"}),
+    )
+    .unwrap();
+    firemage_network::create_with_ports(&routing, ID, &network, &attachment, &[3128])
+        .await
+        .unwrap();
+    firemage_network::quiesce(&routing, ID).await.unwrap();
+    let link = output("ip", &["-j", "link", "show", TAP]).await;
+    assert!(link[0]["flags"].as_array().unwrap().contains(&json!("UP")));
+    firemage_network::replace_rules(&[firemage_network::RulesReplacement {
+        routing: routing.clone(),
+        id: ID.into(),
+        network: network.clone(),
+        attachment: attachment.clone(),
+        ports: vec![3128, 5432],
+        monitor: None,
+    }])
+    .await
+    .unwrap();
+    firemage_network::resume(&routing, ID, &network, &attachment)
+        .await
+        .unwrap();
+    command(
+        "ip",
+        &[
+            "-4",
+            "route",
+            "replace",
+            "198.18.10.2/32",
+            "table",
+            "61822",
+            "proto",
+            "4",
+            "scope",
+            "link",
+            "dev",
+            TAP,
+            "src",
+            "198.18.10.1",
+            "metric",
+            "0",
+        ],
+    )
+    .await;
+    let error = firemage_network::resume(&routing, ID, &network, &attachment)
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("foreign route"));
+    let link = output("ip", &["-j", "link", "show", TAP]).await;
+    assert!(link[0]["flags"].as_array().unwrap().contains(&json!("UP")));
+    let routes = output("ip", &["-4", "-j", "-N", "route", "show", "table", "61822"]).await;
+    assert_eq!(routes[0]["protocol"], 4);
+    let tables = output("nft", &["-j", "list", "tables"]).await;
+    assert!(tables.to_string().contains(&format!("{TAP}pending")));
+    command(
+        "ip",
+        &[
+            "-4",
+            "route",
+            "del",
+            "198.18.10.2/32",
+            "table",
+            "61822",
+            "proto",
+            "4",
+            "scope",
+            "link",
+            "dev",
+            TAP,
+            "src",
+            "198.18.10.1",
+            "metric",
+            "0",
+        ],
+    )
+    .await;
+    firemage_network::resume(&routing, ID, &network, &attachment)
+        .await
+        .unwrap();
+    let lookup = output(
+        "ip",
+        &[
+            "-4",
+            "-j",
+            "-N",
+            "route",
+            "get",
+            "198.18.10.2",
+            "from",
+            "198.18.10.1",
+        ],
+    )
+    .await;
+    assert_eq!(lookup[0]["dev"], TAP);
+    assert_eq!(lookup[0]["table"], 61822);
+    firemage_network::remove(&routing, ID).await.unwrap();
+    assert!(
+        !output("nft", &["-j", "list", "tables"])
+            .await
+            .to_string()
+            .contains("fmrouting61822")
+    );
+}
+
+async fn output(tool: &str, arguments: &[&str]) -> Value {
+    let output = tokio::process::Command::new(tool)
+        .args(arguments)
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+async fn command(tool: &str, arguments: &[&str]) {
+    let output = tokio::process::Command::new(tool)
+        .args(arguments)
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

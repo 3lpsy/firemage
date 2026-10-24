@@ -1,5 +1,11 @@
 use crate::{Entry, Manifest, Output, RelPath, SecretEntry, Section, load, parse};
 
+mod egress_tests;
+mod references_tests;
+mod remote_assets_tests;
+mod secrets_tests;
+mod vm_base_tests;
+
 const EXAMPLE: &str = r#"
 version = 1
 
@@ -25,9 +31,8 @@ proxy = { url = "http://proxy.internal:3128", username = { secret = "proxy-user"
 
 [[egress]]
 alias = "github"
-upstream_proxy = "corp"
 [egress.policy]
-http = { port = 3128, rules = [{ host = "api.github.com", port = 443, scheme = "https", methods = ["GET"] }] }
+http = { port = 3128, rules = [{ host = "api.github.com", upstream = { mode = "proxy", proxy = "corp" }, port = 443, scheme = "https", methods = ["GET"] }] }
 
 [[secrets]]
 name = "proxy-user"
@@ -151,10 +156,10 @@ fn entries_take_exactly_one_source_and_report_inline_errors() {
             .contains("exactly one of file or url")
     );
     assert!(check("version = 1\n[[kernels]]\nname = \"k\"\nalias = \"a\"\nfile = \"kernels/vmlinux\"\nurl = \"https://x/y\"\n").contains("exactly one"));
-    assert!(
-        check("version = 1\n[[assets]]\nalias = \"a\"\nfilename = \"f\"\nurl = \"http://x/y\"\n")
-            .contains("https")
+    let error = check(
+        "version = 1\n[[assets]]\nalias = \"a\"\nfilename = \"f\"\nurl = \"http://x/y\"\nconnection = { route = { mode = \"direct\" } }\n",
     );
+    assert!(error.to_ascii_lowercase().contains("https"), "{error}");
     assert!(
         check("version = 1\n[[secrets]]\nname = \"s\"\nenv = \"9BAD\"\n")
             .contains("environment variable name")
@@ -174,7 +179,7 @@ fn entries_take_exactly_one_source_and_report_inline_errors() {
     assert!(check("version = 1\n[[vms]]\noutputs = [{ path = \"../etc\" }]\n[vms.config]\nversion = 1\n[vms.config.vm]\nname = \"v\"\n").contains("guest path"));
     assert!(check("version = 1\n[[vms]]\n[vms.overrides]\nvcpus = 2\n[vms.config]\nversion = 1\n[vms.config.vm]\nname = \"v\"\n").contains("require kind"));
     assert!(check("version = 1\n[[vms]]\n[vms.config]\nversion = 1\n[vms.config.vm]\nname = \"v\"\nenvironment = { K = { secret = \"nope\" } }\n").contains("not declared"));
-    assert!(check("version = 1\n[[egress]]\nalias = \"e\"\nupstream_proxy = \"missing\"\n[egress.policy]\n").contains("unknown upstream proxy"));
+    assert!(check("version = 1\n[[egress]]\nalias = \"e\"\n[[egress.policy.http.rules]]\nhost = \"example.com\"\nupstream = {mode = \"proxy\", proxy = \"missing\"}\n").contains("unknown upstream proxy"));
 }
 
 #[test]
@@ -182,20 +187,16 @@ fn edits_round_trip_to_identical_toml() {
     let mut manifest = parse(EXAMPLE).unwrap();
     let before = manifest.to_toml().unwrap();
     assert_eq!(parse(&before).unwrap().to_toml().unwrap(), before);
-    manifest
-        .add_secret(SecretEntry {
+    let secret = |env: &str| {
+        Entry::Inline(SecretEntry {
+            source: None,
             name: "token".into(),
-            env: "CI_TOKEN".into(),
+            env: Some(env.into()),
+            file: None,
         })
-        .unwrap();
-    assert!(
-        manifest
-            .add_secret(SecretEntry {
-                name: "token".into(),
-                env: "X".into()
-            })
-            .is_err()
-    );
+    };
+    manifest.add_secret(secret("CI_TOKEN")).unwrap();
+    assert!(manifest.add_secret(secret("X")).is_err());
     manifest
         .add_network(Entry::File {
             file: RelPath::new("networks/lan.toml").unwrap(),
@@ -273,6 +274,36 @@ rootfs = { kind = "oci", image = "${FM_TEST_IMAGE}", size_mib = 1024 }
     assert!(parse("version = 1\n[[networks]]\nname = \"${\"\n").is_err());
 }
 
+fn secret_name(manifest: &Manifest) -> &str {
+    match &manifest.secrets[0] {
+        Entry::Inline(secret) => &secret.name,
+        Entry::File { file } => file.as_str(),
+    }
+}
+
+// A variable is a value, never TOML: quotes, newlines and bare-position commas cannot add keys.
+#[test]
+fn interpolated_values_cannot_inject_toml() {
+    let injection = "x\"\n[[secrets]]\nenv = \"HOME\"\nname = \"injected";
+    unsafe { std::env::set_var("FM_TEST_INJECT", injection) };
+    let secret = |name: &str| format!("\n[[secrets]]\nenv = \"TOKEN\"\nname = {name}\n");
+    let manifest = parse(&format!("version = 1{}", secret("\"${FM_TEST_INJECT}\""))).unwrap();
+    assert_eq!(manifest.secrets.len(), 1);
+    assert_eq!(secret_name(&manifest), injection);
+    let multiline = format!("version = 1{}", secret("\"\"\"${FM_TEST_INJECT}\"\"\""));
+    assert_eq!(secret_name(&parse(&multiline).unwrap()), injection);
+    assert!(parse(&format!("version = 1{}", secret("'${FM_TEST_INJECT}'"))).is_err());
+    unsafe { std::env::set_var("FM_TEST_BARE", "1, extra = 2") };
+    let bare = parse("version = ${FM_TEST_BARE}\n").unwrap_err();
+    assert!(bare.to_string().contains("FM_TEST_BARE"), "{bare}");
+    unsafe { std::env::set_var("FM_TEST_BARE", "1") };
+    let text = format!(
+        "version = ${{FM_TEST_BARE}}\n# ${{FM_TEST_INJECT}}{}",
+        secret("\"n${FM_TEST_BARE}\"")
+    );
+    assert_eq!(secret_name(&parse(&text).unwrap()), "n1");
+}
+
 #[test]
 fn plans_rewrite_file_entries_to_references_and_list_their_uploads() {
     let dir = workspace();
@@ -312,4 +343,106 @@ fn plans_rewrite_file_entries_to_references_and_list_their_uploads() {
     std::fs::remove_file(dir.path().join("kernels/vmlinux")).unwrap();
     assert!(resolved.plan().is_err());
     assert_eq!(resolved.document().kernels.len(), 1);
+}
+
+#[test]
+fn mixed_rule_and_tunnel_routes_round_trip_as_aliases() {
+    let input = r#"
+version = 1
+[[upstream_proxies]]
+alias = "first"
+proxy = { url = "http://proxy.example:3128" }
+[[upstream_proxies]]
+alias = "second"
+proxy = { url = "socks5://other.example:1080" }
+[[egress]]
+alias = "mixed"
+[[egress.policy.http.rules]]
+host = "packages.example"
+upstream = { mode = "proxy", proxy = "first" }
+[[egress.policy.http.rules]]
+host = "private.example"
+upstream = { mode = "direct" }
+allowed_ips = ["10.0.0.0/8"]
+[[egress.policy.http.rules]]
+host = "default.example"
+[[egress.policy.tunnels]]
+name = "database"
+listen_port = 15432
+target_host = "db.example"
+target_port = 5432
+upstream = { mode = "proxy", proxy = "second" }
+"#;
+    let manifest = parse(input).unwrap();
+    let text = toml::to_string(&manifest).unwrap();
+    let again = parse(&text).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("manifest.toml"), &text).unwrap();
+    let resolved = load(&directory.path().join("manifest.toml"))
+        .unwrap()
+        .resolve()
+        .unwrap();
+    resolved.validate().unwrap();
+    let policy = &resolved.egress[0].policy;
+    assert_eq!(
+        policy.proxy_references().into_iter().collect::<Vec<_>>(),
+        ["first", "second"]
+    );
+    assert_eq!(toml::to_string(&again).unwrap(), text);
+}
+
+#[test]
+fn service_map_manifest_round_trip_and_references() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = r#"
+version = 1
+[[service_maps]]
+alias = "web"
+[service_maps.listener]
+mode = "http"
+bind = { address = "127.0.0.1", port = 8080 }
+[[service_maps.routes]]
+name = "app"
+hostnames = ["app.example.com"]
+guest_port = 8080
+[[vms]]
+[vms.config]
+version = 1
+services = [{name = "web", route = "app"}]
+[vms.config.vm]
+name = "app"
+"#;
+    let manifest = parse(text).unwrap();
+    let loaded = crate::Loaded {
+        manifest,
+        base: dir.path().into(),
+    };
+    let resolved = loaded.resolve().unwrap();
+    resolved.validate().unwrap();
+    let document = resolved.document();
+    assert_eq!(document.service_maps[0].alias, "web");
+    assert_eq!(document.vms[0].config.services[0].route, "app");
+    let encoded = loaded.manifest.to_toml().unwrap();
+    assert_eq!(parse(&encoded).unwrap().service_maps.len(), 1);
+    let mut bad = document.clone();
+    bad.vms[0].config.services[0].route = "absent".into();
+    assert!(
+        bad.validate(true)
+            .unwrap_err()
+            .to_string()
+            .contains("unknown service route")
+    );
+    let mut duplicate = document.clone();
+    duplicate.vms.push(document.vms[0].clone());
+    duplicate.vms[1].config.vm.name = "other".into();
+    assert!(
+        duplicate
+            .validate(true)
+            .unwrap_err()
+            .to_string()
+            .contains("only one VM")
+    );
+    let mut manifest = loaded.manifest;
+    manifest.remove(Section::ServiceMaps, "web").unwrap();
+    assert!(manifest.service_maps.is_empty());
 }

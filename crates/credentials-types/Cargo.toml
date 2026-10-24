@@ -1,0 +1,10 @@
+[package]
+name = "firemage-credentials-types"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+firemage-outbound-types = { path = "../outbound-types" }
+serde.workspace = true
+url.workspace = true

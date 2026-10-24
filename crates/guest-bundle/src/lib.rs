@@ -3,7 +3,7 @@
 mod validate;
 pub use validate::validate;
 
-/// The validated guest executable. Callers inject it only when Web Terminal is enabled.
+/// The validated executable for managed guest control, network setup, mounts and terminal sessions.
 pub fn bytes() -> &'static [u8] {
     include_bytes!(concat!(env!("OUT_DIR"), "/firemage-guest"))
 }

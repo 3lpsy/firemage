@@ -2,6 +2,9 @@
 set -euo pipefail
 requested="${1:-check-all}"
 case "$requested" in
+    check-all|test-crates) bash ci/build/credential-test-tools.sh ;;
+esac
+case "$requested" in
     check-all)
         gate="$(just --dump --dump-format json | jq -er '
             .recipes["check-all"] as $recipe
@@ -12,7 +15,7 @@ case "$requested" in
         mapfile -t recipes <<< "$gate"
         ;;
     check) recipes=(fmt-check check test-ci test-docker test-fj) ;;
-    test-crates|test-webui|test-e2e|test-doc|clippy|fmt-check|build|build-release|build-dev-release) recipes=("$requested") ;;
+    test-crates|test-webui|test-e2e|test-doc|clippy|fmt-check|build|build-release) recipes=("$requested") ;;
     *) echo "Unknown tier: $requested" >&2; exit 2 ;;
 esac
 export NEXTEST_PROFILE=ci

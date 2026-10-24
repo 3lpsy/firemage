@@ -44,6 +44,10 @@ pub fn event_row(
         owner_id: Set(owner.into()),
         vm_id: Set(vm_id.into()),
         run_id: Set(run.map(str::to_owned)),
+        session_id: Set(
+            firemage_wire::WebSocketSession::from_detail(event.detail.as_ref())?
+                .map(|session| session.session_id),
+        ),
         at: Set(event.at),
         kind: Set(event.kind.as_str().into()),
         proto: Set(event.proto.clone()),

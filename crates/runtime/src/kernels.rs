@@ -1,6 +1,6 @@
 use crate::Runtime;
 use anyhow::Context;
-use firemage_wire::{Asset, Kernel, KernelAlias, KernelImport, VmSpec};
+use firemage_wire::{Asset, Kernel, KernelAlias, VmSpec};
 
 impl Runtime {
     pub fn kernel_name(&self, asset: &Asset) -> anyhow::Result<String> {
@@ -37,7 +37,13 @@ impl Runtime {
     }
     // Callers hold the kernels lock across registration and catalog or VM changes.
     pub(crate) async fn kernels_locked(&self) -> anyhow::Result<Vec<Kernel>> {
-        let mut kernels = firemage_kernels::Catalog::open(&self.config.kernel_dir())?.list()?;
+        let kernels = self.kernel_files(true).await?;
+        self.describe_kernels(kernels).await
+    }
+    pub(crate) async fn describe_kernels(
+        &self,
+        mut kernels: Vec<Kernel>,
+    ) -> anyhow::Result<Vec<Kernel>> {
         let mut aliases = firemage_queries::kernel_aliases(&self.db).await?;
         let mut used = aliases.iter().map(|row| row.alias.clone()).collect();
         for kernel in &kernels {
@@ -51,23 +57,24 @@ impl Runtime {
                 });
             }
         }
-        let mut counts = std::collections::HashMap::<String, usize>::new();
-        for row in firemage_queries::vms(&self.db, None).await? {
-            let spec: VmSpec = serde_json::from_str(&row.spec)?;
-            if let Some(name) = spec
-                .kernel
-                .as_ref()
-                .and_then(|asset| self.kernel_name(asset).ok())
-            {
-                *counts.entry(name).or_default() += 1;
-            }
-        }
+        let counts = firemage_queries::kernel_usage_counts(&self.db).await?;
         for kernel in &mut kernels {
             kernel.alias = aliases
                 .iter()
                 .find(|alias| alias.name == kernel.name)
                 .map(|alias| alias.alias.clone());
-            kernel.vm_count = counts.get(&kernel.name).copied().unwrap_or_default();
+            kernel.vm_count = counts.get(&kernel.name).copied().unwrap_or_default()
+                + counts
+                    .get(
+                        &self
+                            .config
+                            .kernel_dir()
+                            .join(&kernel.name)
+                            .to_string_lossy()
+                            .into_owned(),
+                    )
+                    .copied()
+                    .unwrap_or_default();
         }
         Ok(kernels)
     }
@@ -75,7 +82,7 @@ impl Runtime {
         let _guard = self.lock("kernels").await;
         self.kernel_locked(name).await
     }
-    async fn kernel_locked(&self, name: &str) -> anyhow::Result<Kernel> {
+    pub(crate) async fn kernel_locked(&self, name: &str) -> anyhow::Result<Kernel> {
         firemage_wire::ensure_kernel_name(name)?;
         self.kernels_locked()
             .await?
@@ -95,25 +102,10 @@ impl Runtime {
             .await?;
         let catalog = firemage_kernels::Catalog::open(&self.config.kernel_dir())?;
         let filename = name.to_owned();
-        tokio::task::spawn_blocking(move || catalog.upload(&filename, &body)).await??;
+        crate::spawn_blocking_operation(move || catalog.upload(&filename, &body)).await??;
         self.finish_kernel_locked(name, alias).await
     }
-    pub async fn import_kernel(&self, input: &KernelImport) -> anyhow::Result<Kernel> {
-        firemage_wire::ensure_kernel_name(&input.name)?;
-        {
-            let _guard = self.lock("kernels").await;
-            self.ensure_kernel_alias_available_locked(&input.name, &input.alias)
-                .await?;
-        }
-        let catalog = firemage_kernels::Catalog::open(&self.config.kernel_dir())?;
-        let file = firemage_kernels::fetch(&catalog, input).await?;
-        let _guard = self.lock("kernels").await;
-        self.ensure_kernel_alias_available_locked(&input.name, &input.alias)
-            .await?;
-        catalog.publish(&input.name, file)?;
-        self.finish_kernel_locked(&input.name, &input.alias).await
-    }
-    async fn ensure_kernel_alias_available_locked(
+    pub(crate) async fn ensure_kernel_alias_available_locked(
         &self,
         name: &str,
         alias: &str,
@@ -124,6 +116,12 @@ impl Runtime {
         .validate()?;
         self.kernels_locked().await?;
         let aliases = firemage_queries::kernel_aliases(&self.db).await?;
+        let previous = aliases.iter().find(|row| row.name == name);
+        firemage_wire::ensure_alias_change(
+            "kernel alias",
+            alias,
+            previous.map(|row| row.alias.as_str()),
+        )?;
         anyhow::ensure!(
             !aliases
                 .iter()
@@ -161,6 +159,24 @@ impl Runtime {
         );
         firemage_kernels::Catalog::open(&self.config.kernel_dir())?.remove(name)?;
         firemage_queries::set_kernel_alias(&self.db, name, None).await?;
+        if let Some(source) = firemage_queries::resource_source(
+            &self.db,
+            firemage_wire::ResourceSourceKind::Kernel,
+            name,
+        )
+        .await?
+        {
+            firemage_queries::set_resource_source(
+                &self.db,
+                firemage_wire::ResourceSourceKind::Kernel,
+                name,
+                &source.owner_id,
+                Some(&source),
+                None,
+            )
+            .await?;
+        }
+        *self.kernel_inventory.lock().await = None;
         Ok(())
     }
 }

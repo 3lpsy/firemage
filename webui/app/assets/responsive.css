@@ -1,0 +1,130 @@
+/* Shared narrow layouts preserve mounted editors, selections and subscriptions. */
+.mobile-navigation,.terminal-keys { display:none; }
+.catalog-table-scroll { max-width:100%; overflow:auto; }
+@media(max-width:800px),(max-height:450px) and (max-width:1000px) {
+  html { scroll-padding-block:12px; }
+  body { min-width:0; }
+  .app-shell { display:block; min-height:var(--usable-height,100dvh); }
+  .app-shell>.sidebar { display:none; }
+  .mobile-navigation { display:block; }
+  .topbar { height:auto; min-height:58px; gap:12px; padding:7px max(12px,env(safe-area-inset-right)) 7px max(12px,env(safe-area-inset-left)); }
+  .topbar .breadcrumb { flex:1; min-width:0; overflow-wrap:anywhere; font-size:11px; }
+  .topbar .breadcrumb>span { display:none; }
+  .topbar .breadcrumb { font-size:0; }
+  .topbar .breadcrumb strong { font-size:11px; }
+  .profile-name { max-width:85px; }
+  .mobile-navigation .menu-popover { left:0; right:auto; }
+  .menu-popover { max-width:calc(100vw - 24px); max-height:calc(var(--usable-height,100dvh) - 80px); overflow:auto; }
+  .main-shell>main { padding:20px max(12px,env(safe-area-inset-right)) 24px max(12px,env(safe-area-inset-left)); }
+  .main-shell>footer { padding:16px 12px; }
+  .main-shell :is(section,article,aside,fieldset,.inventory,.config-layout,.form-layout,.catalog,.workspace,.field,.form-section-fields) { min-width:0; }
+  .heading,.heading.compact,.vm-detail>.heading { flex-wrap:wrap; gap:12px; }
+  .heading h1 { font-size:25px; overflow-wrap:anywhere; }
+  .heading h2,.heading h3 { overflow-wrap:anywhere; }
+  .heading>div { min-width:0; }
+  .actions,.actions.end,.form-actions,.toolbar,.sub-tab-bar,.serial-actions { flex-wrap:wrap; }
+  .vm-detail>.heading>.actions { flex-wrap:wrap; }
+  .toolbar input { flex-basis:100%; }
+  .sub-tab-bar .tabs { flex-shrink:1; min-width:0; }
+  .tabs,.tabs.scroll { max-width:100%; overflow-x:auto; }
+  .tabs button { flex-shrink:0; }
+  .main-shell .workspace.with-detail,.main-shell .catalog.with-drawer,.main-shell .config-layout { grid-template-columns:minmax(0,1fr); }
+  .main-shell :is(.form-grid,.egress-rule-grid,.vm-form-machine,.file-ownership-fields,.attachment-fields) { grid-template-columns:minmax(0,1fr); }
+  .main-shell .form-layout { display:block; }
+  .form-index { position:static; display:flex; flex-wrap:wrap; gap:4px 10px; border:0; padding:0 0 12px; }
+  .form-index button { width:auto; padding:8px 2px; }
+  .form-index p { display:none; }
+  .form-section>summary { flex-wrap:wrap; gap:8px; }
+  .form-section>summary span { text-align:left; }
+  .form-section-actions { margin-left:auto; }
+  .form-section-body { padding:0 0 16px; }
+  .form-actions { align-items:stretch; gap:12px; }
+  .form-actions>.actions { width:100%; }
+  .key-values,.vm-full-page .key-values { grid-template-columns:minmax(80px,30%) minmax(0,1fr); gap:10px; }
+  .key-values dd,.key-values>*,.vm-meta,.notice,.explanation,.catalog-reference-row { overflow-wrap:anywhere; }
+  .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+  .metric { padding:0; border:0; }
+  .metric strong { font-size:24px; }
+  .main-shell input:not([type=checkbox]):not([type=radio]),.main-shell select,.main-shell textarea:not(.syntax-input) { min-width:0; max-width:100%; font-size:16px; }
+  .main-shell button,.main-shell a.button,.main-shell .icon-button,.web-shell-full button,.web-shell-full a.icon-button { min-height:44px; }
+  .main-shell .icon-button,.main-shell .info-button,.web-shell-full .icon-button { min-width:44px; }
+  .main-shell button.link { min-height:44px; padding:8px 2px; }
+  .main-shell summary { min-height:44px; }
+  .main-shell input[type=file] { width:100%; }
+  .main-shell .attachment-fields .kernel-dropdown { min-width:0; }
+  .main-shell table { display:block; overflow:auto; max-width:100%; min-width:0; }
+  .main-shell :is(.table-scroll,.table-wrap,.service-table-scroll,.hardware-table-scroll,.mount-table-scroll) { max-width:100%; overflow:auto; }
+  .main-shell th { white-space:nowrap; }
+  .main-shell td { overflow-wrap:anywhere; }
+  .app-shell .main-shell td:not([colspan]) { overflow-wrap:normal; }
+  .main-shell .vm-row-chevron { position:sticky; right:0; background:var(--bg); }
+  .main-shell pre,.main-shell .code-editor,.main-shell .console { max-width:100%; overflow:auto; }
+  .modal-backdrop { top:var(--viewport-top,0px); bottom:auto; height:var(--usable-height,100dvh); padding:max(8px,env(safe-area-inset-top)) 8px max(8px,env(safe-area-inset-bottom)); }
+  .modal { width:100%; max-width:650px; max-height:calc(var(--usable-height,100dvh) - 16px); padding:16px; }
+  .modal header { gap:12px; }
+  .modal header h2 { overflow-wrap:anywhere; }
+  .modal .actions { flex-wrap:wrap; }
+  .modal button,.modal .icon-button { min-height:44px; }
+  .modal .icon-button { min-width:44px; }
+  .modal input:not([type=checkbox]):not([type=radio]),.modal select,.modal textarea:not(.syntax-input) { min-width:0; max-width:100%; font-size:16px; }
+  .login-layout { grid-template-columns:minmax(0,1fr); min-height:var(--usable-height,100dvh); }
+  .login-brand { padding:28px 24px 16px; }
+  .login-brand h1 { font-size:28px; }
+  .login-brand .brand-symbol,.login-brand .login-decoration { display:none; }
+  .login-panel { padding:16px 0 32px; max-width:calc(100% - 32px); }
+  .login-box { width:100%; max-width:390px; }
+  .main-shell .asset-page.fill { height:calc(var(--usable-height,100dvh) - 110px); min-height:320px; }
+  .asset-title,.asset-title>div:first-child,.asset-actions { flex-wrap:wrap; }
+  .app-shell .main-shell .guest-terminal,.app-shell .main-shell .web-shell-terminal { height:clamp(150px,calc(var(--usable-height,100dvh) - 260px),520px); min-height:150px; padding:4px; }
+  .terminal-keys { display:flex; flex-shrink:0; gap:4px; max-width:100%; overflow-x:auto; padding:8px 0 max(8px,env(safe-area-inset-bottom)); }
+  .terminal-keys button { flex:0 0 auto; min-width:44px; padding:8px; }
+  .terminal-keys button[aria-pressed=true] { background:var(--purple-soft); color:var(--purple); }
+  .web-shell-full { top:var(--viewport-top,0px); bottom:auto; padding:max(8px,env(safe-area-inset-top)) 10px 0; height:var(--usable-height,100dvh); }
+  .web-shell-full .web-shell-terminal { flex:1; min-height:60px; height:auto; }
+  .web-shell-full .sub-tab-bar { flex-wrap:wrap; }
+  .main-shell .shell-status,.web-shell-full .shell-status { white-space:normal; }
+}
+@media(max-width:350px) {
+  .profile-name { display:none; }
+  .topbar .breadcrumb strong { font-size:10px; }
+  .metrics { gap:12px; }
+  .key-values,.vm-full-page .key-values { grid-template-columns:minmax(70px,30%) minmax(0,1fr); }
+}
+
+@media(max-width:800px) {
+  .main-shell .egress-rule .egress-rule-grid,.main-shell .service-limit-grid { grid-template-columns:minmax(0,1fr); }
+  .main-shell .mount-details-grid { grid-template-columns:90px minmax(0,1fr); }
+  .main-shell .run-start-row { grid-template-columns:minmax(0,1fr); }
+  .main-shell .run-start-resources { grid-template-columns:minmax(0,1fr); }
+  .login-panel input,.login-panel button { min-height:44px; font-size:16px; }
+}
+@media(max-width:800px),(max-height:450px) and (max-width:1000px) {
+  .main-shell .catalog-table-scroll>.catalog-table { display:table; overflow:visible; }
+  .main-shell .catalog-table-scroll { container-type:inline-size; }
+  .main-shell .catalog-table>tbody>.mount-detail-row>td>:is(section,div) { max-width:calc(100cqw - 24px); }
+  .main-shell .catalog-table td:not([colspan]):first-child { min-width:9rem; }
+  .main-shell .catalog-table td:not([colspan]):nth-child(2) { min-width:7rem; }
+  .main-shell :is(.net-table,.run-table) td:not([colspan]) { white-space:nowrap; }
+  .main-shell .net-tools .net-time:first-of-type { margin-left:0; }
+  .main-shell .vm-detail .heading.compact.vm-tab-heading button,
+  .main-shell .vm-detail>.heading .actions .icon-button { min-height:44px; }
+  .main-shell input:not([type=checkbox]):not([type=radio]),.main-shell select { min-height:44px; }
+}
+@media(max-width:800px),(max-height:450px) and (max-width:1000px) {
+  .app-shell .main-shell main button,.app-shell .main-shell main a.button,
+  .web-shell-full .shell-toolbar .shell-actions button.danger { min-height:44px; }
+}
+@media(max-width:800px),(max-height:450px) and (max-width:1000px) {
+  /* Per-view styles load later; the touch minimum still applies to their controls. */
+  .app-shell button,.app-shell a.button,.app-shell .icon-button,.app-shell .secret-field-action,
+  .web-shell-full button,.web-shell-full a.icon-button,.modal button,.modal .secret-field-action {
+    min-height:44px !important;
+    min-width:44px !important;
+  }
+  .switch-row { min-height:44px; }
+  .metrics { padding:12px 0; gap:12px; }
+  .metric strong { margin-top:4px; }
+}
+@media(max-width:800px),(max-height:450px) and (max-width:1000px) {
+  .main-shell td:not([colspan]):last-child:has(button) { position:sticky; right:0; background:var(--bg); }
+}

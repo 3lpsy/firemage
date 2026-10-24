@@ -44,7 +44,10 @@ impl Backend {
         match self {
             Self::Remote(client) => client.post("/v1/kernels/import", &input).await,
             Self::Direct(direct) => {
-                let kernel = direct.runtime().import_kernel(&input).await?;
+                let kernel = direct
+                    .runtime()
+                    .import_kernel(&direct.owner, &input)
+                    .await?;
                 direct.record("kernel.import", &input.name).await?;
                 Ok(kernel)
             }
@@ -75,5 +78,26 @@ impl Backend {
             }
         }
         Ok(())
+    }
+}
+
+impl Backend {
+    pub async fn kernel_source(
+        &self,
+        id: &str,
+    ) -> anyhow::Result<Option<firemage_wire::ResourceSourceView>> {
+        match self {
+            Self::Remote(client) => client.get(&format!("/v1/kernels/{id}/source")).await,
+            Self::Direct(direct) => {
+                direct
+                    .runtime()
+                    .resource_source_view(
+                        &direct.owner,
+                        firemage_wire::ResourceSourceKind::Kernel,
+                        id,
+                    )
+                    .await
+            }
+        }
     }
 }

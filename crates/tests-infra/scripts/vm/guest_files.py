@@ -6,11 +6,11 @@ def verify(harness, vm, payload):
     inode = 2
     for name in ["firemage", "output"]:
         directory = harness.request("GET", f"/v1/vms/{vm}/directory?inode={inode}")
-        entry = next(item for item in directory["entries"] if item["name"] == name)
+        entry = named_entry(directory, name)
         assert entry["kind"] == "directory", entry
         inode = entry["inode"]
     directory = harness.request("GET", f"/v1/vms/{vm}/directory?inode={inode}")
-    entry = next(item for item in directory["entries"] if item["name"] == "payload.bin")
+    entry = named_entry(directory, "payload.bin")
     assert entry["kind"] == "file" and entry["size_bytes"] == len(payload), entry
     request = urllib.request.Request(
         f"{harness.base}/v1/vms/{vm}/files/download?inode={entry['inode']}&filename=payload.bin",
@@ -20,3 +20,9 @@ def verify(harness, vm, payload):
         assert response.headers["Content-Type"] == "application/octet-stream"
         assert "attachment;" in response.headers["Content-Disposition"]
         assert response.read() == payload
+
+
+def named_entry(directory, name):
+    entries = [item for item in directory["entries"] if item["name"] == name]
+    assert len(entries) == 1, {"expected": name, "directory": directory}
+    return entries[0]

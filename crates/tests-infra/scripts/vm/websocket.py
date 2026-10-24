@@ -6,6 +6,7 @@ import os
 import socket
 import struct
 import urllib.request
+import urllib.parse
 
 
 class WebSocket:
@@ -20,12 +21,13 @@ class WebSocket:
             session = json.load(response)
             path = session["url"]
             ticket = session["ticket"]
-        raw = socket.create_connection(("127.0.0.1", harness.port), timeout=10)
-        self.socket = harness.context.wrap_socket(raw, server_hostname="127.0.0.1")
+        host = urllib.parse.urlsplit(harness.base).hostname
+        raw = socket.create_connection((host, harness.port), timeout=10)
+        self.socket = harness.context.wrap_socket(raw, server_hostname=host)
         key = base64.b64encode(os.urandom(16)).decode()
         try:
             self.socket.sendall((
-                f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{harness.port}\r\n"
+                f"GET {path} HTTP/1.1\r\nHost: {urllib.parse.urlsplit(harness.base).netloc}\r\n"
                 f"Origin: {harness.base}\r\nCookie: firemage_session={harness.token}\r\n"
                 "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
                 f"Sec-WebSocket-Protocol: firemage-shell, {ticket}\r\n"

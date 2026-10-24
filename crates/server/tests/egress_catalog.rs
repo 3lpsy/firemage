@@ -77,7 +77,11 @@ async fn fixture() -> Fixture {
     }
 }
 fn policy(alias: &str, proxy: Option<&str>) -> Value {
-    json!({"alias":alias,"policy":{"inherit_upstream":false},"upstream_proxy_id":proxy})
+    let route = match proxy {
+        Some(id) => json!({"mode":"proxy", "proxy":id}),
+        None => json!({"mode":"direct"}),
+    };
+    json!({"alias":alias,"policy":{"http":{"rules":[{"host":"example.com","connection":{"route":route}}]}}})
 }
 fn proxy(alias: &str) -> Value {
     json!({"alias":alias,"proxy":{"url":"http://proxy.example:3128"}})
@@ -126,6 +130,20 @@ async fn catalog_routes_enforce_auth_ownership_and_optimistic_updates() {
     .await;
     assert_eq!(status, StatusCode::OK, "{created}");
     let proxy_id = created["id"].as_str().unwrap();
+    for (actor, expected) in [("admin", 1), ("other", 1), ("reader", 0)] {
+        let (status, page) = request(
+            &f.router,
+            "GET",
+            "/v1/egress/proxies/page",
+            Some(actor),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(page["total"], expected);
+        assert_eq!(page["items"].as_array().unwrap().len(), expected as usize);
+    }
+
     let input = policy("review", Some(proxy_id));
     assert_eq!(
         request(
@@ -243,7 +261,7 @@ async fn catalog_details_report_vm_references_and_protect_in_use_deletion() {
         &f.db,
         &f.owners[0],
         "review-vm",
-        json!({"name":"review-vm","egress_policy":id}).to_string(),
+        json!({"name":"review-vm","egress_policies":[id]}).to_string(),
         "/tmp/review.sock".into(),
     )
     .await
@@ -345,7 +363,7 @@ async fn catalog_credentials_roundtrip_as_references_and_proxy_updates_check_rev
     .await;
     assert!(!listed.to_string().contains(secret_value));
     let mut input = policy("signed", Some(created["id"].as_str().unwrap()));
-    input["policy"]["http"] = json!({"rules":[{"host":"api.example","port":443,"scheme":"https","headers":{"Authorization":{"secret":"proxy-password","prefix":"Bearer "}}}]});
+    input["policy"]["http"] = json!({"rules":[{"host":"api.example","port":443,"scheme":"https","connection":{"route":{"mode":"direct"}},"headers":{"Authorization":{"secret":"proxy-password","prefix":"Bearer "}}}]});
     let (status, created) = request(
         &f.router,
         "POST",
@@ -360,4 +378,71 @@ async fn catalog_credentials_roundtrip_as_references_and_proxy_updates_check_rev
         "proxy-password"
     );
     assert!(!created.to_string().contains(secret_value));
+}
+
+#[tokio::test]
+async fn unix_grant_discovery_filters_owner_before_observation_and_never_exposes_host_details() {
+    let f = fixture().await;
+    let config = firemage_config::Server {
+        data_dir: Some(f._directory.path().into()),
+        unix_tunnel_grants: Some(
+            serde_json::from_value(json!([{
+                "name":"device", "path":"/run/private-host-socket", "owners":[f.owners[2]],
+                "uid":1000,"gid":1000,"peer_uid":0
+            }]))
+            .unwrap(),
+        ),
+        ..Default::default()
+    };
+    let router = firemage_server::router(
+        firemage_server::App::new(firemage_runtime::Runtime::new(f.db.clone(), config)).unwrap(),
+    );
+    let path = "/v1/egress/unix-grants";
+    assert_eq!(
+        request(&router, "GET", path, None, Value::Null).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, own) = request(&router, "GET", path, Some("reader"), Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(own[0]["name"], "device");
+    assert_eq!(own[0].as_object().unwrap().len(), 2);
+    assert!(!own.to_string().contains("private-host-socket"));
+    assert_eq!(
+        request(&router, "GET", path, Some("admin"), Value::Null)
+            .await
+            .1,
+        json!([])
+    );
+    let target = format!("{path}?owner={}", f.owners[2]);
+    let mut administered = own.clone();
+    administered[0]["peer_uid"] = json!(0);
+    administered[0]["peer_uid_source"] = json!("configured");
+    assert_eq!(
+        request(&router, "GET", &target, Some("admin"), Value::Null)
+            .await
+            .1,
+        administered
+    );
+    let denied = format!("{path}?owner={}", f.owners[0]);
+    assert_eq!(
+        request(&router, "GET", &denied, Some("reader"), Value::Null)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let policy = json!({"alias":"not-granted","policy":{"tunnels":[{
+        "name":"device","listen_port":27015,"target_unix":"device"
+    }]}});
+    assert_ne!(
+        request(
+            &router,
+            "POST",
+            "/v1/egress/policies",
+            Some("admin"),
+            policy
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
 }

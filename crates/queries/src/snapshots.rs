@@ -28,7 +28,7 @@ pub async fn snapshots(
         .await?)
 }
 pub async fn snapshot(
-    db: &DatabaseConnection,
+    db: &impl sea_orm::ConnectionTrait,
     owner: &str,
     id: &str,
 ) -> anyhow::Result<snapshots::Model> {

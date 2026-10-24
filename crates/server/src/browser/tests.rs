@@ -7,6 +7,13 @@ use axum::{
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+#[path = "tests/oidc_encoding_tests.rs"]
+mod oidc_encoding_tests;
+#[path = "tests/oidc_replay_tests.rs"]
+mod oidc_replay_tests;
+#[path = "tests/oidc_restart_tests.rs"]
+mod oidc_restart_tests;
+
 async fn app(config: firemage_config::Server) -> App {
     let db = firemage_queries::connect("sqlite::memory:").await.unwrap();
     firemage_queries::add_user(
@@ -157,10 +164,30 @@ async fn password_cookie_csrf_and_revocation() {
 #[test]
 fn pending_state_is_one_use() {
     let state = super::BrowserState::default();
-    state.insert("ticket", "nonce".into(), "verifier".into());
+    assert!(state.insert("ticket", "nonce".into(), "verifier".into()));
     assert!(state.take("unknown").is_none());
     assert_eq!(state.take("ticket").unwrap().nonce, "nonce");
     assert!(state.take("ticket").is_none());
+}
+
+// A flood of unauthenticated starts must never evict a real user's pending login.
+#[test]
+fn pending_state_flood_refuses_new_starts_instead_of_evicting() {
+    let state = super::BrowserState::default();
+    assert!(state.insert("victim", "nonce".into(), "verifier".into()));
+    let mut refused = 0;
+    for index in 0..(super::pending::CAPACITY + 10) {
+        if !state.insert(&format!("flood-{index}"), "n".into(), "v".into()) {
+            refused += 1;
+        }
+    }
+    assert_eq!(refused, 11);
+    assert_eq!(state.take("victim").unwrap().nonce, "nonce");
+    // The login budget caps what one window can add, so a full table is never reachable by it.
+    assert!(
+        super::pending::CAPACITY
+            > crate::login::GLOBAL_LIMIT as usize * super::pending::TTL.as_secs() as usize / 60
+    );
 }
 
 #[tokio::test]
@@ -190,7 +217,7 @@ async fn oidc_code_pkce_nonce_binding_and_replay() {
         assert_eq!(input["client_id"], "browser-client");
         assert_eq!(
             input["redirect_uri"],
-            "http://127.0.0.1:8080/v1/browser/oidc/callback"
+            "http://127.0.0.1:9876/v1/browser/oidc/callback"
         );
         assert_eq!(
             base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -209,6 +236,10 @@ async fn oidc_code_pkce_nonce_binding_and_replay() {
             "bad-audience" => claims["aud"] = json!("other-client"),
             "unknown-subject" => claims["sub"] = json!("unlinked-subject"),
             "expired-token" => claims["exp"] = json!(now - 120),
+            "future-token" => {
+                claims["nbf"] = json!(now + 300);
+                claims["exp"] = json!(now + 600);
+            }
             "stale-token" => claims["iat"] = json!(now - 600),
             "multiple-audiences" => claims["aud"] = json!(["browser-client", "other-client"]),
             _ => {}
@@ -224,7 +255,9 @@ async fn oidc_code_pkce_nonce_binding_and_replay() {
         Json(json!({"id_token":token}))
     }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let issuer = format!("http://{}", listener.local_addr().unwrap());
+    let destination = listener.local_addr().unwrap();
+    let proxy = crate::oidc_routing_tests::proxy(destination).await;
+    let issuer = format!("http://{destination}");
     let provider = Provider {
         issuer: issuer.clone(),
         nonce: Default::default(),
@@ -237,13 +270,16 @@ async fn oidc_code_pkce_nonce_binding_and_replay() {
     let task = tokio::spawn(async move {
         axum::serve(listener, mock).await.unwrap();
     });
-    let app = app(firemage_config::Server {
-        public_url: Some("http://127.0.0.1:8080".into()),
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = app(firemage_config::Server {
+        data_dir: Some(directory.path().into()),
+        public_url: Some("http://127.0.0.1:9876".into()),
         oidc_issuer: Some(issuer.clone()),
         oidc_client_id: Some("browser-client".into()),
         ..Default::default()
     })
     .await;
+    crate::oidc_routing_tests::select_proxy(&mut app, proxy.address).await;
     firemage_queries::add_user_with_issuer(
         &app.runtime.db,
         "federated".into(),
@@ -255,16 +291,18 @@ async fn oidc_code_pkce_nonce_binding_and_replay() {
     .await
     .unwrap();
     let router = router(app);
-    for code in [
+    let codes = [
         "bad-nonce",
         "bad-issuer",
         "bad-audience",
         "unknown-subject",
         "expired-token",
+        "future-token",
         "stale-token",
         "multiple-audiences",
         "good-code",
-    ] {
+    ];
+    for code in codes {
         let start = send(&router, "GET", "/v1/browser/oidc/start", &[], Value::Null).await;
         assert_eq!(start.status(), StatusCode::SEE_OTHER);
         let url = reqwest::Url::parse(start.headers()[header::LOCATION].to_str().unwrap()).unwrap();
@@ -321,6 +359,79 @@ async fn oidc_code_pkce_nonce_binding_and_replay() {
             "/?login_error=oidc"
         );
     }
+    let requests = proxy.paths.lock().unwrap().clone();
+    assert_eq!(requests.len(), codes.len() * 4);
+    for requests in requests.as_chunks::<4>().0 {
+        assert_eq!(
+            requests.as_slice(),
+            [
+                "GET /.well-known/openid-configuration HTTP/1.1",
+                "GET /.well-known/openid-configuration HTTP/1.1",
+                "POST /token HTTP/1.1",
+                "GET /keys HTTP/1.1"
+            ]
+        );
+    }
+    proxy.task.abort();
+    task.abort();
+}
+
+// A leaked ID token must not mint sessions repeatedly through the CLI exchange.
+#[tokio::test]
+async fn cli_oidc_exchange_accepts_each_id_token_once() {
+    use axum::{Json, routing::get};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let issuer = format!("http://{}", listener.local_addr().unwrap());
+    let discovery = json!({"issuer":issuer,"authorization_endpoint":format!("{issuer}/authorize"),
+        "token_endpoint":format!("{issuer}/token"),"jwks_uri":format!("{issuer}/keys")});
+    let mock = Router::new()
+        .route(
+            "/.well-known/openid-configuration",
+            get(move || async move { Json(discovery) }),
+        )
+        .route(
+            "/keys",
+            get(|| async {
+                Json(serde_json::from_str::<Value>(include_str!("test_jwks.json")).unwrap())
+            }),
+        );
+    let task = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+    let directory = tempfile::tempdir().unwrap();
+    let app = app(firemage_config::Server {
+        data_dir: Some(directory.path().into()),
+        outbound_private_hosts: Some(vec!["127.0.0.1".into()]),
+        oidc_outbound: Some(firemage_config::OidcOutbound {
+            owner: None,
+            connection: firemage_config::OutboundConnection::direct(),
+        }),
+        oidc_issuer: Some(issuer.clone()),
+        oidc_client_id: Some("cli-client".into()),
+        ..Default::default()
+    })
+    .await;
+    firemage_queries::add_user_with_issuer(
+        &app.runtime.db,
+        "federated".into(),
+        None,
+        false,
+        Some("stable-subject".into()),
+        Some(issuer.clone()),
+    )
+    .await
+    .unwrap();
+    let router = router(app);
+    let now = firemage_queries::now();
+    let claims =
+        json!({"iss":issuer,"sub":"stable-subject","aud":"cli-client","iat":now,"exp":now+60});
+    let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256);
+    header.kid = Some("test-key".into());
+    let key = jsonwebtoken::EncodingKey::from_rsa_pem(include_bytes!("test_key.pem")).unwrap();
+    let token = jsonwebtoken::encode(&header, &claims, &key).unwrap();
+    let input = json!({"id_token":token});
+    let first = send(&router, "POST", "/v1/auth/oidc", &[], input.clone()).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let replay = send(&router, "POST", "/v1/auth/oidc", &[], input).await;
+    assert_ne!(replay.status(), StatusCode::OK);
     task.abort();
 }
 
@@ -332,7 +443,7 @@ async fn invalid_browser_requests_retain_security_headers() {
             Request::builder()
                 .method("POST")
                 .uri("/v1/browser/login")
-                .header("origin", "http://127.0.0.1:8080")
+                .header("origin", "http://127.0.0.1:9876")
                 .header("content-type", "application/json")
                 .body(Body::from("{"))
                 .unwrap(),

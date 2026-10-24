@@ -1,5 +1,5 @@
 use crate::backend::Backend;
-use firemage_wire::{SnapshotUpload, ensure_asset_alias};
+use firemage_wire::{SnapshotUpload, ensure_alias};
 use std::path::PathBuf;
 
 /// Snapshot library. Saving and restoring a live VM is under `vm snapshot`.
@@ -43,7 +43,7 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
             alias,
             trusted,
         } => {
-            ensure_asset_alias(&alias)?;
+            ensure_alias("snapshot alias", &alias)?;
             crate::print(
                 &backend
                     .upload_snapshot(SnapshotUpload { alias, trusted }, &file)

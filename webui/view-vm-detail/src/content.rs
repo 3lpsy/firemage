@@ -1,7 +1,8 @@
 use crate::{advanced, attachments, tabs};
 use dioxus::prelude::*;
+use firemage_webui_component_controls::VmPreferences;
 use firemage_webui_provider_api::text;
-use firemage_webui_routes::{AdvancedTab, OverviewTab, VmTab};
+use firemage_webui_routes::{AdvancedTab, OverviewTab, StorageTab, VmTab};
 use serde_json::Value;
 
 /// Body of the selected VM tab; grouped tabs render their active sub tab. For a Job, `run` is
@@ -13,7 +14,11 @@ pub fn TabContent(
     network_name: String,
     is_job: bool,
     run: Option<Value>,
+    #[props(default)] historical: bool,
     #[props(default = true)] runs_loaded: bool,
+    /// Extra toolbar control (the run picker) for the Serial and Network tabs.
+    #[props(default)]
+    tools: Option<Element>,
     onchanged: EventHandler<()>,
     onedit: EventHandler<()>,
 ) -> Element {
@@ -42,6 +47,7 @@ pub fn TabContent(
     }
     match tab {
         VmTab::Overview(OverviewTab::Resources) => rsx! {
+            div { class: "heading compact vm-tab-heading", h3 { "Overview" } }
             dl { class: "key-values",
                 dt { "Type" }
                 dd { if is_job { "Job" } else { "Persistent" } }
@@ -53,12 +59,17 @@ pub fn TabContent(
                 dd { r#"{vm["spec"]["rootfs"]["kind"].as_str().unwrap_or("External")}"# }
                 dt { "Network" }
                 dd { "{network_name}" }
-                dt { "Guest address" }
-                dd { r#"{vm["spec"]["network"]["address"].as_str().unwrap_or("None")}"# }
+                dt { "Guest addresses" }
+                dd { class: "vm-guest-address",
+                    for (field, label) in [("address", "IPv4"), ("address6", "IPv6")] {
+                        if let Some(address) = vm["spec"]["network"][field].as_str() {
+                            div { "{address}" span { class: "small muted", " {label}" } }
+                        }
+                    }
+                    if !vm["spec"]["network"]["address"].is_string() && !vm["spec"]["network"]["address6"].is_string() { "None" }
+                }
                 dt { "Boot files" }
                 dd { r#"{vm["spec"]["files"].as_array().map_or(0,Vec::len)}"# }
-                dt { "Userdata" }
-                dd { if vm["spec"]["userdata"].is_string() { "Provided" } else { "None" } }
                 dt { "Owner" }
                 dd { class: "mono small", r#"{vm["owner_id"].as_str().unwrap_or_default()}"# }
             }
@@ -69,15 +80,40 @@ pub fn TabContent(
         VmTab::Overview(OverviewTab::Isolation) => {
             rsx! { firemage_webui_view_security::Security { vm, onchanged } }
         }
-        VmTab::Attachments => rsx! { attachments::Attachments { vm, onedit } },
-        VmTab::Boot => rsx! { firemage_webui_view_boot::Boot { vm, onchanged } },
+        VmTab::Storage(StorageTab::Attachments) => rsx! { attachments::Attachments { vm, onedit } },
+        VmTab::Storage(StorageTab::Mounts) => {
+            rsx! { firemage_webui_view_mounts::Mounts { vm, onchanged } }
+        }
+        VmTab::Storage(StorageTab::Volumes) => {
+            rsx! { firemage_webui_view_volumes::Volumes { vm, is_job, onedit, onchanged } }
+        }
+        VmTab::Storage(StorageTab::RootDisk) => {
+            rsx! { crate::root_disk::RootDisk { key: "{id}", vm, onchanged } }
+        }
+        VmTab::Services => {
+            rsx! { firemage_webui_view_services::VmServices { vm, run: run_id, onchanged, tools } }
+        }
+        VmTab::Hardware => {
+            rsx! { firemage_webui_view_hardware::VmHardwareView { vm, run: run_id, historical } }
+        }
+        VmTab::Boot(tab) => rsx! { firemage_webui_view_boot::Boot { vm, tab, onchanged } },
+        VmTab::Credentials => {
+            rsx! { firemage_webui_page_credentials::VmCredentials { key: "{id}", vm, onchanged } }
+        }
         VmTab::Environment => {
             rsx! { firemage_webui_view_environment::Environment { vm, onchanged } }
         }
-        VmTab::Egress => rsx! { firemage_webui_view_egress::Egress { vm, onchanged } },
-        VmTab::Serial => rsx! { firemage_webui_view_serial::Serial { vm, run: run_id, live } },
+        VmTab::Egress(tab) => rsx! { firemage_webui_view_egress::Egress { vm, tab, onchanged } },
+        VmTab::Serial => {
+            rsx! { firemage_webui_view_serial::Serial { vm, run: run_id, live, tools } }
+        }
+        VmTab::Network(firemage_webui_routes::NetworkTab::Service) => rsx! {
+            if vm["spec"]["services"].as_array().is_none_or(Vec::is_empty) { p { "No services attached. Previously recorded traffic remains available." } }
+            div { class: "heading compact vm-tab-heading", h3 { "Service traffic" } if let Some(tools) = tools { {tools} } }
+            {rsx! {firemage_webui_view_services::ServiceTraffic { key: "{id}-{run_id:?}", enabled: true, vm_id: Some(id), run: run_id }}}
+        },
         VmTab::Network(tab) => {
-            rsx! { firemage_webui_view_vm_network::Network { vm, run: run_id, tab, live, onchanged } }
+            rsx! { firemage_webui_view_vm_network::Network { vm, run: run_id, tab, live, tools, onchanged } }
         }
         VmTab::WebShell => rsx! { firemage_webui_view_web_shell::WebShell { vm, onchanged } },
         VmTab::Files => {
@@ -99,13 +135,35 @@ pub fn TabContent(
 
 /// Top-level tab row plus the sub tab bar for grouped tabs; Snapshots and History follow the type.
 #[component]
-pub fn TabRows(active: VmTab, is_job: bool, onselect: EventHandler<VmTab>) -> Element {
+pub fn TabRows(
+    active: VmTab,
+    is_job: bool,
+    preferences: VmPreferences,
+    onselect: EventHandler<VmTab>,
+) -> Element {
+    use_effect(use_reactive(
+        (&active, &preferences),
+        move |(active, preferences)| {
+            if !active.sub_tabs().is_empty() {
+                preferences.set(&active.group().slug(), &active.slug());
+            }
+        },
+    ));
     rsx! {
         div { class: "tabs scroll",
             for selected in VmTab::ALL.into_iter().filter(|tab| tab.is_shown_for(is_job)) {
                 button {
                     class: if active.group() == selected { "active" } else { "" },
-                    onclick: move |_| onselect.call(selected),
+                    onclick: {
+                        let preferences = preferences.clone();
+                        move |_| {
+                            let saved = preferences.get(&selected.slug());
+                            let destination = selected.sub_tabs().iter().copied()
+                                .find(|tab| saved.as_deref() == Some(tab.slug().as_str()))
+                                .unwrap_or(selected);
+                            onselect.call(destination);
+                        }
+                    },
                     "{selected.group_label()}"
                 }
             }

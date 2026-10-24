@@ -6,15 +6,19 @@ use axum::{
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+#[path = "network_monitor/export.rs"]
+mod export;
+
 struct Fixture {
     router: Router,
     runtime: firemage_runtime::Runtime,
     _directory: tempfile::TempDir,
+    statements: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
 impl Fixture {
     async fn new() -> Self {
         let directory = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
-        let db = firemage_queries::connect("sqlite::memory:").await.unwrap();
+        let mut db = firemage_queries::connect("sqlite::memory:").await.unwrap();
         let hash = firemage_auth::hash_password("test-password-123").unwrap();
         for (name, admin) in [("alice", true), ("reader", false), ("other", false)] {
             firemage_queries::add_user(&db, name.into(), Some(hash.clone()), admin, None)
@@ -27,11 +31,17 @@ impl Fixture {
             kernel_dir: Some(directory.path().join("kernels")),
             ..Default::default()
         };
+        let statements = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = statements.clone();
+        db.set_metric_callback(move |info| {
+            recorded.lock().unwrap().push(info.statement.sql.clone())
+        });
         let runtime = firemage_runtime::Runtime::new(db, config);
         Self {
             router: firemage_server::router(firemage_server::App::new(runtime.clone()).unwrap()),
             runtime,
             _directory: directory,
+            statements,
         }
     }
     async fn request(
@@ -94,7 +104,7 @@ async fn network_routes_are_owner_scoped_validated_and_clears_are_admin_only() {
         .runtime
         .define(
             &owner,
-            serde_json::from_value(json!({"name":"mon","kind":"persistent","rootfs":{"kind":"oci","image":"example/runner:stable"},
+            serde_json::from_value(json!({"name":"mon","kind":"persistent","rootfs":{"kind":"oci","image":"example/runner:stable","connection":{"route":{"mode":"direct"}}},
                 "network":{"network":"net","address":"172.30.0.2","mac":"02:00:00:00:00:02"},"monitoring":{"network":true}})).unwrap(),
         )
         .await
@@ -133,6 +143,22 @@ async fn network_routes_are_owner_scoped_validated_and_clears_are_admin_only() {
     firemage_queries::insert_events(&f.runtime.db, vec![event])
         .await
         .unwrap();
+    for (protocol, total) in [("http", 1), ("websocket", 0)] {
+        let (status, list) = f
+            .request(
+                "GET",
+                &format!("{base}?protocol={protocol}"),
+                &reader,
+                Value::Null,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(list["total"], total);
+    }
+    let (invalid, _) = f
+        .request("GET", &format!("{base}?protocol=ftp"), &reader, Value::Null)
+        .await;
+    assert_eq!(invalid, StatusCode::BAD_REQUEST);
     for token in [&reader, &alice] {
         let (status, list) = f.request("GET", &base, token, Value::Null).await;
         assert_eq!(status, StatusCode::OK, "{list}");
@@ -232,4 +258,41 @@ async fn network_routes_are_owner_scoped_validated_and_clears_are_admin_only() {
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn network_export_fails_if_a_later_page_cannot_be_read() {
+    let f = Fixture::new().await;
+    let token = f.login("reader").await;
+    let owner = firemage_queries::user_by_name(&f.runtime.db, "reader")
+        .await
+        .unwrap()
+        .unwrap();
+    let vm = firemage_queries::insert_vm(
+        &f.runtime.db,
+        &owner.id,
+        "export",
+        json!({"name":"export", "kind":"persistent"}).to_string(),
+        "/tmp/export.sock".into(),
+    )
+    .await
+    .unwrap();
+    let event = serde_json::from_value(json!({
+        "id":0, "at":1000, "kind":"http", "verdict":"allowed", "bytes_in":0, "bytes_out":0,
+    }))
+    .unwrap();
+    let event = firemage_queries::event_row(&owner.id, &vm.id, None, &event).unwrap();
+    firemage_queries::insert_events(&f.runtime.db, vec![event; 1001])
+        .await
+        .unwrap();
+    let request = Request::builder()
+        .uri(format!("/v1/vms/{}/network/export", vm.id))
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = f.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    // The response has read its first page; break the database before the stream reads the next.
+    f.runtime.db.clone().close().await.unwrap();
+    assert!(to_bytes(response.into_body(), 1024 * 1024).await.is_err());
 }

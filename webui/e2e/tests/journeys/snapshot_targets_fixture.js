@@ -23,5 +23,5 @@ window.fetch = async function(input, init) {
             status: 400, headers: { 'Content-Type': 'application/json' },
         });
     }
-    return window.__snapshotTargets.original.call(this, input, init);
+    return window.__snapshotTargets.original.call(window, input, init);
 };

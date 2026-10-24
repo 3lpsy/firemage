@@ -23,6 +23,8 @@ pub async fn insert_vm(
     .insert(&tx)
     .await?;
     crate::egress_catalog::bind_vm_egress(&tx, &row).await?;
+    crate::mounts::bind_vm_mounts(&tx, &row).await?;
+    crate::svcmap::validate_vm_services(&tx, &row).await?;
     tx.commit().await?;
     Ok(row)
 }
@@ -67,12 +69,21 @@ pub async fn set_vm_state(
     active.pid = Set(pid);
     Ok(active.update(db).await?)
 }
+/// Deletes the VM row with its runs and network events in one transaction.
 pub async fn delete_vm(db: &DatabaseConnection, owner: &str, id: &str) -> anyhow::Result<()> {
-    vms::Entity::delete_many()
+    let tx = db.begin().await?;
+    if vms::Entity::delete_many()
         .filter(vms::Column::Id.eq(id))
         .filter(vms::Column::OwnerId.eq(owner))
-        .exec(db)
-        .await?;
+        .exec(&tx)
+        .await?
+        .rows_affected
+        == 1
+    {
+        crate::delete_vm_runs(&tx, owner, id).await?;
+        crate::delete_vm_events(&tx, owner, id).await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 pub async fn insert_network(

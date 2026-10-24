@@ -1,5 +1,5 @@
 use crate::backend::Backend;
-use firemage_wire::{Snapshot, SnapshotRestore, SnapshotSave, Vm, VmAction, ensure_asset_alias};
+use firemage_wire::{Snapshot, SnapshotRestore, SnapshotSave, Vm, VmAction, ensure_alias};
 
 /// Snapshots of one VM. All verbs need a live VMM, so they run against a server only.
 #[derive(clap::Subcommand)]
@@ -29,7 +29,7 @@ pub enum Command {
 pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
     match command {
         Command::Save { id, alias } => {
-            ensure_asset_alias(&alias)?;
+            ensure_alias("snapshot alias", &alias)?;
             crate::print(
                 &backend
                     .save_snapshot(&crate::resolve::vm(backend, &id).await?, alias)

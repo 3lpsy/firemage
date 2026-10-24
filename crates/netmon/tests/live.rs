@@ -35,7 +35,7 @@ fn veth_traffic_becomes_flow_rows() {
     let session = Session::start(
         SessionConfig {
             interface: HOST_SIDE.into(),
-            guest: "10.99.0.2".parse().unwrap(),
+            guests: vec!["10.99.0.2".parse().unwrap()],
             nflog_group: None,
             pcap: None,
             listeners: Vec::new(),

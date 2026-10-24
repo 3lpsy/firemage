@@ -66,6 +66,32 @@ def isolated_processes(harness):
             quota, period = map(int, limits["cpu.max"].split())
             assert quota == period, limits
             evidence.append({"pid": pid, "uid": uid, "gid": gid, "root": str(root), "limits": limits})
+            vm = root.parent.name
+            spec = harness.request("GET", f"/v1/vms/{vm}")["spec"]
+            spec.setdefault("security", {})["cpu_percent"] = 50
+            harness.request("PUT", f"/v1/vms/{vm}", spec)
+            assert (group / "cpu.max").read_text().strip() == "50000 100000"
+            assert process.exists() and (process / "root").samefile(root)
+            harness.action(vm, "pause")
+            spec["security"]["cpu_percent"] = 25
+            harness.request("PUT", f"/v1/vms/{vm}", spec)
+            assert (group / "cpu.max").read_text().strip() == "25000 100000"
+            assert harness.request("GET", f"/v1/vms/{vm}")["state"] == "paused"
+            mixed = json.loads(json.dumps(spec))
+            mixed["memory_mib"] = 256
+            mixed["security"]["cpu_percent"] = 75
+            try:
+                harness.request("PUT", f"/v1/vms/{vm}", mixed)
+            except AssertionError as error:
+                assert "HTTP 4" in str(error), str(error)
+            else:
+                raise AssertionError("Running VM accepted a mixed live/restart update")
+            assert (group / "cpu.max").read_text().strip() == "25000 100000"
+            assert harness.request("GET", f"/v1/vms/{vm}")["spec"] == spec
+            spec["security"]["cpu_percent"] = None
+            harness.request("PUT", f"/v1/vms/{vm}", spec)
+            assert (group / "cpu.max").read_text().strip() == "100000 100000"
+            harness.action(vm, "resume")
         assert evidence[0]["uid"] != evidence[1]["uid"], evidence
         (harness.results / "jail-isolation.json").write_text(json.dumps(evidence, indent=2))
         for vm in vms:
@@ -79,7 +105,7 @@ def isolated_processes(harness):
                 assert "HTTP 4" in str(error), str(error)
             else:
                 raise AssertionError("Jailed VM accepted a raw host disk attachment")
-        print("PASS jailed processes: distinct non-root identities, chroot, seccomp, cgroup limits, raw path denial", flush=True)
+        print("PASS jailed processes: isolation, live/paused CPU quota readback, atomic mixed-update rejection", flush=True)
     finally:
         for vm in vms:
             harness.action(vm, "stop")

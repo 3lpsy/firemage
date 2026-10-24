@@ -1,0 +1,16 @@
+[package]
+name = "firemage-webui-page-services"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dioxus.workspace = true
+serde_json.workspace = true
+gloo-timers.workspace = true
+firemage-webui-view-services = { path = "../view-services" }
+firemage-webui-provider-api = { path = "../provider-api" }
+firemage-webui-provider-auth = { path = "../provider-auth" }
+firemage-webui-component-controls = { path = "../component-controls" }
+firemage-webui-component-layout = { path = "../component-layout" }
+firemage-webui-routes = { path = "../routes" }

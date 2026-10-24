@@ -1,0 +1,7 @@
+.userdata-source{margin:14px 0 10px;min-width:0}
+.userdata-source legend{margin-bottom:10px}
+.preview-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:4px 0 8px}
+.preview-head .mono{font-size:11px}
+.open-asset{display:inline-flex;flex-shrink:0;align-items:center;gap:5px;font-size:12px;color:var(--purple);text-decoration:none;white-space:nowrap}
+.console.userdata-preview{max-height:260px;margin:0 0 10px}
+.picker-note{margin:0}

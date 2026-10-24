@@ -1,0 +1,29 @@
+[package]
+name = "firemage-svcmap-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+firemage-logging = { path = "../logging" }
+firemage-cgroup = { path = "../cgroup" }
+firemage-worker-sandbox = { path = "../worker-sandbox" }
+firemage-svcmap = { path = "../svcmap" }
+firemage-svcmap-proxy = { path = "../svcmap-proxy" }
+tokio.workspace = true
+tracing.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+uuid.workspace = true
+async-trait = "0.1"
+base64 = "0.22"
+tokio-util = { version = "0.7", features = ["rt"] }
+[dev-dependencies]
+tempfile.workspace = true
+libtest-mimic = "0.8"
+rcgen = "0.13"
+tokio-rustls.workspace = true
+
+[[test]]
+name = "confinement"
+harness = false

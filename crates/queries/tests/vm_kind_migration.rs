@@ -72,7 +72,7 @@ async fn upgrade_stores_an_explicit_kind_for_every_spec_shape_and_downgrade_rest
         json!({"name":"e","rootfs":oci,"socket":"/run/fc.sock","security":{"mode":"external"}}),
     )
     .await;
-    Migrator::up(&db, None).await.unwrap();
+    Migrator::up(&db, Some(1)).await.unwrap();
     let upgraded = spec(&db, &keep_alive).await;
     assert_eq!(upgraded["kind"], "persistent");
     assert_eq!(upgraded["workload"], json!({"command":["/bin/sh"]}));
@@ -88,8 +88,7 @@ async fn upgrade_stores_an_explicit_kind_for_every_spec_shape_and_downgrade_rest
         let parsed: firemage_wire::VmSpec = serde_json::from_value(spec(&db, id).await).unwrap();
         parsed.validate().unwrap();
     }
-    // Roll back through the later network monitoring migrations to reach m018's down.
-    Migrator::down(&db, Some(3)).await.unwrap();
+    Migrator::down(&db, Some(1)).await.unwrap();
     let restored = spec(&db, &keep_alive).await;
     assert!(restored.get("kind").is_none());
     assert_eq!(restored["workload"]["mode"], "keep-alive");

@@ -11,14 +11,19 @@ import ssl
 import subprocess
 import threading
 
+from .egress_unix import unix_egress
 from .egress_recovery import recovery
 from .egress_catalog import shared_catalog
+from .egress_websocket import origin as websocket_origin, websocket_egress
 
 
 class Origin(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         authorized = self.headers.get("Authorization") == "Bearer guest-proxy-test-secret"
         self.server.authorized.append(authorized)
+        if self.headers.get("Upgrade", "").lower() == "websocket":
+            websocket_origin(self, authorized)
+            return
         if hasattr(self.server, "paths"):
             self.server.paths.append(self.path)
         body = b"egress-origin-ok\n" if authorized else b"missing-credential\n"
@@ -116,6 +121,8 @@ class Fixture:
         self.echo = socketserver.ThreadingTCPServer((target, 0), Echo)
         self.echo.daemon_threads = True
         self.upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+        self.tls_upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+        self.tls_upstream.seen = []
         self.host_service = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Origin)
         self.host_service.authorized = []
         self.plain.authorized, self.tls.authorized, self.upstream.seen = [], [], []
@@ -124,6 +131,7 @@ class Fixture:
             server.server_address[1] for server in (self.plain, self.tls, self.echo)]
         self.host_port = self.host_service.server_address[1]
         self.upstream.targets = {f"{target}:{port}" for port in (self.plain_port, self.tls_port, self.echo_port)}
+        self.tls_upstream.targets = self.upstream.targets.copy()
         cert, key = harness.directory / f"{self.interface}-origin.pem", harness.directory / f"{self.interface}-origin.key"
         subprocess.run([
             "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
@@ -135,7 +143,7 @@ class Fixture:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
         self.tls.socket = context.wrap_socket(self.tls.socket, server_side=True)
-        self.servers.extend((self.plain, self.tls, self.echo, self.upstream, self.host_service))
+        self.servers.extend((self.plain, self.tls, self.echo, self.upstream, self.tls_upstream, self.host_service))
         for server in self.servers:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -148,18 +156,29 @@ class Fixture:
             "policy": {"mode": "firemage-only"},
         })
         harness.networks.append(self.network)
-        rules = [{
+        rules = [{"connection": {"route": {"mode": "direct"}},
             "scheme": scheme, "host": target, "port": port, "methods": ["GET"],
             "path_prefix": "/allowed", "allowed_ips": [f"{target}/32"],
             "headers": {"Authorization": {"secret": "egress-api-key", "prefix": "Bearer "}},
         } for scheme, port in (("http", self.plain_port), ("https", self.tls_port))]
         self.policy = {
             "http": {"port": 3128, "rules": rules, "upstream_ca_pem": cert.read_text()},
-            "tunnels": [{"name": "echo", "listen_port": 19090, "target_host": target,
-                         "target_port": self.echo_port}],
-            "upstream": {"url": f"http://127.0.0.1:{self.upstream.server_address[1]}",
-                         "username": "proxy-user", "password": {"secret": "egress-proxy-password"}},
+            "tunnels": [{"connection": {"route": {"mode": "direct"}}, "name": "echo", "listen_port": 19090, "target_host": target,
+                         "target_port": self.echo_port, "allowed_ips": [f"{target}/32"]}],
         }
+        proxy_definition = {
+            "url": f"http://127.0.0.1:{self.upstream.server_address[1]}", "dns": "server",
+            "username": "proxy-user", "password": {"secret": "egress-proxy-password"}}
+        self.proxy = harness.request("POST", "/v1/egress/proxies", {
+            "alias": f"{self.interface}-plain", "proxy": proxy_definition})
+        self.tls_proxy = harness.request("POST", "/v1/egress/proxies", {
+            "alias": f"{self.interface}-tls", "proxy": {
+                **proxy_definition, "url": f"http://127.0.0.1:{self.tls_upstream.server_address[1]}"}})
+        for rule in self.policy["http"]["rules"] + self.policy["tunnels"]:
+            rule["connection"] = {"route": {"mode": "proxy", "proxy": self.proxy["id"]}, "dns": "server"}
+        self.policy["http"]["rules"][1]["connection"] = {
+            "route": {"mode": "proxy", "proxy": self.tls_proxy["id"]}, "dns": "server"}
+
 
     def attachment(self, mac, host=2):
         """Guest attachment on the fixture network; `host` picks the address for a second VM."""
@@ -185,10 +204,13 @@ def isolated_egress(harness):
         assert harness.output(vm, "result") == b"egress-policy-ok\n"
         assert fx.plain.authorized and all(fx.plain.authorized), "plain requests did not receive injected credentials"
         assert fx.tls.authorized and all(fx.tls.authorized), "TLS requests did not receive injected credentials"
-        assert set(fx.upstream.seen) == fx.upstream.targets, "HTTP, TLS and TCP did not all traverse the upstream proxy"
+        assert set(fx.upstream.seen) == {f"{fx.target}:{port}" for port in (fx.plain_port, fx.echo_port)}, "HTTP/TCP used the wrong upstream"
+        assert set(fx.tls_upstream.seen) == {f"{fx.target}:{fx.tls_port}"}, "HTTPS did not use its separate upstream"
         print("PASS isolated egress: HTTP/TLS rules, credential injection, upstream auth, binary tunnel, host bypass blocked", flush=True)
+        websocket_egress(harness, fx)
         shared_catalog(harness, fx.target, fx.gateway, fx.network, fx.policy, fx.plain, fx.upstream, fx.echo, fx.host_port)
         recovery(harness, fx.target, fx.gateway, fx.network, fx.policy, fx.plain, fx.tls, fx.host_port)
+        unix_egress(harness, fx)
 
 
 def guest_script(target, gateway, plain_port, tls_port, management_port, host_port):

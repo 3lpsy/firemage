@@ -5,27 +5,26 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 /// Right-aligned numeric columns, matching their `num` cells.
-const NUMERIC: &[&str] = &["IN", "OUT", "BYTES", "DURATION"];
+const NUMERIC: &[&str] = &["IN", "OUT", "BYTES", "DURATION", "SENT / RECEIVED"];
 
-/// Column headers per sub tab; Proxy carries a leading expander column.
+/// Column headers per sub tab; Proxy carries a trailing expander column.
 pub fn columns(tab: NetworkTab) -> &'static [&'static str] {
     match tab {
         NetworkTab::Flows => &[
             "TIME", "PROTO", "SRC", "DST", "PORT", "HOST", "IN", "OUT", "VERDICT", "RULE",
         ],
         NetworkTab::Proxy => &[
-            "",
             "TIME",
-            "METHOD",
-            "HOST:PORT",
-            "PATH",
+            "PROTOCOL",
+            "HOST / PATH",
             "STATUS",
-            "RULE / REASON",
-            "BYTES",
+            "SENT / RECEIVED",
             "DURATION",
+            "",
         ],
         NetworkTab::Tunnels => &["NAME", "TARGET", "OPENED", "CLOSED", "IN", "OUT"],
         NetworkTab::Dns => &["TIME", "NAME", "TYPE", "RCODE", "ANSWERS", "VERDICT"],
+        NetworkTab::Service => &[],
     }
 }
 
@@ -70,9 +69,10 @@ pub fn Table(tab: NetworkTab, events: Vec<Value>) -> Element {
                                     })),
                                     NetworkTab::Tunnels => rows::tunnel(&event),
                                     NetworkTab::Dns => rows::dns(&event),
+                                    NetworkTab::Service => rsx! {},
                                 }
                                 if tab == NetworkTab::Proxy && open {
-                                    tr { key: "{id}-detail", class: "detail", td { colspan: "{width}", {rows::http_detail(&event)} } }
+                                    tr { key: "{id}-detail", class: "detail mount-detail-row", td { colspan: "{width}", {rows::http_detail(&event)} } }
                                 }
                             }
                         }

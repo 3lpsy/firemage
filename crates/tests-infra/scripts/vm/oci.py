@@ -1,5 +1,7 @@
 """Boot a native OCI import from a private TLS registry on the disposable host."""
+from progress import run
 import base64
+import collections
 import gzip
 import hashlib
 import http.server
@@ -14,6 +16,15 @@ import threading
 
 from .harness import wait_for
 from .web_shell import verify as verify_web_shell
+from .cli_attach import verify as verify_cli_attach
+from .cli_shell import verify as verify_cli_shell
+from .mounts import verify as verify_mounts
+from .mount_remote import verify as verify_remote_mounts
+from .mount_s3 import verify as verify_s3_mounts
+from .oci_volumes import verify as verify_volumes
+from .shutdown import verify as verify_shutdown
+from .root_growth import verify as verify_root_growth
+from .manifest_converge import verify as verify_manifest_converge
 
 
 def digest(path):
@@ -35,7 +46,19 @@ def image_fixture(harness, directory):
     archive = directory / "layer.tar"
 
     def regular_entries(entry):
-        return entry if entry.isfile() or entry.isdir() or entry.issym() or entry.islnk() else None
+        if not (entry.isfile() or entry.isdir() or entry.issym() or entry.islnk()):
+            return None
+        # rdump keeps neither owner nor mode (everything is 0700 and the runner's); restore a
+        # root-owned tree that other guest users can run, as in a real image.
+        entry.uid = entry.gid = 0
+        entry.uname = entry.gname = "root"
+        if entry.name in ("tmp", "var/tmp"):
+            entry.mode = 0o1777
+        elif entry.isdir() or entry.isfile() and entry.mode & 0o100:
+            entry.mode = 0o755
+        elif entry.isfile():
+            entry.mode = 0o644
+        return entry
 
     with tarfile.open(archive, "w", format=tarfile.PAX_FORMAT) as layer:
         for entry in sorted(root.iterdir()):
@@ -87,6 +110,8 @@ class Registry(http.server.BaseHTTPRequestHandler):
             return
         path, content_type = item
         self.server.authorized.add(self.path)
+        with self.server.lock:
+            self.server.downloads[self.path] += 1
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(path.stat().st_size))
@@ -108,6 +133,8 @@ def private_oci(harness):
     password = secrets.token_hex(24)
     server.expected_auth = "Basic " + base64.b64encode(f"pull-user:{password}".encode()).decode()
     server.authorized, server.challenges = set(), 0
+    # Authorized 200 GETs per path; handler threads share it.
+    server.downloads, server.lock = collections.Counter(), threading.Lock()
     server.files = {
         f"/v2/test/image/manifests/{digest(manifest)}": (manifest, "application/vnd.oci.image.manifest.v1+json"),
         f"/v2/test/image/blobs/{digest(config)}": (config, "application/vnd.oci.image.config.v1+json"),
@@ -124,13 +151,14 @@ def private_oci(harness):
         userdata = "set -eu\n[ \"$IMAGE_VALUE\" = from-oci ]\nprintf 'ready\\n' > /firemage/output/userdata-result\n"
         script = """set -eu
 [ "$(ls /sys/class/net)" = lo ]
-[ ! -e /firemage/input/firemage/firemage-guest ]
+[ ! -e /firemage/input/firemage/terminal.json ]
+[ ! -e /firemage/input/firemage/mounts.json ]
 [ "$IMAGE_VALUE" = from-oci ]
 [ "$(cat /firemage/output/userdata-result)" = ready ]
 printf 'native-private-oci-ok\\n' > /firemage/output/result
 """
         vm = harness.define("native-private-oci", script, userdata=userdata,
-            boot_args="console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw", rootfs={
+            boot_args="console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw", rootfs={"connection": {"route": {"mode": "direct"}},
                 "kind": "oci", "image": f"127.0.0.1:{server.server_port}/test/image@{digest(manifest)}",
                 "size_mib": 128, "registry": {
                     "auth": {"kind": "basic", "username": "pull-user", "password_secret": "oci-password"},
@@ -167,7 +195,18 @@ printf 'native-private-oci-ok\\n' > /firemage/output/result
         assert [run["number"] for run in harness.runs(vm)] == [2, 1]
         print("PASS stopped environment edit: preserves stopped state, Jobs reject prepare, next run reads updated environment", flush=True)
         rootfs = returned["spec"]["rootfs"]
-        verify_web_shell(harness, rootfs)
+        run("Persistent root disk growth", verify_root_growth, harness, rootfs)
+        run("Manifest apply on a running guest", verify_manifest_converge, harness, rootfs)
+        run("Web Shell", verify_web_shell, harness, rootfs)
+        run("CLI shell and sessions", verify_cli_shell, harness, rootfs)
+        run("CLI attach", verify_cli_attach, harness, rootfs)
+        run("Live mounts and snapshots", verify_mounts, harness, rootfs)
+        run("Graceful shutdown and final mount writes", verify_shutdown, harness, rootfs)
+        from .mount_background import verify as verify_background_mounts
+        run("Background mount startup", verify_background_mounts, harness, rootfs)
+        run("Remote mount guest transfer", verify_remote_mounts, harness, rootfs)
+        run("S3 mount transfer", verify_s3_mounts, harness, rootfs)
+        run("Persistent volumes", verify_volumes, harness, rootfs, server, directory, manifest, config)
         no_command_manifest, no_command_config = commandless_fixture(directory, manifest, config)
         server.files.update({
             f"/v2/test/image/manifests/{digest(no_command_manifest)}": (no_command_manifest, "application/vnd.oci.image.manifest.v1+json"),
@@ -224,6 +263,11 @@ printf 'native-private-oci-ok\\n' > /firemage/output/result
             assert harness.output(worker, "result") == b"override-ok\n"
             assert file_credential not in json.dumps(harness.request("GET", f"/v1/vms/{worker}"))
         assert server.authorized == set(server.files), "commandless OCI manifest was not pulled"
+        # Every VM above shares image A's layer; the host layer cache downloads it once.
+        layer_path = f"/v2/test/image/blobs/{digest(layer)}"
+        with server.lock:
+            layer_downloads = server.downloads[layer_path]
+        assert layer_downloads == 1, f"shared OCI layer downloaded {layer_downloads} times"
         print("PASS OCI workload: commandless image override and missing-command rejection, userdata before main, secret files, nonzero Job exit, fresh disk per run with kept history, run deletion, and Persistent", flush=True)
         print("PASS native OCI: private TLS registry, vault authentication, image command/environment, userdata, offline guest", flush=True)
     finally:

@@ -7,3 +7,5 @@ mod views;
 
 #[cfg(test)]
 mod tests;
+
+mod composition;

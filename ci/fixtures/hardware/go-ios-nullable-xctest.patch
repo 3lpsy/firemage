@@ -1,0 +1,80 @@
+--- a/ios/nskeyedarchiver/objectivec_classes.go
++++ b/ios/nskeyedarchiver/objectivec_classes.go
+@@ -333,7 +333,10 @@
+ 	fileNameOverride := objects[object["fileNameOverride"].(plist.UID)].(string)
+ 	timestamp := objects[object["timestamp"].(plist.UID)].(float64)
+ 	name := objects[object["name"].(plist.UID)].(string)
+-	userInfo, _ := extractDictionary(objects[object["userInfo"].(plist.UID)].(map[string]interface{}), objects, 0)
++	var userInfo map[string]interface{}
++	if userInfoRef := object["userInfo"].(plist.UID); userInfoRef != 0 {
++		userInfo, _ = extractDictionary(objects[userInfoRef].(map[string]interface{}), objects, 0)
++	}
+ 
+ 	payloadRaw := objects[object["payload"].(plist.UID)]
+ 	payload := extractAttachmentPayload(payloadRaw, objects)
+@@ -779,7 +782,10 @@
+ 
+ 	detailedDescription := objects[detailedDescriptionRef].(string)
+ 	compactDescription := objects[compactDescriptionRef].(string)
+-	sourceCodeContext := NewXCTSourceCodeContext(objects[sourceCodeContextRef].(map[string]interface{}), objects).(XCTSourceCodeContext)
++	sourceCodeContext := XCTSourceCodeContext{}
++	if sourceCodeContextRef != 0 {
++		sourceCodeContext = NewXCTSourceCodeContext(objects[sourceCodeContextRef].(map[string]interface{}), objects).(XCTSourceCodeContext)
++	}
+ 
+ 	return XCTIssue{RuntimeIssueSeverity: runtimeIssueSeverity, DetailedDescription: detailedDescription, CompactDescription: compactDescription, SourceCodeContext: sourceCodeContext}
+ }
+@@ -799,7 +805,10 @@
+ 
+ func NewXCTSourceCodeContext(object map[string]interface{}, objects []interface{}) interface{} {
+ 	locationRef := object["location"].(plist.UID)
+-	location := NewXCTSourceCodeLocation(objects[locationRef].(map[string]interface{}), objects).(XCTSourceCodeLocation)
++	location := XCTSourceCodeLocation{}
++	if locationRef != 0 {
++		location = NewXCTSourceCodeLocation(objects[locationRef].(map[string]interface{}), objects).(XCTSourceCodeLocation)
++	}
+ 
+ 	return XCTSourceCodeContext{Location: location}
+ }
+--- /dev/null
++++ b/ios/nskeyedarchiver/nullable_xctest_test.go
+@@ -0,0 +1,39 @@
++package nskeyedarchiver
++
++import (
++	"howett.net/plist"
++	"testing"
++)
++
++func TestXCTIssueWithoutSourceLocationRetainsFailure(t *testing.T) {
++	for _, contextRef := range []plist.UID{0, 3} {
++		objects := []interface{}{"$null", "assertion failed", "details", map[string]interface{}{"location": plist.UID(0)}}
++		issue := NewXCTIssue(map[string]interface{}{
++			"runtimeIssueSeverity": uint64(1), "detailed-description": plist.UID(2),
++			"compact-description": plist.UID(1), "source-code-context": contextRef,
++		}, objects).(XCTIssue)
++		if issue.CompactDescription != "assertion failed" || issue.DetailedDescription != "details" || issue.SourceCodeContext.Location.LineNumber != 0 {
++			t.Fatalf("lost failure detail: %+v", issue)
++		}
++	}
++}
++
++func TestXCTAttachmentWithoutUserInfoRetainsPayload(t *testing.T) {
++	objects := []interface{}{"$null", "public.png", "screenshot", float64(1), []byte{1, 2, 3}}
++	attachment := NewXCTAttachment(map[string]interface{}{
++		"lifetime": uint64(0), "uniformTypeIdentifier": plist.UID(1),
++		"fileNameOverride": plist.UID(0), "timestamp": plist.UID(3), "name": plist.UID(2),
++		"userInfo": plist.UID(0), "payload": plist.UID(4),
++	}, objects).(XCTAttachment)
++	if attachment.Name != "screenshot" || len(attachment.Payload) != 3 || attachment.userInfo != nil {
++		t.Fatalf("lost attachment: %+v", attachment)
++	}
++}
++
++func TestXCTSourceLocationStillDecodes(t *testing.T) {
++	objects := []interface{}{"$null", map[string]interface{}{"file-url": plist.UID(2), "line-number": uint64(42)}, map[string]interface{}{"NS.relative": plist.UID(3)}, "file:///test.swift"}
++	context := NewXCTSourceCodeContext(map[string]interface{}{"location": plist.UID(1)}, objects).(XCTSourceCodeContext)
++	if context.Location.LineNumber != 42 || context.Location.FileUrl.Path != "file:///test.swift" {
++		t.Fatalf("lost source location: %+v", context)
++	}
++}

@@ -12,10 +12,7 @@ pub fn Configuration(vm: Value, onchanged: EventHandler<()>) -> Element {
     let auth = use_auth();
     let mut importing = use_signal(|| false);
     let id = text(&vm, "id");
-    let editable = matches!(
-        text(&vm, "state").as_str(),
-        "defined" | "stopped" | "failed"
-    );
+    let editable = is_vm_stable(&vm);
     let mut exported = use_resource(use_reactive((&vm,), |(vm,)| {
         let id = text(&vm, "id");
         async move { get(&format!("/v1/vms/{id}/config")).await }
@@ -49,7 +46,7 @@ pub fn Configuration(vm: Value, onchanged: EventHandler<()>) -> Element {
             Some(Err(error)) => rsx! { Notice { message: error.clone() } },
             None => rsx! { p { "Preparing export…" } },
         }
-        if !editable { p { class: "small muted", "Stop the VM before importing or changing configuration." } }
-        if importing() { ImportVm { existing_id: id, onclose: move |_| importing.set(false), onsaved: move |_| { importing.set(false); exported.restart(); onchanged.call(()); } } }
+        if !is_vm_stopped(&vm) { p { class: "small muted", "Live settings apply now. Imports that change boot settings require the VM to be stopped." } }
+        if importing() { ImportVm { existing_id: id, revision: text(&vm, "spec_revision"), onclose: move |_| importing.set(false), onsaved: move |_| { importing.set(false); exported.restart(); onchanged.call(()); } } }
     }
 }

@@ -42,7 +42,12 @@ pub(super) async fn start(State(app): State<App>) -> Result<Response> {
         .append_pair("nonce", &nonce)
         .append_pair("code_challenge", &challenge)
         .append_pair("code_challenge_method", "S256");
-    app.browser.insert(&state, nonce, verifier);
+    if !app.browser.insert(&state, nonce, verifier) {
+        return Err(Error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many pending logins; retry in a few minutes".into(),
+        ));
+    }
     Ok((
         [(
             header::SET_COOKIE,
@@ -75,7 +80,7 @@ pub(super) async fn callback(
             response
         }
         Err(error) => {
-            tracing::warn!(error = %error.1, "browser OIDC login failed");
+            tracing::info!(method = "oidc_browser", error = %error.1, "login failed");
             Redirect::to("/?login_error=oidc").into_response()
         }
     };
@@ -122,18 +127,16 @@ async fn finish(app: &App, headers: &HeaderMap, input: Callback) -> Result<Respo
         ("redirect_uri", &redirect),
         ("code_verifier", &pending.verifier),
     ];
-    if let Some(secret) = app.runtime.config.oidc_client_secret.as_deref() {
-        request = request.basic_auth(client_id, Some(secret));
+    if let Some(secret) = &app.runtime.config.oidc_client_secret {
+        // OAuth Basic credentials are form-encoded separately before the Basic delimiter is added.
+        let username: String = url::form_urlencoded::byte_serialize(client_id.as_bytes()).collect();
+        let password: String =
+            url::form_urlencoded::byte_serialize(secret.expose().as_bytes()).collect();
+        request = request.basic_auth(username, Some(password));
     } else {
         form.push(("client_id", client_id));
     }
-    let response = request
-        .form(&form)
-        .send()
-        .await
-        .map_err(anyhow::Error::from)?
-        .error_for_status()
-        .map_err(anyhow::Error::from)?;
+    let response = client.send(request.form(&form)).await?;
     let tokens: serde_json::Value = crate::oidc::bounded_json(response).await?;
     let token = tokens["id_token"]
         .as_str()

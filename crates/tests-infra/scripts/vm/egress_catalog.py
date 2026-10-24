@@ -37,9 +37,9 @@ class HeldTunnels:
             row["opened"] == 1 and row["closed"] == 1 for row in rows.values())
 
 
-def reject(harness, method, path, body=None, status=409):
+def reject(harness, method, path, body=None, status=409, revision=None):
     try:
-        harness.request(method, path, body)
+        harness.request(method, path, body, revision=revision)
     except AssertionError as error:
         assert f"HTTP {status}:" in str(error), error
         return
@@ -64,15 +64,24 @@ def shared_catalog(harness, target, gateway, network, policy, plain, upstream, e
 
 def exercise(harness, target, gateway, network, inline, plain, upstream, secondary, tracker, host_port):
     proxy = harness.request("POST", "/v1/egress/proxies", {
-        "alias": "shared-acceptance-upstream", "proxy": inline["upstream"],
+        "alias": "shared-acceptance-upstream", "proxy": harness.request(
+            "GET", f"/v1/egress/proxies/{inline['http']['rules'][0]['connection']['route']['proxy']}")["proxy"],
     })
     definition = copy.deepcopy(inline)
-    definition.pop("upstream")
-    definition["inherit_upstream"] = False
+    for rule in definition["http"]["rules"] + definition["tunnels"]:
+        rule["connection"] = {"route": {"mode": "proxy", "proxy": proxy["id"]}, "dns": "server"}
     policy = harness.request("POST", "/v1/egress/policies", {
         "alias": "shared-acceptance-policy", "policy": definition,
-        "upstream_proxy_id": proxy["id"],
     })
+    fallback_proxy = harness.request("POST", "/v1/egress/proxies", {
+        "alias": "ordered-fallback-upstream", "proxy": {
+            **proxy["proxy"], "url": f"http://127.0.0.1:{secondary.server_address[1]}"}})
+    fallback_definition = copy.deepcopy(definition)
+    fallback_definition["tunnels"] = []
+    for rule in fallback_definition["http"]["rules"]:
+        rule["connection"]["route"]["proxy"] = fallback_proxy["id"]
+    fallback = harness.request("POST", "/v1/egress/policies", {
+        "alias": "ordered-fallback", "policy": fallback_definition})
     policy_path = f"/v1/egress/policies/{policy['id']}"
     proxy_path = f"/v1/egress/proxies/{proxy['id']}"
     plain.stage = "initial"
@@ -80,7 +89,7 @@ def exercise(harness, target, gateway, network, inline, plain, upstream, seconda
     for name in ("one", "two"):
         attachment = harness.request("GET", f"/v1/networks/{network}/suggestion")
         vms.append(harness.define(f"shared-egress-{name}", guest_script(target, gateway,
-            plain.server_address[1], name), network=attachment, egress_policy=policy["id"]))
+            plain.server_address[1], name), network=attachment, egress_policies=[policy["id"], fallback["id"]]))
     for path in (policy_path, proxy_path):
         reject(harness, "DELETE", path)
     for vm in vms:
@@ -97,7 +106,11 @@ def exercise(harness, target, gateway, network, inline, plain, upstream, seconda
     reject(harness, "DELETE", proxy_path)
 
     denied = copy.deepcopy(definition)
-    denied["http"]["rules"] = []
+    assert not secondary.seen, "later allow policy won before a reorder"
+    denied["http"]["rules"] = [
+        {"action": "deny", "host": rule["host"], "scheme": rule["scheme"],
+         "port": rule["port"], "methods": ["*"]}
+        for rule in definition["http"]["rules"]]
     denied["tunnels"] = []
     held = tracker.snapshot()
     assert set(held) == {"held-one", "held-two"}, held
@@ -110,6 +123,13 @@ def exercise(harness, target, gateway, network, inline, plain, upstream, seconda
         raise AssertionError(f"{error}; observed {json.dumps(tracker.snapshot())}") from error
     revoked = tracker.snapshot()
     phase(harness, vms, "DENIED")
+    policy = harness.request("PUT", policy_path, {
+        **policy_input(policy, denied), "alias": "shared-acceptance-renamed"})
+    for vm in vms:
+        status = harness.request("GET", f"/v1/vms/{vm}/egress")
+        assert status["desired_generation"] == status["applied_generation"], status
+        assert status["applied_generation"]["policies"][0]["revision"] == policy["revision"], status
+
     print(f"Revoked held tunnel origin sockets: {json.dumps(revoked)}", flush=True)
     assert all(harness.request("GET", f"/v1/vms/{vm}")["state"] == "running" for vm in vms)
     plain.stage = "restored"
@@ -119,12 +139,33 @@ def exercise(harness, target, gateway, network, inline, plain, upstream, seconda
 
     # A failed port change must preserve the revision and restore guest access.
     conflict = copy.deepcopy(definition)
-    conflict["tunnels"].append({"name": "occupied", "listen_port": host_port,
+    conflict["tunnels"].append({"connection": {"route": {"mode": "direct"}}, "name": "occupied", "listen_port": host_port,
                               "target_host": target, "target_port": inline["tunnels"][0]["target_port"]})
     reject(harness, "PUT", policy_path, policy_input(policy, conflict), status=400)
     assert harness.request("GET", policy_path)["revision"] == policy["revision"]
     plain.stage = "after-conflict"
     phase(harness, vms, "AFTER_CONFLICT")
+
+    original_order = [policy["id"], fallback["id"]]
+    reversed_order = list(reversed(original_order))
+    for vm in vms:
+        row = harness.request("GET", f"/v1/vms/{vm}")
+        replacement = {**row["spec"], "egress_policies": reversed_order}
+        harness.request("PUT", f"/v1/vms/{vm}", replacement, revision=row["spec_revision"])
+        reject(harness, "PUT", f"/v1/vms/{vm}", row["spec"], revision=row["spec_revision"])
+        status = harness.request("GET", f"/v1/vms/{vm}/egress")
+        assert status["desired_generation"] == status["applied_generation"], status
+        assert [item["id"] for item in status["applied_generation"]["policies"]] == reversed_order, status
+    old_seen = len(upstream.seen)
+    plain.stage = "reordered"
+    phase(harness, vms, "REORDERED")
+    assert len(secondary.seen) >= 2 and len(upstream.seen) == old_seen, "reorder did not select the first allow"
+    for vm in vms:
+        row = harness.request("GET", f"/v1/vms/{vm}")
+        harness.request("PUT", f"/v1/vms/{vm}", {**row["spec"], "egress_policies": original_order},
+                        revision=row["spec_revision"])
+    plain.stage = "reordered-back"
+    phase(harness, vms, "REORDERED_BACK")
 
     updated_proxy = copy.deepcopy(proxy["proxy"])
     updated_proxy["url"] = f"http://127.0.0.1:{secondary.server_address[1]}"
@@ -155,12 +196,13 @@ def exercise(harness, target, gateway, network, inline, plain, upstream, seconda
         harness.request("DELETE", f"/v1/vms/{vm}")
     harness.request("DELETE", policy_path)
     harness.request("DELETE", proxy_path)
-    print("PASS shared egress catalogs: two running guests, prebind rollback, live deny/restore, old tunnel revocation, live upstream replacement, reference-safe deletion in defined/running/paused/stopped states", flush=True)
+    harness.request("DELETE", f"/v1/egress/policies/{fallback['id']}")
+    harness.request("DELETE", f"/v1/egress/proxies/{fallback_proxy['id']}")
+    print("PASS shared egress catalogs: two running guests, ordered first allow and cross-policy deny, revision-fenced live reorder, prebind rollback, live deny/restore, old tunnel revocation, live upstream replacement, reference-safe deletion in defined/running/paused/stopped states", flush=True)
 
 
 def policy_input(row, definition):
-    return {"alias": row["alias"], "revision": row["revision"], "policy": definition,
-            "upstream_proxy_id": row["upstream_proxy_id"]}
+    return {"alias": row["alias"], "revision": row["revision"], "policy": definition}
 
 
 def phase(harness, vms, marker):
@@ -188,7 +230,7 @@ def diagnostics(harness, vm, marker):
         row = harness.request("GET", f"/v1/vms/{vm}")
         spec = row["spec"]
         sections.append(json.dumps({"state": row["state"], "error": row.get("error"),
-            "network": spec.get("network"), "egress_policy": spec.get("egress_policy"),
+            "network": spec.get("network"), "egress_policies": spec.get("egress_policies"),
             "egress_http_port": spec.get("egress_http_port")}))
         if spec.get("network"):
             commands.append(["ip", "route", "get", spec["network"]["address"]])
@@ -259,6 +301,8 @@ for attempt in $(seq 1 300); do
                 after-conflict) echo FIREMAGE_CATALOG_AFTER_CONFLICT ;;
                 restored) echo FIREMAGE_CATALOG_RESTORED ;;
                 proxy-updated) echo FIREMAGE_CATALOG_PROXY_UPDATED ;;
+                reordered) echo FIREMAGE_CATALOG_REORDERED ;;
+                reordered-back) echo FIREMAGE_CATALOG_REORDERED_BACK ;;
                 finish)
                     printf 'shared-egress-ok\\n' > /firemage/output/result
                     exit 0 ;;

@@ -1,245 +1,92 @@
 use clap::Args;
-use firemage_wire::{
-    EgressPolicy, HttpProxy, HttpRule, RuleAction, SchemeMatch, TcpTunnel, UPSTREAM_TIMEOUT_SECS,
-    ValueSource,
-};
-use std::{collections::BTreeMap, path::PathBuf};
+use firemage_wire::{EgressPolicy, HttpProxy};
+use std::path::PathBuf;
 
-/// A policy file: `alias`, `policy` and the upstream proxy by `upstream_proxy` alias or
-/// `upstream_proxy_id`, the same shape a manifest's `[[egress]]` entry has.
-#[derive(serde::Deserialize)]
-pub struct PolicyFile {
-    pub alias: String,
-    pub policy: EgressPolicy,
-    #[serde(default)]
-    pub upstream_proxy: Option<String>,
-    #[serde(default)]
-    pub upstream_proxy_id: Option<String>,
-}
+mod escape;
+mod route;
+mod rule;
+mod tunnel;
 
-/// `--file POLICY.toml`, or `--alias` with `--rule` and `--tunnel` entries.
-///
-/// A rule is `[deny] METHODS URL [OPTION...]`: METHODS is `*` or comma-listed globs (`GET,P*`);
-/// URL is `SCHEME://HOST[:PORT]/PATH` (SCHEME `any`, `http` or `https`; `*`-glob host); OPTION
-/// is `Name=bearer:SECRET` or `Name=secret:SECRET[:PREFIX]` (percent escapes ok), `ips=CIDR,...`
-/// for private destinations or `timeout=SECS` (1-3600, default 120); headers can't use those names.
-/// A tunnel is `NAME:LISTEN_PORT:TARGET_HOST:TARGET_PORT`.
-#[derive(Args, Clone, Default)]
+#[cfg(test)]
+mod tests;
+
+/// Portable policy input; each rule or tunnel names its upstream proxy by alias.
+pub use firemage_manifest::PolicyEntry as PolicyFile;
+
+/// Use --file or field flags. Rules and tunnels accept route=direct or
+/// route=proxy:ALIAS, with optional dns=server|proxy. Omitted routes become Direct.
+#[derive(Args, Clone)]
 pub struct PolicyArgs {
-    /// A policy TOML file instead of the field flags.
+    /// A policy TOML file instead of the field flags, read like a manifest entry: `${VAR}`
+    /// comes from this environment and `{client}` templates expand.
     #[arg(short, long)]
     pub file: Option<PathBuf>,
     #[arg(long)]
     pub alias: Option<String>,
-    /// Upstream proxy alias the policy routes through.
-    #[arg(long, conflicts_with = "upstream_proxy_id")]
-    pub upstream_proxy: Option<String>,
-    #[arg(long)]
-    pub upstream_proxy_id: Option<String>,
     /// Guest-facing HTTP proxy port.
     #[arg(long, default_value_t = 3128)]
     pub http_port: u16,
+    /// [deny] METHODS SCHEME://HOST[:PORT]/PATH [route=ROUTE] [dns=server|proxy] [timeout=SECS] [ips=CIDR,...] [HEADER=bearer:SECRET].
+    /// Allow rules also accept rewrite=HOST, websocket=true|false and websocket-idle-timeout=SECONDS;
+    /// every rule accepts clients=LABEL,...
     #[arg(long = "rule")]
     pub rules: Vec<String>,
+    /// NAME:LISTEN_PORT:HOST:PORT [route=ROUTE] [dns=server|proxy] [ips=CIDR,...], or NAME:LISTEN_PORT:unix://GRANT.
+    /// IPv6 hosts use brackets, for example relay:8443:[fd70::10]:443.
     #[arg(long = "tunnel")]
     pub tunnels: Vec<String>,
+}
+
+impl Default for PolicyArgs {
+    fn default() -> Self {
+        Self {
+            file: None,
+            alias: None,
+            http_port: 3128,
+            rules: Vec::new(),
+            tunnels: Vec::new(),
+        }
+    }
 }
 
 impl PolicyArgs {
     pub fn file(self) -> anyhow::Result<PolicyFile> {
         let fields = self.alias.is_some()
-            || self.upstream_proxy.is_some()
-            || self.upstream_proxy_id.is_some()
             || !self.rules.is_empty()
-            || !self.tunnels.is_empty();
+            || !self.tunnels.is_empty()
+            || self.http_port != 3128;
         super::ensure_exclusive(self.file.is_some(), fields, "egress policy")?;
+        // A file reads like a manifest entry: `${VAR}`, CA file, `allowed_ips` default, templates.
         if let Some(file) = self.file {
-            return crate::toml_file(&file);
+            return firemage_manifest::read_policy_file(&file);
         }
         let rules = self
             .rules
             .iter()
-            .map(|text| parse_rule(text))
+            .map(|text| rule::parse(text))
             .collect::<anyhow::Result<Vec<_>>>()?;
         let tunnels = self
             .tunnels
             .iter()
-            .map(|text| parse_tunnel(text))
+            .map(|text| tunnel::parse(text))
             .collect::<anyhow::Result<Vec<_>>>()?;
+        let mut policy = EgressPolicy {
+            socks_listener: None,
+            socks: Vec::new(),
+            sources: Vec::new(),
+            http: (!rules.is_empty()).then_some(HttpProxy {
+                port: self.http_port,
+                rules,
+                upstream_ca_pem: None,
+            }),
+            tunnels,
+        };
+        policy.expand_client_templates()?;
         Ok(PolicyFile {
             alias: self
                 .alias
                 .ok_or_else(|| anyhow::anyhow!("--alias is required"))?,
-            policy: EgressPolicy {
-                http: (!rules.is_empty()).then_some(HttpProxy {
-                    port: self.http_port,
-                    rules,
-                    upstream_ca_pem: None,
-                }),
-                tunnels,
-                ..Default::default()
-            },
-            upstream_proxy: self.upstream_proxy,
-            upstream_proxy_id: self.upstream_proxy_id,
+            policy,
         })
     }
-}
-
-fn parse_rule(text: &str) -> anyhow::Result<HttpRule> {
-    let mut words = text.split_whitespace().peekable();
-    let action = if words.peek() == Some(&"deny") {
-        words.next();
-        RuleAction::Deny
-    } else if words.peek() == Some(&"allow") {
-        words.next();
-        RuleAction::Allow
-    } else {
-        RuleAction::Allow
-    };
-    let methods = words
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("rule {text:?}: expected METHODS URL"))?;
-    let methods = if methods == "*" {
-        Vec::new()
-    } else {
-        methods
-            .split(',')
-            .map(|m| m.trim().to_ascii_uppercase())
-            .collect()
-    };
-    let url = words
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("rule {text:?}: expected a URL after the methods"))?;
-    let (scheme, rest) = url
-        .split_once("://")
-        .ok_or_else(|| anyhow::anyhow!("rule {text:?}: URL needs SCHEME://HOST/PATH"))?;
-    let scheme = match scheme {
-        "any" | "*" => SchemeMatch::Any,
-        "http" => SchemeMatch::Http,
-        "https" => SchemeMatch::Https,
-        other => anyhow::bail!("rule {text:?}: scheme {other:?} is not any, http or https"),
-    };
-    let (authority, path) = match rest.find('/') {
-        Some(index) => (&rest[..index], &rest[index..]),
-        None => (rest, "/"),
-    };
-    // A bare IPv6 literal keeps its colons; only `[v6]:PORT` and `host:PORT` carry a port.
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((host, port)) if !host.contains(':') || host.ends_with(']') => {
-            (host, Some(port.parse::<u16>()?))
-        }
-        _ => (authority, None),
-    };
-    let host = host
-        .strip_prefix('[')
-        .and_then(|inner| inner.strip_suffix(']'))
-        .unwrap_or(host);
-    anyhow::ensure!(
-        action == RuleAction::Allow || words.peek().is_none(),
-        "rule {text:?}: deny rules take no headers or options"
-    );
-    let mut headers = BTreeMap::new();
-    let mut allowed_ips = Vec::new();
-    let mut timeout_secs = None;
-    for header in words {
-        if let Some(value) = header.strip_prefix("timeout=") {
-            let secs = value
-                .parse::<u32>()
-                .ok()
-                .filter(|secs| UPSTREAM_TIMEOUT_SECS.contains(secs))
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "rule {text:?}: timeout must be {}-{} seconds",
-                        UPSTREAM_TIMEOUT_SECS.start(),
-                        UPSTREAM_TIMEOUT_SECS.end()
-                    )
-                })?;
-            anyhow::ensure!(
-                timeout_secs.replace(secs).is_none(),
-                "rule {text:?}: timeout repeated"
-            );
-            continue;
-        }
-        if let Some(list) = header.strip_prefix("ips=") {
-            for cidr in list.split(',').filter(|c| !c.is_empty()) {
-                allowed_ips.push(
-                    cidr.parse()
-                        .map_err(|_| anyhow::anyhow!("rule {text:?}: bad CIDR {cidr:?}"))?,
-                );
-            }
-            continue;
-        }
-        let (name, source) = header
-            .split_once('=')
-            .ok_or_else(|| anyhow::anyhow!("rule {text:?}: header {header:?} needs Name=..."))?;
-        let value = match source.split_once(':') {
-            Some(("bearer", secret)) => ValueSource::Secret {
-                secret: secret.into(),
-                prefix: "Bearer ".into(),
-            },
-            Some(("secret", rest)) => {
-                let (secret, prefix) = rest.split_once(':').unwrap_or((rest, ""));
-                ValueSource::Secret {
-                    secret: secret.into(),
-                    prefix: percent_decode(prefix)?,
-                }
-            }
-            _ => anyhow::bail!(
-                "rule {text:?}: header {header:?} needs bearer:SECRET or secret:SECRET[:PREFIX]"
-            ),
-        };
-        anyhow::ensure!(
-            headers.insert(name.to_owned(), value).is_none(),
-            "rule {text:?}: header {name} repeated"
-        );
-    }
-    Ok(HttpRule {
-        action,
-        headers,
-        signing: None,
-        host: host.to_owned(),
-        port,
-        scheme,
-        methods,
-        path_prefix: path.to_owned(),
-        allowed_ips,
-        timeout_secs,
-    })
-}
-
-fn parse_tunnel(text: &str) -> anyhow::Result<TcpTunnel> {
-    let parts: Vec<&str> = text.split(':').collect();
-    anyhow::ensure!(
-        parts.len() == 4,
-        "tunnel {text:?}: expected NAME:LISTEN_PORT:TARGET_HOST:TARGET_PORT"
-    );
-    Ok(TcpTunnel {
-        name: parts[0].to_owned(),
-        listen_port: parts[1].parse()?,
-        target_host: parts[2].to_owned(),
-        target_port: parts[3].parse()?,
-        allowed_ips: Vec::new(),
-    })
-}
-
-/// `%20`-style escapes, so a prefix with a trailing space survives word splitting.
-fn percent_decode(text: &str) -> anyhow::Result<String> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            let hex = bytes
-                .get(index + 1..index + 3)
-                .and_then(|h| std::str::from_utf8(h).ok())
-                .and_then(|h| u8::from_str_radix(h, 16).ok())
-                .ok_or_else(|| anyhow::anyhow!("invalid percent escape in {text:?}"))?;
-            out.push(hex);
-            index += 3;
-        } else {
-            out.push(bytes[index]);
-            index += 1;
-        }
-    }
-    String::from_utf8(out).map_err(|_| anyhow::anyhow!("prefix {text:?} is not UTF-8"))
 }

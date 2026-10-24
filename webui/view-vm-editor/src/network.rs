@@ -1,13 +1,23 @@
 use crate::fields::Fields;
 use dioxus::prelude::*;
-use firemage_webui_component_controls::{Field, Notice};
+use firemage_webui_component_controls::{
+    Field, Notice, VmUpdateHint, is_vm_stopped, is_vm_update_allowed,
+};
 use firemage_webui_provider_api::{encode, get, text};
 
 #[component]
-pub fn NetworkFields(fields: Fields, vm_id: String) -> Element {
+pub fn NetworkFields(
+    fields: Fields,
+    vm_id: String,
+    vm: serde_json::Value,
+    updates: serde_json::Value,
+) -> Element {
+    let active = vm["id"].is_string() && !is_vm_stopped(&vm);
+    let monitoring_disabled = active && !is_vm_update_allowed(&vm, &updates, "monitoring");
     let Fields {
         mut network,
         mut address,
+        mut address6,
         mut mac,
         mut monitoring,
         ..
@@ -51,32 +61,59 @@ pub fn NetworkFields(fields: Fields, vm_id: String) -> Element {
             if address.peek().is_empty() {
                 address.set(text(value, "address"));
             }
+            if address6.peek().is_empty() {
+                address6.set(text(value, "address6"));
+            }
             if mac.peek().is_empty() {
                 mac.set(text(value, "mac"));
             }
         }
     });
+    let selected = networks
+        .read()
+        .as_ref()
+        .and_then(|value| value.as_ref().ok())
+        .and_then(|value| value.as_array())
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| text(row, "id") == network() || text(row, "name") == network())
+        })
+        .cloned();
+    let ipv4 = selected
+        .as_ref()
+        .map(|row| row["subnet"].is_string())
+        .unwrap_or(address6().is_empty());
+    let ipv6 = selected
+        .as_ref()
+        .is_some_and(|row| row["subnet6"].is_string());
     rsx! {
-        label { class: "field", r#for: "vm-network", span { "Network" }
-            select { id: "vm-network", value: network(), onchange: move |event| {
-                network.set(event.value()); address.set(String::new()); mac.set(String::new());
-            },
-                option { value: "", selected: network().is_empty(), "No network" }
-                if let Some(Ok(rows)) = networks.read().as_ref() {
-                    for row in rows.as_array().into_iter().flatten() {
-                        option { value: text(row, "id"), selected: network() == text(row, "id"), "{text(row, \"name\")}" }
-                    }
-                }
+        div { class: "field", label { r#for: "vm-network", "Network" }
+            firemage_webui_component_controls::ResourceSelect { id: "vm-network", value: network(), disabled: active, placeholder: "No network",
+                options: networks.read().as_ref().and_then(|r| r.as_ref().ok()).and_then(serde_json::Value::as_array).into_iter().flatten().map(|row| (text(row, "id"), text(row, "name"))).collect(),
+                onchange: move |id| { network.set(id); address.set(String::new()); address6.set(String::new()); mac.set(String::new()); },
             }
         }
+        VmUpdateHint { vm: vm.clone(), field: "network", restart: true }
         if !network().is_empty() {
             if let Some(Err(error)) = suggestion.read().as_ref() { Notice { message: error.clone() } }
             div { class: "form-grid",
-                Field { label: "Guest IPv4 address", id: "vm-address", value: address, required: true }
-                Field { label: "MAC address", id: "vm-mac", value: mac, required: true }
+                if ipv4 || !address().is_empty() {
+                    Field { label: "Guest IPv4 address", id: "vm-address", value: address, required: ipv4, disabled: active }
+                }
+                if ipv6 || !address6().is_empty() {
+                    Field { label: "Guest IPv6 address", id: "vm-address6", value: address6, required: ipv6, disabled: active }
+                }
+                Field { label: "MAC address", id: "vm-mac", value: mac, disabled: active }
             }
-            p { class: "small muted", "Available addresses are filled in from the selected network. You can change them. Jailed VMs with a network interface also need a guest address." }
-            fieldset { legend { "Monitoring" }
+            p { class: "small muted", "Each enabled family needs a guest address. Available addresses are filled in from the selected network; you can change them." }
+            if selected.is_some() && !ipv4 && !address().is_empty() {
+                p { class: "notice error", "This network has no IPv4. Clear the IPv4 address or choose another network." }
+            }
+            if selected.is_some() && !ipv6 && !address6().is_empty() {
+                p { class: "notice error", "This network has no IPv6. Clear the IPv6 address or choose another network." }
+            }
+            VmUpdateHint { vm: vm.clone(), status: updates, field: "monitoring" }
+            fieldset { disabled: monitoring_disabled, legend { "Monitoring" }
                 div { class: "radio-group", role: "radiogroup", "aria-label": "Monitoring",
                     for (value, label) in [("off", "Off"), ("metadata", "Metadata"), ("pcap", "Metadata + pcap")] {
                         label { input { r#type: "radio", name: "vm-monitoring", id: "vm-monitoring-{value}", value, checked: monitoring() == value,

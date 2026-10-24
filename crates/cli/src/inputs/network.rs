@@ -1,6 +1,9 @@
 use clap::Args;
 use firemage_wire::{NetworkPolicy, NetworkSpec};
-use std::{net::Ipv4Addr, path::PathBuf};
+use std::{
+    net::{Ipv4Addr, Ipv6Addr},
+    path::PathBuf,
+};
 
 /// `--file NETWORK.toml`, or `--name --subnet --gateway [--policy MODE [--host-address IP]]`.
 #[derive(Args, Clone, Default)]
@@ -15,6 +18,13 @@ pub struct NetworkArgs {
     pub subnet: Option<ipnet::Ipv4Net>,
     #[arg(long)]
     pub gateway: Option<Ipv4Addr>,
+    /// IPv6 allocation pool, for example fd70:1234::/64.
+    #[arg(long)]
+    pub subnet6: Option<ipnet::Ipv6Net>,
+    #[arg(long)]
+    pub gateway6: Option<Ipv6Addr>,
+    #[arg(long)]
+    pub host_address6: Option<Ipv6Addr>,
     /// isolated (default), host-only, firemage-only or unrestricted.
     #[arg(long, value_parser = ["isolated", "host-only", "firemage-only", "unrestricted"])]
     pub policy: Option<String>,
@@ -32,33 +42,38 @@ impl NetworkArgs {
             || self.subnet.is_some()
             || self.gateway.is_some()
             || self.policy.is_some()
-            || self.host_address.is_some();
+            || self.host_address.is_some()
+            || self.subnet6.is_some()
+            || self.gateway6.is_some()
+            || self.host_address6.is_some();
         super::ensure_exclusive(self.file.is_some(), fields, "network")?;
         let spec = match self.file {
             Some(file) => crate::toml_file(&file)?,
             None => {
-                let policy = match (self.policy.as_deref(), self.host_address) {
-                    (Some("host-only"), Some(address)) => NetworkPolicy::HostOnly { address },
-                    (Some("host-only"), None) => {
-                        anyhow::bail!("--policy host-only needs --host-address")
+                let has_host = self.host_address.is_some() || self.host_address6.is_some();
+                let policy = match self.policy.as_deref() {
+                    Some("host-only") if has_host => NetworkPolicy::HostOnly {
+                        address: self.host_address,
+                        address6: self.host_address6,
+                    },
+                    Some("host-only") => {
+                        anyhow::bail!("--policy host-only needs --host-address or --host-address6")
                     }
-                    (Some("firemage-only"), None) => NetworkPolicy::FiremageOnly,
-                    (Some("unrestricted"), None) => NetworkPolicy::Unrestricted,
-                    (None | Some("isolated"), None) => NetworkPolicy::Isolated,
-                    (_, Some(_)) => anyhow::bail!("--host-address only applies to host-only"),
-                    (Some(other), _) => anyhow::bail!("unknown network policy {other}"),
+                    _ if has_host => anyhow::bail!("host address flags only apply to host-only"),
+                    Some("firemage-only") => NetworkPolicy::FiremageOnly,
+                    Some("unrestricted") => NetworkPolicy::Unrestricted,
+                    None | Some("isolated") => NetworkPolicy::Isolated,
+                    Some(other) => anyhow::bail!("unknown network policy {other}"),
                 };
                 NetworkSpec {
                     name: self
                         .name
                         .or_else(|| current.map(str::to_owned))
                         .ok_or_else(|| anyhow::anyhow!("--name is required"))?,
-                    subnet: self
-                        .subnet
-                        .ok_or_else(|| anyhow::anyhow!("--subnet is required"))?,
-                    gateway: self
-                        .gateway
-                        .ok_or_else(|| anyhow::anyhow!("--gateway is required"))?,
+                    subnet: self.subnet,
+                    gateway: self.gateway,
+                    subnet6: self.subnet6,
+                    gateway6: self.gateway6,
                     policy,
                 }
             }

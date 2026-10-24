@@ -1,0 +1,5 @@
+.shell-terminal-fields{border:0;padding:0;margin:14px 0 0;min-width:0;display:grid;gap:10px;justify-items:start}
+.shell-terminal-fields>.field,.shell-session-table{width:100%}
+.shell-session-table td{padding:6px 8px 6px 0}
+.shell-session-table td:last-child{width:1%;white-space:nowrap}
+.shell-session-table input{width:100%;min-width:0}

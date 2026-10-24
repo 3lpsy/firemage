@@ -1,0 +1,25 @@
+[Unit]
+Description=Firemage
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/firemage --config /etc/firemage/config.toml serve
+User=root
+Group=root
+UMask=0077
+# Delegation makes systemd keep cpu, memory and pids enabled at the root, where Firemage creates its cgroups.
+Delegate=yes
+# VMMs survive daemon restarts; stop VMs before shutting the host down.
+KillMode=process
+Restart=on-failure
+RestartSec=3
+# Logs go to the journal: journalctl -u firemage -p warning. See docs/CONFIG.md#logging.
+# Environment=RUST_LOG=debug
+TimeoutStopSec=90
+LimitNOFILE=1048576
+TasksMax=infinity
+
+[Install]
+WantedBy=multi-user.target

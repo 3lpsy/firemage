@@ -1,3 +1,4 @@
+import '/assets/viewport.js';
 import init from '/firemage.js';
 init().catch(() => {
   const message = document.createElement('p');

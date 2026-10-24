@@ -6,8 +6,13 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+libc.workspace = true
+uuid.workspace = true
+serde.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
+nix = { version = "0.29", features = ["net"] }
+firemage-network-types = { path = "../network-types" }
 firemage-wire = { path = "../wire" }
 
 [dev-dependencies]

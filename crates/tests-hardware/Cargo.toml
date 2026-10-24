@@ -1,0 +1,47 @@
+[package]
+name = "firemage-tests-hardware"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+autobins = false
+
+[[bin]]
+name = "firemage-test-bluez"
+path = "src/bin/bluez.rs"
+
+[[bin]]
+name = "firemage-test-ble"
+path = "src/bin/ble.rs"
+
+[[bin]]
+name = "firemage-test-usbip"
+path = "src/bin/usbip.rs"
+
+[[bin]]
+name = "firemage-test-usbfs"
+path = "src/bin/usbfs.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+hex.workspace = true
+futures-util = "0.3"
+zbus = { version = "5.19", default-features = false, features = ["tokio"] }
+btleplug = "=0.11.8"
+bluez-async = "=0.8.2"
+dbus = { version = "0.9", features = ["vendored"] }
+libc.workspace = true
+firemage-worker-sandbox = { path = "../worker-sandbox" }
+firemage-hardware-worker = { path = "../hardware-worker" }
+firemage-hardware-usbip = { path = "../hardware-usbip" }
+firemage-usbfs-adapter = { path = "../usbfs-adapter" }
+firemage-usbip-protocol = { path = "../usbip-protocol" }
+tokio-util = "0.7"
+
+[dev-dependencies]
+tempfile.workspace = true
+firemage-hardware-bluetooth = { path = "../hardware-bluetooth" }

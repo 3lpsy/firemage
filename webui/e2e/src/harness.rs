@@ -1,6 +1,6 @@
 use crate::{oidc::MockProvider, process::*};
 use anyhow::{Context, Result};
-use std::{path::PathBuf, process::Command, time::Duration};
+use std::{path::PathBuf, time::Duration};
 use thirtyfour::prelude::*;
 
 pub const PASSWORD: &str = "browser-test-password-123";
@@ -26,15 +26,37 @@ impl Harness {
             .to_string()
     }
     pub async fn new(name: &str) -> Result<Self> {
-        Self::new_mode(name, false, false).await
+        Self::new_mode(name, false, false, false, false).await
     }
     pub async fn oidc(name: &str) -> Result<Self> {
-        Self::new_mode(name, true, false).await
+        Self::new_mode(name, true, false, false, false).await
     }
     pub async fn oidc_confidential(name: &str) -> Result<Self> {
-        Self::new_mode(name, true, true).await
+        Self::new_mode(name, true, true, false, false).await
     }
-    async fn new_mode(name: &str, with_oidc: bool, confidential: bool) -> Result<Self> {
+    pub async fn mounts(name: &str) -> Result<Self> {
+        Self::new_mode(name, false, false, true, false).await
+    }
+    pub async fn unix_tunnels(name: &str) -> Result<Self> {
+        Self::new_mode(name, false, false, false, true).await
+    }
+    pub fn mount_directory(&self) -> String {
+        self._directory
+            .path()
+            .join("mount-source")
+            .display()
+            .to_string()
+    }
+    pub fn vm_directory(&self, id: &str) -> PathBuf {
+        self._directory.path().join("data/vms").join(id)
+    }
+    async fn new_mode(
+        name: &str,
+        with_oidc: bool,
+        confidential: bool,
+        mounts: bool,
+        unix_tunnels: bool,
+    ) -> Result<Self> {
         let binary = PathBuf::from(
             std::env::var("FIREMAGE_E2E_BINARY").context("run through just test-e2e")?,
         );
@@ -57,6 +79,16 @@ impl Harness {
         std::fs::create_dir(&kernels)?;
         for name in ["vmlinux", "kernel"] {
             std::fs::write(kernels.join(name), b"browser kernel fixture")?;
+        }
+        let mount_root = directory.path().join("mount-source");
+        std::fs::create_dir(&mount_root)?;
+        let mount_identity = std::fs::metadata(&mount_root)?;
+        let mount_uid = std::os::unix::fs::MetadataExt::uid(&mount_identity);
+        let mount_gid = std::os::unix::fs::MetadataExt::gid(&mount_identity);
+        let mount_uid = if mount_uid == 0 { 65534 } else { mount_uid };
+        let mount_gid = if mount_gid == 0 { 65534 } else { mount_gid };
+        if mounts {
+            std::os::unix::fs::chown(&mount_root, Some(mount_uid), Some(mount_gid))?;
         }
         let db_url = format!("sqlite://{}/database.sqlite?mode=rwc", data.display());
         let db = firemage_queries::connect(&db_url).await?;
@@ -81,11 +113,30 @@ impl Harness {
             )
             .await?;
         }
+        let unix_grants = if unix_tunnels {
+            let owner = firemage_queries::user_by_name(&db, "admin")
+                .await?
+                .context("fixture administrator")?
+                .id;
+            Some(serde_json::from_value(serde_json::json!([
+                {"name":"device-service", "path":format!("/run/firemage-e2e-{owner}.sock"),
+                 "owners":[owner], "uid":mount_uid, "gid":mount_gid, "peer_uid":0},
+                {"name":"other-owner", "path":"/run/firemage-e2e-other.sock",
+                 "owners":["11111111-1111-4111-8111-111111111111"], "uid":mount_uid, "gid":mount_gid, "peer_uid":0}
+            ]))?)
+        } else {
+            None
+        };
         db.close().await?;
         let config = firemage_config::Config {
             server: firemage_config::Server {
                 oidc_issuer: provider.as_ref().map(|p| p.issuer.clone()),
-                oidc_client_secret: client_secret,
+                oidc_outbound: provider.as_ref().map(|_| firemage_config::OidcOutbound {
+                    connection: firemage_config::OutboundConnection::direct(),
+                    owner: None,
+                }),
+                outbound_private_hosts: provider.as_ref().map(|_| vec!["127.0.0.1".into()]),
+                oidc_client_secret: client_secret.map(Into::into),
                 oidc_client_id: provider.as_ref().map(|_| "browser-client".into()),
                 oidc_ca_cert: provider.as_ref().map(|p| p.ca_cert.clone()),
                 listen: Some(format!("127.0.0.1:{server_port}")),
@@ -97,13 +148,39 @@ impl Harness {
                 kernel_dir: Some(kernels),
                 asset_dir: Some(directory.path().join("file-assets")),
                 session_ttl: Some(600),
+                unix_tunnel_grants: unix_grants,
+                service_map_policy: (name == "ipv6").then(|| serde_json::from_value(serde_json::json!({
+                    "enabled": true, "worker_uid": mount_uid, "worker_gid": mount_gid,
+                    "worker_limits": {"require_cgroup": false},
+                    "grants": [{"addresses": ["::1/128"], "ports": [{"first": 8080, "last": 8080}], "modes": ["tcp"]}]
+                }))).transpose()?,
+                mount_policy: mounts.then(|| firemage_config::MountHostPolicy {
+                    allow_remote: true,
+                    worker_uid: Some(mount_uid),
+                    worker_gid: Some(mount_gid),
+                    roots: vec![firemage_config::MountRootGrant {
+                        path: mount_root,
+                        uid: mount_uid,
+                        gid: mount_gid,
+                    }],
+                    object_storage: vec![firemage_config::MountStorageGrant {
+                        endpoint: "http://127.0.0.1:9".into(),
+                        bucket: "browser-fixture".into(),
+                        prefix: "mounts".into(),
+                        allow_http: true,
+                        allow_private: true,
+                        allow_uncoordinated_writes: true,
+                        require_proxy: false,
+                    }],
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
             ..Default::default()
         };
         let config_path = directory.path().join("config.toml");
         std::fs::write(&config_path, toml::to_string(&config)?)?;
-        let mut command = Command::new(binary);
+        let mut command = guarded(binary);
         for (key, _) in std::env::vars_os() {
             if key.to_string_lossy().starts_with("FIREMAGE_") {
                 command.env_remove(key);
@@ -121,9 +198,10 @@ impl Harness {
                 .expect("results parent")
                 .join(format!("{name}-server.log")),
         )?]);
+        // A debug server on a loaded runner can hold a VM update past 5 s; never retry writes.
         let client = reqwest::Client::builder()
             .no_proxy()
-            .timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(30))
             .build()?;
         ready(&client, &format!("{url}/health"), &mut processes.0[0]).await?;
         let auth: serde_json::Value = client
@@ -138,41 +216,14 @@ impl Harness {
             .as_str()
             .context("fixture administrator login")?
             .to_owned();
-        let port = free_port()?;
-        let driver_url = format!("http://127.0.0.1:{port}");
-        let mut command = Command::new("chromedriver");
-        command.args([format!("--port={port}"), "--allowed-ips=127.0.0.1".into()]);
-        processes.0.push(logged(
-            &mut command,
-            screenshots
-                .parent()
-                .expect("results parent")
-                .join(format!("{name}-chromedriver.log")),
-        )?);
-        ready(
+        let driver = crate::browser::start(
             &client,
-            &format!("{driver_url}/status"),
-            processes.0.last_mut().expect("driver process"),
+            &mut processes,
+            screenshots.parent().expect("results parent"),
+            name,
+            with_oidc,
         )
         .await?;
-        let mut caps = DesiredCapabilities::chrome();
-        for arg in [
-            "--headless=new",
-            "--no-sandbox",
-            "--disable-dev-shm-usage",
-            "--disable-gpu",
-            "--window-size=1440,1000",
-            "--no-proxy-server",
-        ] {
-            caps.add_arg(arg)?;
-        }
-        caps.accept_insecure_certs(with_oidc)?;
-        if let Some(path) = browser_path() {
-            caps.set_binary(&path)?;
-        }
-        let driver = WebDriver::new(&driver_url, caps)
-            .await
-            .context("start desktop Chromium session")?;
         driver.set_window_rect(0, 0, 1440, 1000).await?;
         driver.goto(&url).await?;
         Ok(Self {

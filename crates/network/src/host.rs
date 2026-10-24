@@ -1,13 +1,12 @@
-use anyhow::Context;
+use crate::{
+    RoutingContext, RulesReplacement,
+    routing::{Mutation, Snapshot, Tag, ownership, routes},
+};
 use firemage_wire::{NetworkAttachment, NetworkSpec};
-use tokio::{io::AsyncWriteExt, process::Command};
 
 pub fn identifiers(id: &str) -> anyhow::Result<(String, String)> {
-    let short: String = id.chars().filter(|c| *c != '-').take(10).collect();
-    anyhow::ensure!(
-        short.len() == 10 && short.bytes().all(|b| b.is_ascii_hexdigit()),
-        "invalid VM id"
-    );
+    let id = uuid::Uuid::parse_str(id)?;
+    let short = id.simple().to_string()[..10].to_owned();
     Ok((format!("fm{short}"), format!("fm{short}")))
 }
 // Snapshot guests retain the gateway's ARP entry when the TAP is recreated.
@@ -20,44 +19,38 @@ pub fn tap_mac(id: &str) -> anyhow::Result<String> {
         &tap[6..8],
         &tap[8..10],
         &tap[10..12]
-    )
-    .to_ascii_lowercase())
+    ))
 }
-pub(crate) async fn ip(args: &[&str]) -> anyhow::Result<()> {
-    let output = Command::new("ip").args(args).output().await?;
-    anyhow::ensure!(
-        output.status.success(),
-        "ip failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    Ok(())
-}
+
 pub async fn create(
+    context: &RoutingContext,
     id: &str,
     spec: &NetworkSpec,
     attachment: &NetworkAttachment,
 ) -> anyhow::Result<String> {
-    create_with_ports(id, spec, attachment, &[]).await
+    create_with_ports(context, id, spec, attachment, &[]).await
 }
 pub async fn create_with_ports(
+    context: &RoutingContext,
     id: &str,
     spec: &NetworkSpec,
     attachment: &NetworkAttachment,
     ports: &[u16],
 ) -> anyhow::Result<String> {
-    create_with_owner(id, spec, attachment, ports, None).await
+    create_with_owner(context, id, spec, attachment, ports, None).await
 }
 pub async fn create_with_owner(
+    context: &RoutingContext,
     id: &str,
     spec: &NetworkSpec,
     attachment: &NetworkAttachment,
     ports: &[u16],
     uid: Option<u32>,
 ) -> anyhow::Result<String> {
-    create_monitored(id, spec, attachment, ports, uid, None).await
+    create_monitored(context, id, spec, attachment, ports, uid, None).await
 }
-/// TAP plus filters; `monitor` installs counters and nflog rules from the first packet on.
 pub async fn create_monitored(
+    context: &RoutingContext,
     id: &str,
     spec: &NetworkSpec,
     attachment: &NetworkAttachment,
@@ -65,90 +58,160 @@ pub async fn create_monitored(
     uid: Option<u32>,
     monitor: Option<crate::MonitorRules>,
 ) -> anyhow::Result<String> {
-    let (tap, table) = identifiers(id)?;
-    let rules = crate::rules_monitored(&tap, &table, spec, attachment, ports, monitor)?;
-    if let firemage_wire::NetworkPolicy::HostOnly { address } = spec.policy
-        && address != spec.gateway
-    {
-        let output = Command::new("ip")
-            .args(["-j", "-4", "address", "show"])
-            .output()
-            .await?;
-        anyhow::ensure!(output.status.success(), "cannot inspect host addresses");
-        let interfaces: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-        let is_local = interfaces.as_array().is_some_and(|items| {
-            items.iter().any(|item| {
-                item["addr_info"].as_array().is_some_and(|addresses| {
-                    addresses
-                        .iter()
-                        .any(|entry| entry["local"].as_str() == Some(&address.to_string()))
-                })
-            })
-        });
-        anyhow::ensure!(
-            is_local,
-            "host-only target must be an address assigned to this host"
-        );
-    }
-    let owner = uid.map(|v| v.to_string());
+    create_monitored_with_mac(
+        context,
+        id,
+        spec,
+        attachment,
+        ports,
+        uid,
+        monitor,
+        &tap_mac(id)?,
+    )
+    .await
+}
+
+/// Creates a gated, tagged TAP and verifies exact host routing before opening traffic.
+#[allow(clippy::too_many_arguments)]
+pub async fn create_monitored_with_mac(
+    context: &RoutingContext,
+    id: &str,
+    spec: &NetworkSpec,
+    attachment: &NetworkAttachment,
+    ports: &[u16],
+    uid: Option<u32>,
+    monitor: Option<crate::MonitorRules>,
+    gateway_mac: &str,
+) -> anyhow::Result<String> {
+    firemage_network_types::ensure_mac(gateway_mac)?;
+    let update = RulesReplacement {
+        routing: context.clone(),
+        id: id.into(),
+        network: spec.clone(),
+        attachment: attachment.clone(),
+        ports: ports.to_vec(),
+        monitor,
+    };
+    let mac = gateway_mac.to_owned();
+    tokio::spawn(async move {
+        let _guard = crate::services::network_lock().lock().await;
+        let mut mutation = Mutation::acquire().await?;
+        create_locked(&mut mutation, update, uid, &mac).await
+    })
+    .await?
+}
+
+async fn create_locked(
+    mutation: &mut Mutation,
+    update: RulesReplacement,
+    uid: Option<u32>,
+    gateway_mac: &str,
+) -> anyhow::Result<String> {
+    let (tap, table) = identifiers(&update.id)?;
+    let tag = Tag::new(
+        &update.id,
+        &update.routing,
+        update.network.identity(&update.attachment)?,
+    )?;
+    let mut rules = crate::rules_monitored(
+        &tap,
+        &table,
+        &update.network,
+        &update.attachment,
+        &update.ports,
+        update.monitor,
+    )?;
+    rules += &crate::udp_guard::rules(&update, &[], &[])?;
+    rules += &crate::icmp_guard::rules(&update, &[], &[])?;
+    rules = ownership::tagged_rules(&rules, &tag)?;
+    crate::topology::ensure_host_targets(&update.network).await?;
+    crate::ensure_host_identity(&tag.identity, None)?;
+    ownership::ensure_new(&Snapshot::gather(mutation).await?, &tag)?;
+    let owner = uid.map(|value| value.to_string());
     let mut args = vec!["tuntap", "add", "dev", &tap, "mode", "tap"];
     if let Some(owner) = &owner {
         args.extend(["user", owner]);
     }
-    ip(&args).await?;
+    // Failed creation cannot prove ownership of a same-name interface, including a timed-out add.
+    mutation.ip(&args).await.map_err(|error| anyhow::anyhow!("{error:#}; TAP {tap} creation is incomplete/ambiguous; any untagged interface is retained"))?;
+    // Pin the created interface before publishing ownership; no address or route exists yet.
+    let created = Snapshot::gather(mutation).await?;
+    let index = crate::routing::created::empty_tap(&created, &tap, None, uid)?;
     let result = async {
-        let mut nft = Command::new("nft")
-            .args(["-f", "-"])
-            .stdin(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()?;
-        nft.stdin
-            .take()
-            .context("nft stdin")?
-            .write_all(rules.as_bytes())
+        mutation
+            .ip(&["link", "set", "dev", &tap, "alias", &tag.encode()?])
             .await?;
-        let output = nft.wait_with_output().await?;
-        anyhow::ensure!(
-            output.status.success(),
-            "nft failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        ip(&["link", "set", &tap, "address", &tap_mac(id)?]).await?;
-        ip(&["link", "set", &tap, "up"]).await?;
-        ip(&["addr", "add", &format!("{}/32", spec.gateway), "dev", &tap]).await?;
-        ip(&[
-            "route",
-            "add",
-            &format!("{}/32", attachment.address),
-            "dev",
+        crate::routing::gate_locked(mutation, &update.routing, &update.id).await?;
+        let fresh = Snapshot::gather(mutation).await?;
+        ownership::ensure_link(&fresh, &update.routing, &update.id, Some(index), true)?;
+        // Remove only this VM's proved stale tables before constructing fresh filters.
+        let mut deletes = String::new();
+        for (family, name) in ownership::table_names(&update.id)? {
+            if name != format!("{table}pending") && fresh.table(family, &name).is_some() {
+                deletes += &format!("delete table {family} {name}\n");
+            }
+        }
+        mutation.nft(&(deletes + &rules)).await?;
+        mutation
+            .ip(&["link", "set", "dev", &tap, "address", gateway_mac])
+            .await?;
+        crate::topology::configure(mutation, &tag, index, &update.network, &update.attachment)
+            .await?;
+        routes::verify(
+            mutation,
+            &tag,
             &tap,
-        ])
+            &update.network.policy.host_addresses(),
+            &[],
+        )
         .await?;
+        crate::routing::open_locked(mutation, &tag, index).await?;
         anyhow::Ok(())
     }
     .await;
-    if result.is_err() {
-        let _ = remove(id).await;
+    if let Err(error) = result {
+        mutation.begin_rollback();
+        let inspected = Snapshot::gather(mutation).await?;
+        let rollback = if inspected.link(&tap).is_some_and(|link| link.tag.is_none()) {
+            crate::routing::created::empty_tap(&inspected, &tap, Some(index), uid)?;
+            mutation.ip(&["link", "delete", "dev", &tap]).await
+        } else {
+            crate::routing::remove_locked(mutation, &update.routing, &update.id).await
+        };
+        if let Err(rollback) = rollback {
+            anyhow::bail!("{error:#}; incomplete owned network cleanup: {rollback:#}");
+        }
+        return Err(error);
     }
-    result?;
+    crate::services::remember(&update);
     Ok(tap)
 }
-pub async fn remove(id: &str) -> anyhow::Result<()> {
-    let (tap, table) = identifiers(id)?;
-    let _ = ip(&["link", "set", &tap, "down"]).await;
-    let _ = Command::new("nft")
-        .args(["delete", "table", "netdev", &table])
-        .output()
-        .await?;
-    let _ = Command::new("nft")
-        .args(["delete", "table", "netdev", &format!("{table}pending")])
-        .output()
-        .await?;
-    ip(&["link", "delete", &tap]).await
+
+pub async fn remove(context: &RoutingContext, id: &str) -> anyhow::Result<()> {
+    let (context, id) = (context.clone(), id.to_owned());
+    tokio::spawn(async move {
+        let _guard = crate::services::network_lock().lock().await;
+        let mut mutation = Mutation::acquire().await?;
+        crate::routing::remove_locked(&mut mutation, &context, &id).await
+    })
+    .await?
 }
 
-// Keep the TAP and its filters installed while disabling guest communication.
-pub async fn suspend(id: &str) -> anyhow::Result<()> {
-    let (tap, _) = identifiers(id)?;
-    ip(&["link", "set", &tap, "down"]).await
+/// Retains an exact unreachable guest route while the proved owned TAP is disabled.
+pub async fn suspend(context: &RoutingContext, id: &str) -> anyhow::Result<()> {
+    let (context, id) = (context.clone(), id.to_owned());
+    tokio::spawn(async move {
+        let _guard = crate::services::network_lock().lock().await;
+        let mut mutation = Mutation::acquire().await?;
+        let result = crate::routing::suspend_locked(&mutation, &context, &id).await;
+        if result.is_err() {
+            mutation.begin_rollback();
+        }
+        result
+    })
+    .await?
 }
+
+#[cfg(test)]
+#[path = "tests/creation_tests.rs"]
+mod tests;

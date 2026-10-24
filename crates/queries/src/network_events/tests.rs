@@ -4,6 +4,9 @@ use firemage_wire::{NetworkEvent, NetworkEventFilter, NetworkEventKind, Verdict}
 use sea_orm::ActiveModelTrait;
 use serde_json::json;
 
+#[path = "tests/page_tests.rs"]
+mod page_tests;
+
 const OWNER: &str = "0e6f4b2a-3c1d-4e5f-8a9b-0c1d2e3f4a5b";
 const OTHER: &str = "1e6f4b2a-3c1d-4e5f-8a9b-0c1d2e3f4a5b";
 const VM: &str = "2e6f4b2a-3c1d-4e5f-8a9b-0c1d2e3f4a5b";
@@ -309,4 +312,204 @@ async fn clears_scope_by_run_vm_and_globally_and_batches_large_inserts() {
         .is_err()
     );
     assert!(delete_events(&db, OWNER, VM, Some("../x")).await.is_err());
+}
+
+async fn websocket_vm(db: &DatabaseConnection, id: &str, owner: &str) {
+    use sea_orm::Set;
+    firemage_orm::vms::ActiveModel {
+        id: Set(id.into()),
+        owner_id: Set(owner.into()),
+        name: Set("websocket".into()),
+        spec: Set("{}".into()),
+        socket: Set(format!("/tmp/{id}.sock")),
+        state: Set("defined".into()),
+        error: Set(None),
+        pid: Set(None),
+        process_start: Set(None),
+    }
+    .insert(db)
+    .await
+    .unwrap();
+}
+
+fn websocket_event(id: &str, revision: u64, terminal: bool) -> NetworkEvent {
+    use firemage_wire::{WebSocketSession, WebSocketState, WebSocketTermination};
+    let mut event = event(
+        1000,
+        NetworkEventKind::Http,
+        Verdict::Allowed,
+        "events.example.com",
+    );
+    event.status = Some(101);
+    event.bytes_in = revision * 10;
+    event.bytes_out = revision * 20;
+    event.duration_ms = Some(revision * 100);
+    event.detail = Some(
+        json!({"protocol":"websocket", "websocket": WebSocketSession {
+            session_id: id.into(), revision, started_at_ms: 1000, updated_at_ms: 1000 + revision as i64 * 100,
+            state: if terminal { WebSocketState::Closed } else { WebSocketState::Open },
+            termination: terminal.then_some(WebSocketTermination::PeerEof),
+        }}),
+    );
+    event
+}
+
+#[tokio::test]
+async fn websocket_cumulative_updates_keep_one_row_and_reject_stale_or_cross_scope_updates() {
+    let db = db().await;
+    websocket_vm(&db, VM, OWNER).await;
+    websocket_vm(&db, VM2, OTHER).await;
+    let first_run = crate::insert_run(&db, OWNER, VM, None).await.unwrap();
+    let second_run = crate::insert_run(&db, OWNER, VM, None).await.unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let initial = websocket_event(&id, 1, false);
+    assert_eq!(
+        write_websocket_event(&db, OWNER, VM, Some(&first_run.id), &initial, true)
+            .await
+            .unwrap(),
+        WebSocketWrite::Inserted
+    );
+    let updated = websocket_event(&id, 3, false);
+    assert_eq!(
+        write_websocket_event(&db, OWNER, VM, Some(&first_run.id), &updated, false)
+            .await
+            .unwrap(),
+        WebSocketWrite::Updated
+    );
+    assert_eq!(
+        write_websocket_event(&db, OWNER, VM, Some(&first_run.id), &initial, false)
+            .await
+            .unwrap(),
+        WebSocketWrite::Ignored
+    );
+    assert_eq!(
+        write_websocket_event(&db, OWNER, VM, Some(&second_run.id), &updated, true)
+            .await
+            .unwrap(),
+        WebSocketWrite::Ignored
+    );
+    assert_eq!(
+        write_websocket_event(&db, OWNER, VM, None, &updated, true)
+            .await
+            .unwrap(),
+        WebSocketWrite::Ignored
+    );
+    assert!(
+        write_websocket_event(&db, OTHER, VM, Some(&first_run.id), &updated, true)
+            .await
+            .is_err()
+    );
+    assert!(
+        write_websocket_event(&db, OTHER, VM2, Some(&first_run.id), &updated, true)
+            .await
+            .is_err()
+    );
+    let mut regressed = websocket_event(&id, 4, false);
+    regressed.bytes_in = 0;
+    assert_eq!(
+        write_websocket_event(&db, OWNER, VM, Some(&first_run.id), &regressed, false)
+            .await
+            .unwrap(),
+        WebSocketWrite::Ignored
+    );
+    let closed = websocket_event(&id, 5, true);
+    write_websocket_event(&db, OWNER, VM, Some(&first_run.id), &closed, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        write_websocket_event(
+            &db,
+            OWNER,
+            VM,
+            Some(&first_run.id),
+            &websocket_event(&id, 6, false),
+            false
+        )
+        .await
+        .unwrap(),
+        WebSocketWrite::Ignored
+    );
+    let rows = network_events(&db, OWNER, VM, &NetworkEventFilter::default())
+        .await
+        .unwrap();
+    assert_eq!(rows.total, 1);
+    assert_eq!(rows.events[0].bytes_in, 50);
+    assert_eq!(rows.events[0].bytes_out, 100);
+    let summary = network_summary(&db, OWNER, VM, Some(&first_run.id))
+        .await
+        .unwrap();
+    assert_eq!(summary.allowed_bytes, 150);
+    assert_eq!(summary.rows, 1);
+    assert_eq!(interrupt_websocket_events(&db).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn websocket_filters_include_denials_and_recovery_preserves_last_counters() {
+    use firemage_wire::NetworkProtocol;
+    let db = db().await;
+    websocket_vm(&db, VM, OWNER).await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let open = websocket_event(&id, 1, false);
+    assert_eq!(
+        write_websocket_event(&db, OWNER, VM, None, &open, false)
+            .await
+            .unwrap(),
+        WebSocketWrite::Ignored
+    );
+    write_websocket_event(&db, OWNER, VM, None, &open, true)
+        .await
+        .unwrap();
+    let mut denied = event(
+        2000,
+        NetworkEventKind::Http,
+        Verdict::Denied,
+        "events.example.com",
+    );
+    denied.detail = Some(json!({"protocol":"websocket"}));
+    let mut plain = event(
+        3000,
+        NetworkEventKind::Http,
+        Verdict::Allowed,
+        "api.example.com",
+    );
+    plain.detail = None;
+    insert_events(
+        &db,
+        vec![
+            event_row(OWNER, VM, None, &denied).unwrap(),
+            event_row(OWNER, VM, None, &plain).unwrap(),
+        ],
+    )
+    .await
+    .unwrap();
+    let ws = NetworkEventFilter {
+        protocol: Some(NetworkProtocol::WebSocket),
+        ..Default::default()
+    };
+    let http = NetworkEventFilter {
+        protocol: Some(NetworkProtocol::Http),
+        ..Default::default()
+    };
+    assert_eq!(network_events(&db, OWNER, VM, &ws).await.unwrap().total, 2);
+    assert_eq!(
+        network_events(&db, OWNER, VM, &http).await.unwrap().total,
+        1
+    );
+    assert_eq!(interrupt_websocket_events(&db).await.unwrap(), 1);
+    assert_eq!(interrupt_websocket_events(&db).await.unwrap(), 0);
+    let rows = network_events(&db, OWNER, VM, &ws).await.unwrap();
+    let interrupted = rows
+        .events
+        .iter()
+        .find(|event| event.status == Some(101))
+        .unwrap();
+    assert_eq!(interrupted.bytes_in, 10);
+    assert_eq!(
+        interrupted.detail.as_ref().unwrap()["websocket"]["state"],
+        "interrupted"
+    );
+    assert_eq!(
+        interrupted.detail.as_ref().unwrap()["websocket"]["termination"],
+        "process_exit"
+    );
 }

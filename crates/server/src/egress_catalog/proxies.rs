@@ -61,6 +61,11 @@ pub async fn delete(
 ) -> Result<StatusCode> {
     identity.ensure_admin()?;
     let row = app.runtime.proxy_row(identity.owner_scope(), &id).await?;
+    let _configuration = app.runtime.lock("server-config").await;
+    app.management
+        .view()?
+        .server_draft()?
+        .ensure_outbound_proxy_unreferenced(&row.owner_id, &id)?;
     app.runtime
         .delete_upstream_proxy(&row.owner_id, &id)
         .await?;

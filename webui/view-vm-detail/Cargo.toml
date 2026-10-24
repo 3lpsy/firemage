@@ -5,6 +5,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+firemage-wire = { path = "../../crates/wire" }
 firemage-webui-page-snapshots = { path = "../page-snapshots" }
 dioxus = { workspace = true }
 serde_json = { workspace = true }
@@ -28,3 +29,11 @@ firemage-webui-view-vm-runs = { path = "../view-vm-runs" }
 firemage-webui-view-run-start = { path = "../view-run-start" }
 
 gloo-timers = { version = "0.3", features = ["futures"] }
+
+firemage-webui-view-mounts = { path = "../view-mounts" }
+firemage-webui-view-volumes = { path = "../view-volumes" }
+
+firemage-webui-view-services = { path = "../view-services" }
+firemage-webui-view-hardware = { path = "../view-hardware" }
+
+firemage-webui-page-credentials = { path = "../page-credentials" }

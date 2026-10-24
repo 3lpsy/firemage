@@ -53,6 +53,21 @@ pub async fn variables(h: &Harness) -> Result<()> {
     h.modal_button("Save variable").await?;
     h.absent(By::Css("[role='dialog']")).await?;
     h.text("test-region").await?;
+    let rows = h.driver.execute(
+        "return [...document.querySelectorAll('.environment-table tbody tr')].map(row=>({height:row.getBoundingClientRect().height,buttons:[...row.querySelectorAll('button')].map(button=>button.getBoundingClientRect().height)}))",
+        vec![],
+    ).await?;
+    ensure!(
+        rows.json().as_array().is_some_and(|rows| !rows.is_empty()
+            && rows.iter().all(
+                |row| row["height"].as_f64().is_some_and(|height| height <= 45.0)
+                    && row["buttons"].as_array().is_some_and(|buttons| buttons
+                        .iter()
+                        .all(|height| height.as_f64().is_some_and(|height| height <= 28.0)))
+            )),
+        "environment actions increased table density: {:?}",
+        rows.json()
+    );
     let saved = h.api(&path).await?;
     ensure!(
         saved["spec"]["environment"]["CONCURRENT"] == "preserve-me",
@@ -63,7 +78,7 @@ pub async fn variables(h: &Harness) -> Result<()> {
         "editing changed the secret reference"
     );
     ensure!(
-        saved["spec"]["egress_policy"] == latest["egress_policy"],
+        saved["spec"]["egress_policies"] == latest["egress_policies"],
         "editing changed unrelated VM configuration"
     );
 

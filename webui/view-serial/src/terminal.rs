@@ -1,13 +1,20 @@
 use dioxus::prelude::*;
-use firemage_webui_component_controls::{CopyButton, CopySource, Icon, Info};
+use firemage_webui_component_controls::{CopyButton, CopySource, Icon, Info, TerminalKeys};
 use firemage_webui_provider_auth::use_auth;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(module = "/src/terminal.js")]
 extern "C" {
     #[wasm_bindgen(js_name = mountTerminal)]
-    fn mount_terminal(container: &str, status: &str, action: &str, id: &str, csrf: &str)
-    -> JsValue;
+    fn mount_terminal(
+        container: &str,
+        status: &str,
+        action: &str,
+        id: &str,
+        csrf: &str,
+        bind_copy: &JsValue,
+        bind_interaction: &JsValue,
+    ) -> JsValue;
     #[wasm_bindgen(js_name = disposeTerminal)]
     fn dispose_terminal(handle: &JsValue);
 }
@@ -46,7 +53,7 @@ fn TerminalSession(id: String, tabs: Element, csrf: String) -> Element {
             div { class: "serial-actions",
                 span { id: status, class: "serial-connection", role: "status", "Connecting…" }
                 Info { title: "TTY Stream", "Displays guest ttyS0 output and sends keyboard input to its console program. The guest must already provide a shell or getty. Opening this tab connects automatically." }
-                CopyButton { source: CopySource::Terminal(container.clone()), label: "Copy TTY stream" }
+                CopyButton { source: CopySource::Terminal(container.clone()), label: "Copy output" }
                 button { id: action, class: "icon-button", r#type: "button",
                     title: "Disconnect TTY stream", "aria-label": "Disconnect TTY stream",
                     span { "data-connection-icon": "connect", hidden: true, Icon { name: "plug" } }
@@ -54,8 +61,9 @@ fn TerminalSession(id: String, tabs: Element, csrf: String) -> Element {
                 }
             }
         }
-        div { id: container, class: "guest-terminal", onmounted: move |_| {
-            *handle.borrow_mut() = Some(mount_terminal(&mount_container, &mount_status, &mount_action, &id, &csrf));
+        div { id: container.clone(), class: "guest-terminal", onmounted: move |_| {
+            *handle.borrow_mut() = Some(mount_terminal(&mount_container, &mount_status, &mount_action, &id, &csrf, &firemage_webui_component_controls::terminal_copy_binder(), &firemage_webui_component_controls::terminal_interaction_binder()));
         } }
+        TerminalKeys { container: container.clone() }
     }
 }

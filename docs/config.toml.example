@@ -3,8 +3,8 @@
 
 [server]
 # Loopback HTTP for local access or a reverse proxy on the same host.
-listen = "127.0.0.1:8080"
-public_url = "http://127.0.0.1:8080"
+listen = "127.0.0.1:9876"
+public_url = "http://127.0.0.1:9876"
 
 # Persistent host storage. The database defaults to firemage.db inside data_dir.
 data_dir = "/var/lib/firemage"
@@ -26,6 +26,7 @@ allow_trusted_vms = false
 allow_external_vms = false
 allow_unrestricted_raw_api = false
 session_ttl = 86400
+api_token_max_ttl = 31536000
 # Guest disk reads run debugfs in a bubblewrap sandbox; namespaces drops its seccomp
 # filter, none runs the host debugfs. Host-only; see docs/CONFIG.md.
 # extraction_isolation = "full"
@@ -49,10 +50,24 @@ session_ttl = 86400
 # unix_socket_mode = "0600"
 
 # Guest egress and network monitoring. See docs/EGRESS.md and docs/MONITORING.md.
-# egress_upstream = { url = "http://proxy.example.com:3128" }
+# Exact guest routing only; stop managed VMs before changing this tuple and restart.
+# network_route_table = 61822
+# network_rule_priority = 100
+# Select Direct or an owned proxy on each outbound resource.
+# Inbound listeners require explicit host grants. See docs/SERVICES.md.
+# service_map_policy = { enabled = false }
+# Reserve non-root IDs for credential workers when running as root. See docs/CREDENTIALS.md.
+# credential_workers = { uid = 65534, gid = 65534, max_workers_per_vm = 8 }
 # network_max_rows = 256000
 # network_pcap_max_bytes = 268435456
 # network_pcap_full = false
+# Logs go to stderr (the journal under systemd); this also appends them to a 0600 file.
+# log_path = "/var/log/firemage/firemage.log"
+# log_format = "text"
+# Guest serial output per file before it rotates into serial.log.N. See docs/VM.md.
+# serial_max_bytes = 33554432
+# Compressed OCI layers kept between pulls in data_dir/oci-cache; 0 keeps nothing.
+# oci_cache_max_bytes = 34359738368
 # firecracker_args = []
 # webui_dir = "/usr/share/firemage/webui"
 
@@ -63,7 +78,7 @@ session_ttl = 86400
 # oidc_ca_cert = "/etc/firemage/identity-ca.pem"
 
 [client]
-url = "http://127.0.0.1:8080"
+url = "http://127.0.0.1:9876"
 # For remote access, replace url with "https://firemage.example.com".
 # ca_cert = "/etc/firemage/server-ca.pem"
 # client_socket = "/run/firemage/api.sock"

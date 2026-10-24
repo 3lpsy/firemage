@@ -1,44 +1,17 @@
-use crate::{identity, login, management, oidc, resources, tokens, users};
+use crate::{App, identity, login, management, oidc, resources, tokens, users};
 use axum::{
     Router,
     extract::DefaultBodyLimit,
     routing::{get, post},
 };
-use std::sync::Arc;
-use tokio::sync::Mutex;
 
-#[derive(Clone)]
-pub struct App {
-    pub runtime: firemage_runtime::Runtime,
-    pub management: Arc<firemage_config::ManagedConfig>,
-    pub(crate) started: std::time::Instant,
-    pub(crate) shell: crate::web_shell::ShellState,
-    pub(crate) browser: crate::browser::BrowserState,
-    pub(crate) login_budget: Arc<Mutex<(std::time::Instant, u32)>>,
-    pub(crate) dummy_hash: Arc<String>,
-}
-impl App {
-    pub fn new(runtime: firemage_runtime::Runtime) -> anyhow::Result<Self> {
-        Ok(Self {
-            management: Arc::new(firemage_config::ManagedConfig::new(
-                None,
-                runtime.config.clone(),
-                runtime.config.clone(),
-            )),
-            started: std::time::Instant::now(),
-            browser: Default::default(),
-            shell: Default::default(),
-            runtime,
-            login_budget: Arc::new(Mutex::new((std::time::Instant::now(), 0))),
-            dummy_hash: Arc::new(firemage_auth::hash_password(
-                "invalid-placeholder-password",
-            )?),
-        })
-    }
-}
 pub fn router(app: App) -> Router {
     Router::new()
         .merge(crate::egress_catalog::routes())
+        .merge(crate::mounts::routes())
+        .merge(crate::services::routes())
+        .merge(crate::hardware::routes())
+        .merge(crate::managed_identities::routes())
         .route(
             "/health",
             get(|| async { axum::Json(serde_json::json!({"status":"ok"})) }),
@@ -58,6 +31,12 @@ pub fn router(app: App) -> Router {
                     app.runtime.config.asset_max_bytes() as usize
                 )),
         )
+        .route(
+            "/v1/assets/{id}/source",
+            get(crate::file_assets::source).put(crate::file_assets::update_source),
+        )
+        .route("/v1/assets/git", post(crate::file_assets::git))
+        .route("/v1/assets/{id}/refresh", post(crate::file_assets::refresh))
         .route("/v1/assets/limits", get(crate::file_assets::limits))
         .route(
             "/v1/assets/import",
@@ -68,6 +47,14 @@ pub fn router(app: App) -> Router {
             axum::routing::put(crate::file_assets::alias).delete(crate::file_assets::delete),
         )
         .route(
+            "/v1/assets/{id}/import",
+            axum::routing::put(crate::file_assets::import_over),
+        )
+        .route(
+            "/v1/assets/{id}/text",
+            get(crate::asset_text::read).put(crate::asset_text::write),
+        )
+        .route(
             "/v1/assets/{id}/content",
             get(crate::file_assets::content)
                 .put(crate::file_assets::replace)
@@ -75,6 +62,10 @@ pub fn router(app: App) -> Router {
                     app.runtime.config.asset_max_bytes() as usize
                 )),
         )
+        .route("/v1/vms/page", get(crate::catalog_pages::vms))
+        .route("/v1/assets/page", get(crate::catalog_pages::assets))
+        .route("/v1/kernels/page", get(crate::catalog_pages::kernels))
+        .route("/v1/kernels/{name}/source", get(crate::kernels::source))
         .route("/v1/kernels", get(crate::kernels::list))
         .route("/v1/kernels/import", post(crate::kernels::import))
         .route(
@@ -110,11 +101,26 @@ pub fn router(app: App) -> Router {
         )
         .route("/v1/secrets", get(crate::secrets::list))
         .route(
+            "/v1/secrets/{name}/source",
+            axum::routing::put(crate::secrets::source),
+        )
+        .route("/v1/secrets/{name}/check", post(crate::secrets::check))
+        .route("/v1/secrets/{name}/refresh", post(crate::secrets::refresh))
+        .route(
             "/v1/secrets/{name}",
             axum::routing::put(crate::secrets::put).delete(crate::secrets::delete),
         )
         .route("/v1/me", get(identity::me))
         .route("/v1/host", get(management::host))
+        .route("/v1/host/updates/check", post(crate::updater::check))
+        .route("/v1/host/updates/status", get(crate::updater::status))
+        .route("/v1/host/updates/install", post(crate::updater::install))
+        .route("/v1/host/image-cache", get(crate::image_cache::usage))
+        .route(
+            "/v1/host/image-cache/prune",
+            post(crate::image_cache::prune),
+        )
+        .route("/v1/activity/page", get(crate::catalog_pages::activity))
         .route("/v1/activity", get(management::activity))
         .route(
             "/v1/config",
@@ -150,8 +156,18 @@ pub fn router(app: App) -> Router {
                 .delete(resources::delete_vm),
         )
         .route("/v1/vms/{id}/attachments", get(crate::attachments::list))
+        .route("/v1/vms/{id}/update-status", get(crate::vm_updates::status))
+        .route(
+            "/v1/vms/{id}/monitoring",
+            axum::routing::patch(crate::vm_updates::monitoring),
+        )
         .route("/v1/vms/{id}/duplicate", post(crate::duplicate::duplicate))
         .route("/v1/vms/{id}/actions", post(resources::action))
+        .route("/v1/vms/{id}/volumes", get(crate::volumes::list))
+        .route(
+            "/v1/vms/{id}/volumes/{name}",
+            axum::routing::delete(crate::volumes::delete),
+        )
         .route("/v1/vms/{id}/firecracker", post(resources::raw))
         .route("/v1/vms/{id}/files", get(resources::output))
         .route("/v1/vms/{id}/directory", get(crate::guest_files::directory))
@@ -200,11 +216,16 @@ pub fn router(app: App) -> Router {
         )
         .route(
             "/v1/vms/{id}/shell/sessions",
-            post(crate::web_shell::create),
+            get(crate::web_shell::list).post(crate::web_shell::create),
+        )
+        .route(
+            "/v1/vms/{id}/shell/sessions/{name}",
+            axum::routing::delete(crate::web_shell::kill),
         )
         .route("/v1/vms/{id}/shell/ws", get(crate::web_shell::connect))
         .route("/v1/vms/{id}/egress", get(crate::egress::status))
         .route("/v1/egress/ca", get(crate::egress::ca))
+        .route("/v1/egress/unix-grants", get(crate::egress::unix_grants))
         .route(
             "/v1/networks",
             get(resources::list_networks).post(resources::create_network),
@@ -226,66 +247,10 @@ pub fn router(app: App) -> Router {
         .layer(axum::middleware::map_response(
             crate::browser::security_headers,
         ))
+        .layer(axum::middleware::from_fn(crate::request_log::log_requests))
+        .layer(axum::middleware::from_fn_with_state(
+            app.clone(),
+            crate::update_install::admission::admit,
+        ))
         .with_state(app)
-}
-pub async fn serve(config: firemage_config::Server) -> anyhow::Result<()> {
-    serve_managed(config.clone(), None, config).await
-}
-pub async fn serve_managed(
-    config: firemage_config::Server,
-    path: Option<std::path::PathBuf>,
-    overrides: firemage_config::Server,
-) -> anyhow::Result<()> {
-    let management = Arc::new(firemage_config::ManagedConfig::new(
-        path,
-        overrides,
-        config.clone(),
-    ));
-    let engine = firemage_engine::Engine::open(config).await?;
-    engine.recover_egress().await?;
-    let mut state = App::new(engine.runtime.clone())?;
-    state.management = management;
-    let app = router(state);
-    let _refresh = engine.spawn_refresh_loop(std::time::Duration::from_secs(5));
-    let config = engine.config().clone();
-    crate::ensure!(
-        config.tls_cert.is_some() == config.tls_key.is_some(),
-        "tls-cert and tls-key must be set together"
-    );
-    if let Some(path) = &config.unix_socket {
-        let socket =
-            crate::socket::bind(path, config.unix_socket_mode()?, config.unix_socket_gid).await?;
-        let (listener, _socket_guard) = socket;
-        axum::serve(listener, app)
-            .with_graceful_shutdown(firemage_engine::shutdown_signal())
-            .await?;
-    } else {
-        let address = config
-            .listen
-            .as_deref()
-            .unwrap_or("127.0.0.1:8080")
-            .parse::<std::net::SocketAddr>()?;
-        if let (Some(cert), Some(key)) = (config.tls_cert, config.tls_key) {
-            let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key).await?;
-            let handle = axum_server::Handle::new();
-            let stop = handle.clone();
-            tokio::spawn(async move {
-                firemage_engine::shutdown_signal().await;
-                stop.graceful_shutdown(Some(std::time::Duration::from_secs(10)));
-            });
-            axum_server::bind_rustls(address, tls)
-                .handle(handle)
-                .serve(app.into_make_service())
-                .await?;
-        } else {
-            crate::ensure!(
-                address.ip().is_loopback(),
-                "public listeners require TLS; bind loopback behind a reverse proxy"
-            );
-            axum::serve(tokio::net::TcpListener::bind(address).await?, app)
-                .with_graceful_shutdown(firemage_engine::shutdown_signal())
-                .await?;
-        }
-    }
-    Ok(())
 }

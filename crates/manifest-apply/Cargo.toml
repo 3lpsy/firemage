@@ -6,6 +6,9 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+base64 = "0.22"
+sha2 = "0.10"
+firemage-identity-trust = { path = "../identity-trust" }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
@@ -15,4 +18,7 @@ firemage-queries = { path = "../queries" }
 
 [dev-dependencies]
 firemage-config = { path = "../config" }
+firemage-runtime = { path = "../runtime", features = ["vmm-fixture"] }
 tempfile.workspace = true
+ssh-key = { version = "0.6.7", features = ["crypto"] }
+rand = "0.8"

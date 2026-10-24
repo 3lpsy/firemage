@@ -1,0 +1,29 @@
+[package]
+name = "firemage-mount-storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+url.workspace = true
+sha2.workspace = true
+hex.workspace = true
+uuid.workspace = true
+base64 = "0.22"
+quick-xml = { version = "0.37", features = ["serialize"] }
+async-trait = "0.1"
+firemage-mount-types = { path = "../mount-types" }
+firemage-mount-sync = { path = "../mount-sync" }
+firemage-credentials = { path = "../credentials" }
+firemage-outbound = { path = "../outbound" }
+firemage-request-signing = { path = "../request-signing" }
+
+[dev-dependencies]
+axum.workspace = true
+tempfile.workspace = true
+firemage-mount-fs = { path = "../mount-fs" }

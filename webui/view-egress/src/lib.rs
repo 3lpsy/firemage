@@ -1,17 +1,42 @@
-//! Shared egress catalogs, policy pages, proxy editors and VM policy assignment.
+//! Shared egress catalogs, policy and proxy pages, and VM policy assignment.
 mod catalog;
 mod catalog_model;
+mod catalog_table;
+mod client_identity;
 mod drawer;
+mod endpoints;
 mod fields;
 mod injection;
 mod model;
+mod pages;
 mod policy_page;
 mod policy_sections;
-mod proxy_editor;
+mod proxy_details;
+mod proxy_fields;
+mod proxy_model;
+mod proxy_page;
+mod rule_actions;
 mod selector;
 mod summary;
+mod summary_proxy;
+mod summary_tables;
+mod tunnels;
+mod unix_grants;
+mod upstream;
 mod vm;
+mod vm_edit;
+mod websocket;
 pub use catalog::EgressCatalog;
 pub use policy_page::PolicyEditor;
 pub use selector::CatalogSelect;
 pub use vm::Egress;
+
+mod attachments;
+pub use attachments::{append_policy, attachment_ids, policy_ids, set_first_policy, set_policies};
+
+mod ordered;
+mod socks_listener;
+mod socks_rules;
+mod socks_summary;
+pub use ordered::OrderedPolicies;
+pub use socks_listener::validate_listener;

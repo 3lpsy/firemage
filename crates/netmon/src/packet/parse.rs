@@ -116,7 +116,7 @@ fn from_sliced(base: &[u8], sliced: &LaxSlicedPacket, wire_len: u32) -> Option<P
             offset(udp.payload()),
         ),
         // Truncated or fragmented transport header: no ports to key on.
-        (Proto::Tcp | Proto::Udp, _) => return None,
+        (Proto::Tcp | Proto::Udp, _) => (None, None, base.len()),
         _ => (None, None, offset(ip_payload)),
     };
     Some(Packet {

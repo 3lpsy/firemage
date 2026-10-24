@@ -27,7 +27,7 @@ pub async fn clear(
     Ok(Json(result))
 }
 
-/// Administrator clear of every stored event and the pcap of every idle VM.
+/// Administrator clear of all history and pcaps; 409 while any capture remains.
 pub async fn clear_all(identity: Identity, State(app): State<App>) -> Result<Json<Value>> {
     identity.ensure_admin()?;
     let deleted = app.runtime.clear_all_network_events().await?;

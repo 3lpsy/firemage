@@ -12,3 +12,6 @@
 __pycache__/
 ci/internal/example/assets/
 .claude/worktrees/
+
+*.png
+!/docs/screenshots/*.png

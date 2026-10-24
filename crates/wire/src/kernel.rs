@@ -12,11 +12,15 @@ pub struct Kernel {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KernelImport {
+    #[serde(default)]
+    pub reimport: bool,
     pub name: String,
     pub alias: String,
     pub url: String,
     #[serde(default)]
     pub sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<crate::OutboundConnection>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,5 +53,31 @@ impl KernelAlias {
             "alias must contain 1-128 characters without surrounding whitespace or control characters"
         );
         Ok(())
+    }
+}
+
+impl KernelImport {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        ensure_kernel_name(&self.name)?;
+        anyhow::ensure!(
+            !self.reimport || self.connection.is_some(),
+            "kernel reimport requires an explicit connection owned by its actor"
+        );
+        KernelAlias {
+            alias: Some(self.alias.clone()),
+        }
+        .validate()?;
+        crate::RemoteResourceSource {
+            auth: Default::default(),
+            git: None,
+            resolved_commit: None,
+            url: self.url.clone(),
+            sha256: (!self.sha256.is_empty()).then(|| self.sha256.clone()),
+            connection: self
+                .connection
+                .clone()
+                .unwrap_or_else(crate::OutboundConnection::direct),
+        }
+        .validate()
     }
 }

@@ -5,11 +5,13 @@ use dioxus::prelude::*;
 use serde_json::Value;
 
 /// `run` binds the output to one Job run; `None` reads the VM directory or the latest run.
+/// `tools` (a Job's run picker) joins the toolbar actions.
 #[component]
 pub fn Serial(
     vm: Value,
     #[props(default)] run: Option<String>,
     #[props(default = true)] live: bool,
+    #[props(default)] tools: Option<Element>,
 ) -> Element {
     let id = vm["id"].as_str().unwrap_or_default().to_owned();
     let enabled = vm["spec"]["terminal"].as_bool().unwrap_or(false) && live;
@@ -32,7 +34,7 @@ pub fn Serial(
             }
         } else {
             for id in [id] {
-                logs::LogOutput { key: "serial-{id}-{run:?}", id, stream: "serial", tabs: Some(tabs.clone()), run: run.clone(), live }
+                logs::LogOutput { key: "serial-{id}-{run:?}", id, stream: "serial", tabs: Some(tabs.clone()), run: run.clone(), live, tools: tools.clone() }
             }
         }
     }

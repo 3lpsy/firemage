@@ -8,6 +8,7 @@ pub fn KernelPicker(mut selected: Signal<String>) -> Element {
     let mut rows = use_resource(|| async { get("/v1/kernels").await });
     let mut open = use_signal(|| false);
     let mut search = use_signal(String::new);
+    let pagination = firemage_webui_component_controls::use_pagination(search());
     let mut active = use_signal(|| None::<usize>);
     let mut trigger = use_signal(|| None::<Rc<MountedData>>);
     let mut options = use_signal(HashMap::<usize, Rc<MountedData>>::new);
@@ -32,6 +33,10 @@ pub fn KernelPicker(mut selected: Signal<String>) -> Element {
                     .await;
             });
         }
+    });
+    use_effect(move || {
+        pagination.state.read();
+        active.set(None);
     });
     let label = rows
         .read()
@@ -81,6 +86,7 @@ pub fn KernelPicker(mut selected: Signal<String>) -> Element {
                             let names: Vec<_> = values.as_array().into_iter().flatten().filter(|row| {
                                 format!("{} {}", text(row, "name"), text(row, "alias")).to_lowercase().contains(&search().to_lowercase())
                             }).map(|row| text(row, "name")).collect();
+                            let names = if values.as_array().map_or(0, Vec::len) > 25 { pagination.slice(&names) } else { &names };
                             if names.is_empty() { return; }
                             match event.key() {
                                 Key::ArrowDown => active.set(Some(active().map_or(0, |index| (index + 1) % names.len()))),
@@ -95,6 +101,9 @@ pub fn KernelPicker(mut selected: Signal<String>) -> Element {
                             let matches: Vec<_> = value.as_array().into_iter().flatten().filter(|row| {
                                 format!("{} {}", text(row, "name"), text(row, "alias")).to_lowercase().contains(&search().to_lowercase())
                             }).collect();
+                            let total = matches.len();
+                            let resource_total = value.as_array().map_or(0, Vec::len);
+                            let matches = if resource_total > 25 { pagination.slice(&matches) } else { &matches };
                             rsx! {
                                 div { id: "vm-kernel-options", role: "listbox", "aria-label": "Available kernels",
                                     for (index, row) in matches.iter().enumerate() {
@@ -105,6 +114,7 @@ pub fn KernelPicker(mut selected: Signal<String>) -> Element {
                                         }
                                     }
                                 }
+                                if resource_total > 25 { firemage_webui_component_controls::Pager { pagination, total, resource_total, label: "Kernel pages" } }
                                 if matches.is_empty() { p { class: "small muted", "No matching kernels. Add one from the Kernels page." } }
                             }
                         },

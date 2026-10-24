@@ -6,6 +6,10 @@ use std::path::PathBuf;
 #[derive(clap::Subcommand)]
 pub enum Command {
     List,
+    /// Show the retained remote source and effective DNS without URL query tokens.
+    Source {
+        name: String,
+    },
     Get {
         name: String,
     },
@@ -24,14 +28,15 @@ pub enum Command {
     },
     /// Fetch a kernel from a URL on the host, with optional SHA-256 verification.
     Import {
+        #[command(flatten)]
+        connection: crate::outbound_args::OutboundArgs,
         name: String,
         url: String,
         #[arg(long, default_value = "")]
         sha256: String,
         #[arg(long)]
         alias: String,
-        /// Keep a kernel of that name if it already exists (kernels are immutable by
-        /// name) and align its alias, instead of failing.
+        /// Fetch again and update source settings; bytes must match the immutable kernel.
         #[arg(long)]
         replace: bool,
     },
@@ -49,6 +54,10 @@ pub enum Command {
 pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
     match command {
         Command::List => crate::print(&backend.kernels().await?),
+        Command::Source { name } => {
+            ensure_kernel_name(&name)?;
+            crate::print(&backend.kernel_source(&name).await?)
+        }
         Command::Get { name } => {
             ensure_kernel_name(&name)?;
             crate::print(&backend.kernel(&name).await?)
@@ -70,10 +79,13 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
             if replace && let Some(existing) = existing(backend, &name, &alias).await? {
                 return crate::print(&existing);
             }
+            // Uploads only create; check the new alias before reading the file.
+            firemage_wire::ensure_alias("kernel alias", &alias)?;
             let bytes = read_upload(&file)?;
             crate::print(&backend.upload_kernel(&name, &alias, bytes).await?)
         }
         Command::Import {
+            connection,
             name,
             url,
             sha256,
@@ -85,9 +97,6 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
                 alias: Some(alias.clone()),
             }
             .validate()?;
-            if replace && let Some(existing) = existing(backend, &name, &alias).await? {
-                return crate::print(&existing);
-            }
             anyhow::ensure!(
                 sha256.is_empty()
                     || (sha256.len() == 64 && sha256.bytes().all(|byte| byte.is_ascii_hexdigit())),
@@ -96,6 +105,8 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
             crate::print(
                 &backend
                     .import_kernel(KernelImport {
+                        reimport: replace,
+                        connection: Some(connection.resolve(backend).await?),
                         name,
                         alias,
                         url,

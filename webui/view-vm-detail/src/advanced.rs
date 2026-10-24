@@ -60,7 +60,7 @@ pub fn Advanced(id: String, onchanged: EventHandler<()>) -> Element {
                         value: "{method}",
                         onchange: move |e| method.set(e.value()),
                         for value in ["GET", "PUT", "PATCH"] {
-                            option { value, "{value}" }
+                            option { value, selected: method() == value, "{value}" }
                         }
                     }
                 }

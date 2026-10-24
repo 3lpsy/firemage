@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+firemage-outbound = { path = "../outbound" }
+firemage-request-signing = { path = "../request-signing" }
 firemage-catalog-files = { path = "../catalog-files" }
 anyhow.workspace = true
 firemage-wire = { path = "../wire" }

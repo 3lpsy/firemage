@@ -1,0 +1,2 @@
+.network-address { overflow-wrap: anywhere; min-width: 9rem; max-width: 24rem; }
+.network-address div + div { margin-top: .25rem; }

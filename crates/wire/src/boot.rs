@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BootFile {
     pub path: String,
@@ -17,6 +17,20 @@ pub struct BootFile {
 }
 fn default_mode() -> u32 {
     0o644
+}
+/// `content` may be a resolved secret or `environment.sh`; only its size prints.
+impl std::fmt::Debug for BootFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BootFile")
+            .field("path", &self.path)
+            .field("content", &firemage_redact::Len(self.content.len()))
+            .field("encoding", &self.encoding)
+            .field("destination", &self.destination)
+            .field("uid", &self.uid)
+            .field("gid", &self.gid)
+            .field("mode", &self.mode)
+            .finish()
+    }
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

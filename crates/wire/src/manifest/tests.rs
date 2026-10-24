@@ -9,7 +9,7 @@ fn document() -> Value {
         "secrets": ["token"],
         "networks": [{"name": "ci", "subnet": "10.77.1.0/29", "gateway": "10.77.1.1"}],
         "upstream_proxies": [{"alias": "corp", "proxy": {"url": "http://proxy.internal:3128"}}],
-        "egress": [{"alias": "github", "upstream_proxy": "corp", "policy": {}}],
+        "egress": [{"alias": "github", "policy": {"http": {"rules": [{"host": "api.example.com", "upstream": {"mode": "proxy", "proxy": "corp"}}]}}}],
         "vms": [{
             "outputs": [{"path": "firemage/output/result"}],
             "overrides": {"environment": {"CI": "1"}},
@@ -28,10 +28,61 @@ fn document() -> Value {
 fn parse(value: Value) -> anyhow::Result<ManifestDocument> {
     Ok(serde_json::from_value(value)?)
 }
+
+#[test]
+fn git_assets_keep_refs_and_require_declared_auth_secrets() {
+    let mut value = document();
+    value["assets"][0] = json!({"alias":"source", "url":"https://git.example.test/repo.git",
+        "git":{"reference":{"kind":"branch","name":"release"},"submodules":true},
+        "connection":{"route":{"mode":"direct"}},
+        "auth":{"headers":{"Authorization":{"secret":"token","prefix":"Bearer "}}}});
+    let doc = parse(value.clone()).unwrap();
+    doc.validate(false).unwrap();
+    assert!(doc.assets[0].sha256.is_none());
+    assert_eq!(doc.assets[0].auth.secret_names(), ["token"]);
+    assert!(doc.assets[0].git.as_ref().unwrap().submodules);
+    assert!(
+        error(value.clone(), |value| value["assets"][0]["auth"]["headers"]
+            ["Authorization"]["secret"] =
+            "undeclared".into())
+        .contains("not declared")
+    );
+    assert!(
+        error(value, |value| value["assets"][0]["sha256"] =
+            "0".repeat(64).into())
+        .contains("commit pins")
+    );
+}
+
+#[test]
+fn userdata_alias_can_request_refresh_before_resolving_an_asset_id() {
+    let mut value = document();
+    value["vms"][0]["config"]["userdata_alias"] = "source".into();
+    value["vms"][0]["config"]["vm"]["userdata_asset_refresh"] = "on_start".into();
+    parse(value).unwrap().validate(false).unwrap();
+}
 fn error(mut value: Value, edit: impl FnOnce(&mut Value)) -> String {
     edit(&mut value);
     let result = parse(value).and_then(|doc| doc.validate(false));
     format!("{:#}", result.unwrap_err())
+}
+
+#[test]
+fn socks_manifest_validates_alias_attachments_before_catalog_ids_exist() {
+    let mut value = document();
+    value["vms"][0]["config"]["vm"]["socks_listener"] = json!({"port":1080,"tcp":false,"udp":true});
+    parse(value.clone()).unwrap().validate(false).unwrap();
+    assert!(
+        error(value.clone(), |v| {
+            v["vms"][0]["config"]["egress_policy_alias"] = "unknown".into();
+        })
+        .contains("unknown egress policy")
+    );
+    value["vms"][0]["config"]
+        .as_object_mut()
+        .unwrap()
+        .remove("egress_policy_alias");
+    parse(value).unwrap().validate(false).unwrap();
 }
 
 #[test]
@@ -71,13 +122,10 @@ fn validation_covers_shapes_references_and_caps() {
             .contains("url needs a sha256")
     );
     assert!(error(d(), |v| v["assets"][0]["url"] = "https://x/y".into()).contains("filename"));
-    assert!(
-        error(d(), |v| {
-            v["assets"][0]["url"] = "https://x/y".into();
-            v["assets"][0]["filename"] = "a.tar".into();
-        })
-        .contains("url needs a sha256")
-    );
+    let mut floating = d();
+    floating["assets"][0]["url"] = "https://x/y".into();
+    floating["assets"][0]["filename"] = "a.tar".into();
+    parse(floating).unwrap().validate(false).unwrap();
     assert!(
         error(d(), |v| {
             v["assets"][0]["url"] = "https://x/y".into();
@@ -100,9 +148,20 @@ fn validation_covers_shapes_references_and_caps() {
         .contains("unknown kernel alias")
     );
     assert!(
-        error(d(), |v| v["egress"][0]["upstream_proxy"] =
-            "bad alias\n".into())
-        .contains("alias")
+        error(d(), |v| v["vms"][0]["config"]["userdata_alias"] =
+            "init".into())
+        .contains("unknown asset alias \"init\"")
+    );
+    let mut userdata = d();
+    userdata["vms"][0]["config"]["userdata_alias"] = "source".into();
+    parse(userdata).unwrap().validate(false).unwrap();
+    assert!(
+        error(
+            d(),
+            |v| v["egress"][0]["policy"]["http"]["rules"][0]["upstream"]["proxy"] =
+                "bad alias\n".into()
+        )
+        .contains("upstream proxy reference")
     );
     assert!(
         error(d(), |v| v["vms"][0]["config"]["vm"]["environment"] =
@@ -156,4 +215,38 @@ fn apply_requests_default_to_every_vm_and_reject_unknown_start_names() {
     let value = serde_json::to_value(&applied).unwrap();
     assert_eq!(value["vms"][0]["action"], "created");
     assert!(value["vms"][0].get("run").is_none());
+}
+
+#[test]
+fn pending_and_live_vm_results_serialize_only_their_fields() {
+    let mut pending = AppliedResource::new("agent", Some("id".into()), AppliedAction::Pending);
+    pending.fields = vec!["memory_mib".into()];
+    pending.reason = Some("Requires restart: memory_mib".into());
+    let value = serde_json::to_value(&pending).unwrap();
+    assert_eq!(value["action"], "pending");
+    assert_eq!(value["fields"], json!(["memory_mib"]));
+    assert_eq!(value["reason"], "Requires restart: memory_mib");
+    assert!(value.get("live").is_none());
+    let unchanged = serde_json::to_value(AppliedResource::new(
+        "agent",
+        Some("id".into()),
+        AppliedAction::Unchanged,
+    ))
+    .unwrap();
+    for key in ["fields", "live", "reason"] {
+        assert!(unchanged.get(key).is_none(), "{key}");
+    }
+    let old: AppliedResource =
+        serde_json::from_value(json!({"key":"agent", "id":"id", "action":"updated"})).unwrap();
+    assert!(old.fields.is_empty() && !old.live && old.reason.is_none());
+}
+
+#[test]
+fn a_pending_vm_without_fields_names_its_reason() {
+    let mut pending = AppliedResource::new("agent", Some("id".into()), AppliedAction::Pending);
+    pending.reason = Some("VM Stop is in progress".into());
+    assert_eq!(
+        pending.ensure_runnable().unwrap_err().to_string(),
+        "VM agent cannot take changes now (VM Stop is in progress); apply again once it settles"
+    );
 }

@@ -37,7 +37,7 @@ pub async fn job_runs(h: &Harness) -> Result<()> {
         .to_owned();
     let job = create(
         h,
-        json!({"name":"job-runner","kind":"job","rootfs":{"kind":"oci","image":"alpine:3.22","size_mib":1024},
+        json!({"name":"job-runner","kind":"job","rootfs":{"kind":"oci","image":"alpine:3.22","size_mib":1024,"connection":{"route":{"mode":"direct"}}},
             "network":{"network":network,"address":"192.0.2.2","mac":"02:00:00:00:00:02"}}),
     )
     .await?;
@@ -118,7 +118,7 @@ pub async fn job_runs(h: &Harness) -> Result<()> {
     );
     h.fill("run-userdata", "# run override").await?;
     h.element(By::Css(
-        "[role='dialog'] .shell-editor .shell-editor-paint .shell-comment",
+        "[role='dialog'] .syntax-editor .syntax-paint .tok-comment",
     ))
     .await?;
     h.screenshot("job-start-overrides-userdata").await?;

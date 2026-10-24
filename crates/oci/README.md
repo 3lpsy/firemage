@@ -1,11 +1,9 @@
 Native OCI image pulling and root filesystem preparation.
 
 - Uses `oci-spec` for OCI references and image documents, plus `tar`, `flate2`, and `zstd` for archive formats.
-- HTTPS pulls accept tags or SHA-256 pins and select the host's Linux architecture. Tags resolve once per import; manifest headers, explicit pins, blobs, and uncompressed layer digests are verified.
-- Basic and bearer credentials stay on the registry origin. An additional token endpoint must be explicitly trusted; Docker Hub's standard endpoint is recognized.
+- HTTPS pulls accept tags or SHA-256 pins and select the host's Linux architecture. A tag resolves once per import; manifests, configs, blobs and uncompressed layer digests are verified.
+- `Cache` is the host's shared blob store (`RegistryOptions::cache`; `None` keeps a private one in staging). A pull reuses a blob only after its own request confirms the root: a verified GET, or a HEAD that names the digest after the registry refused it without credentials. The same registry repository, CA and caller-supplied route scope must have served that blob. Runtime scopes include the owner, route revision and captured credentials. Cached layers are hashed before decompression.
+- Basic and bearer credentials stay on the registry origin. An additional token endpoint must be explicitly trusted; Docker Hub's standard endpoint is recognized. `RegistryOptions::routed_client` retains the authorized resource route across HEAD, manifest, configuration, layer, token and CDN requests. Its destination checks and credential lifetime apply throughout the pull, including cache reuse. Standalone callers can supply `http_client` and `public_only` instead.
 - Downloads and extraction have byte, entry, path, and time limits. Whiteouts apply before layer entries; filesystem operations remain confined to a private staging directory.
 - Imports preserve UID/GID, mode, mtime, user xattrs and file capabilities. Special nodes, sparse files, ACLs and unsupported xattrs fail explicitly.
-- `Image` owns cleanup. Call `has_file` for guest path inspection and `finalize` before constructing the disk image.
-
-Images without an entrypoint or command require an explicit workload argv override.
-The importer retains image defaults; the current override is supplied through the boot seed.
+- `Image` owns cleanup. Call `has_file` for guest path inspection and `finalize` before constructing the disk image. Images without a command need an explicit workload argv override, supplied at boot.

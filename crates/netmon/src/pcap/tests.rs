@@ -88,6 +88,26 @@ fn snaplen_truncates_records_and_full_payload_keeps_them() {
 }
 
 #[test]
+fn full_payload_keeps_frames_beyond_the_default_read_buffer() {
+    use crate::limits::{PCAP_SNAPLEN_FULL, READ_BUFFER, read_buffer};
+    assert_eq!(read_buffer(false), READ_BUFFER);
+    assert_eq!(read_buffer(true), PCAP_SNAPLEN_FULL as usize);
+    let dir = tempfile::tempdir().unwrap();
+    let full = PcapConfig {
+        path: dir.path().join("gso.pcap"),
+        max_bytes: 1 << 20,
+        full_payload: true,
+    };
+    let mut ring = Ring::open(&full).unwrap();
+    let frame = vec![7u8; 60_000];
+    ring.write(5, &frame[..read_buffer(true).min(frame.len())], 60_000)
+        .unwrap();
+    drop(ring);
+    let (_, records) = parse_pcap(&fs::read(&full.path).unwrap());
+    assert_eq!(records, vec![(60_000, 60_000)]);
+}
+
+#[test]
 fn merged_stream_is_one_pcap_with_both_halves() {
     let dir = tempfile::tempdir().unwrap();
     let config = config(dir.path(), 1_000, false);
@@ -134,8 +154,144 @@ fn merge_without_previous_half_and_without_active_file() {
         .read_to_end(&mut merged)
         .unwrap();
     assert_eq!(parse_pcap(&merged).1, vec![(50, 50)]);
-    // Reopening keeps the old active file as the previous half.
+    // Reopening resumes the active half without rotating it.
     let ring = Ring::open(&config).unwrap();
     assert_eq!(ring.bytes(), on_disk_bytes(&config.path));
-    assert!(previous_path(&config.path).exists());
+    assert!(!previous_path(&config.path).exists());
+}
+
+#[test]
+fn repeated_capture_toggles_keep_both_halves_until_capacity_requires_rotation() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = config(dir.path(), 1_000, false);
+    {
+        let mut ring = Ring::open(&config).unwrap();
+        for i in 0..5 {
+            ring.write(i, &[i as u8; 100], 100).unwrap();
+        }
+    }
+    let previous = fs::read(previous_path(&config.path)).unwrap();
+    for i in 5..8 {
+        let mut ring = Ring::open(&config).unwrap();
+        ring.write(i, &[i as u8; 100], 100).unwrap();
+        drop(ring);
+        assert_eq!(fs::read(previous_path(&config.path)).unwrap(), previous);
+    }
+    let mut merged = Vec::new();
+    MergedPcap::open(&config.path)
+        .unwrap()
+        .read_to_end(&mut merged)
+        .unwrap();
+    assert_eq!(parse_pcap(&merged).1.len(), 8);
+    let mut ring = Ring::open(&config).unwrap();
+    ring.write(8, &[8; 100], 100).unwrap();
+    drop(ring);
+    assert_eq!(
+        parse_pcap(&fs::read(previous_path(&config.path)).unwrap())
+            .1
+            .len(),
+        4
+    );
+    assert_eq!(parse_pcap(&fs::read(&config.path).unwrap()).1.len(), 1);
+}
+
+#[test]
+fn invalid_active_history_is_preserved_on_failed_resume() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = config(dir.path(), 1_000, false);
+    let previous = global_header(128).to_vec();
+    fs::write(previous_path(&config.path), &previous).unwrap();
+    let mut prefix = global_header(128).to_vec();
+    super::writer::write_record(&mut prefix, 0, 128, &[1; 10], 10).unwrap();
+    let mut invalid_timestamp = super::record_header(1, 10, 10);
+    invalid_timestamp[4..8].copy_from_slice(&1_000_000u32.to_le_bytes());
+    for active in [
+        vec![],
+        global_header(128)[..12].to_vec(),
+        global_header(65_535).to_vec(),
+        [prefix.as_slice(), &super::record_header(1, 129, 129)].concat(),
+        [prefix.as_slice(), &super::record_header(1, 10, 9)].concat(),
+        [prefix.as_slice(), &invalid_timestamp].concat(),
+    ] {
+        fs::write(&config.path, &active).unwrap();
+        assert_eq!(
+            Ring::open(&config).err().unwrap().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        assert_eq!(fs::read(&config.path).unwrap(), active);
+        assert_eq!(fs::read(previous_path(&config.path)).unwrap(), previous);
+    }
+}
+
+#[test]
+fn interrupted_record_header_and_payload_keep_the_complete_prefix_in_both_modes() {
+    for full in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let config = config(dir.path(), 1 << 20, full);
+        let snaplen = if full { 65_535 } else { 128 };
+        let mut prefix = global_header(snaplen).to_vec();
+        super::writer::write_record(&mut prefix, 1, snaplen, &[1; 32], 32).unwrap();
+        fs::write(previous_path(&config.path), &prefix).unwrap();
+        let header = super::record_header(2, 10, 10);
+        for tail in [header[..8].to_vec(), [header.as_slice(), &[2; 3]].concat()] {
+            fs::write(&config.path, [prefix.as_slice(), &tail].concat()).unwrap();
+            let mut ring = Ring::open(&config).unwrap();
+            assert_eq!(ring.bytes(), (prefix.len() * 2) as u64);
+            assert_eq!(fs::read(&config.path).unwrap(), prefix);
+            assert_eq!(fs::read(previous_path(&config.path)).unwrap(), prefix);
+            ring.write(3, &[3; 64], 64).unwrap();
+            ring.flush().unwrap();
+            assert_eq!(
+                parse_pcap(&fs::read(&config.path).unwrap()).1,
+                vec![(32, 32), (64, 64)]
+            );
+            assert_eq!(ring.bytes(), on_disk_bytes(&config.path));
+        }
+    }
+}
+
+#[test]
+fn crash_between_record_header_and_payload_recovers_complete_history() {
+    use std::os::unix::process::ExitStatusExt;
+    let dir = tempfile::tempdir().unwrap();
+    let config = config(dir.path(), 1 << 20, true);
+    let previous = global_header(65_535).to_vec();
+    fs::write(previous_path(&config.path), &previous).unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "pcap::tests::crash_writer", "--nocapture"])
+        .env("FIREMAGE_PCAP_CRASH_PATH", dir.path())
+        .status()
+        .unwrap();
+    assert_eq!(status.signal(), Some(libc::SIGKILL));
+    let interrupted = fs::read(&config.path).unwrap();
+    let complete = GLOBAL_HEADER_LEN + RECORD_HEADER_LEN + 65_500;
+    assert_eq!(interrupted.len(), complete + RECORD_HEADER_LEN);
+    assert_eq!(
+        &interrupted[complete..],
+        &super::record_header(2, 100, 100),
+        "the second payload never left the killed process's buffer"
+    );
+    let mut recovered = Ring::open(&config).unwrap();
+    assert_eq!(recovered.bytes(), (complete + previous.len()) as u64);
+    assert_eq!(fs::read(&config.path).unwrap(), interrupted[..complete]);
+    assert_eq!(fs::read(previous_path(&config.path)).unwrap(), previous);
+    recovered.write(3, &[3; 100], 100).unwrap();
+    recovered.flush().unwrap();
+    assert_eq!(
+        parse_pcap(&fs::read(&config.path).unwrap()).1,
+        vec![(65_500, 65_500), (100, 100)]
+    );
+}
+
+#[test]
+fn crash_writer() {
+    let Some(path) = std::env::var_os("FIREMAGE_PCAP_CRASH_PATH") else {
+        return;
+    };
+    let mut ring = Ring::open(&config(Path::new(&path), 1 << 20, true)).unwrap();
+    // The second header fills the buffer; its payload flushes that buffer, then stays buffered.
+    ring.write(1, &[1; 65_500], 65_500).unwrap();
+    ring.write(2, &[2; 100], 100).unwrap();
+    unsafe { libc::raise(libc::SIGKILL) };
+    unreachable!("SIGKILL returned");
 }

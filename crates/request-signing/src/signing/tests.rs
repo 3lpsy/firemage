@@ -1,4 +1,5 @@
 use super::*;
+use crate::written_headers;
 use crate::{SigningConfig, ValueSource};
 use std::collections::BTreeMap;
 struct Secrets;
@@ -18,6 +19,40 @@ fn rfc4231_hmac_sha256_vector() {
         hex::encode(super::apply::hmac(&[0x0b; 20], b"Hi There")),
         "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
     );
+}
+
+#[tokio::test]
+async fn hmac_verifies_the_exact_http_target() {
+    use sha2::{Digest, Sha256};
+    let signing = SigningConfig::HmacSha256 {
+        key: ValueSource::Secret {
+            secret: "key".into(),
+            prefix: String::new(),
+        },
+        header: "x-signature".into(),
+        prefix: String::new(),
+    };
+    for target in ["/allowed?name=O'Reilly", "/allowed?name=O%27Reilly", "/?"] {
+        let mut headers = http::HeaderMap::new();
+        apply(
+            &Secrets,
+            &BTreeMap::new(),
+            Some(&signing),
+            "GET",
+            &format!("https://example.com{target}"),
+            &mut headers,
+            b"",
+        )
+        .await
+        .unwrap();
+        let timestamp = headers["x-firemage-date"].to_str().unwrap();
+        let message = format!(
+            "GET\n{target}\n{timestamp}\n{}",
+            hex::encode(Sha256::digest(b""))
+        );
+        let expected = hex::encode(super::apply::hmac(b"test-key", message.as_bytes()));
+        assert_eq!(headers["x-signature"].to_str().unwrap(), expected);
+    }
 }
 #[tokio::test]
 async fn injection_replaces_headers_and_masks_secret_errors() {

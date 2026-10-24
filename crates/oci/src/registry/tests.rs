@@ -1,4 +1,10 @@
 mod auth;
+mod cache;
+mod fake;
 mod fixtures;
+mod images;
 mod manifests;
+mod redirects;
+mod routed;
+mod routed_fixture;
 mod tags;

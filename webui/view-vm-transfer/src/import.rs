@@ -1,17 +1,20 @@
 use dioxus::prelude::*;
 use firemage_webui_component_controls::*;
-use firemage_webui_provider_api::{request, text};
+use firemage_webui_provider_api::{request, request_if_match, text};
 use firemage_webui_provider_auth::use_auth;
 use serde_json::{Value, json};
 
 #[component]
 pub fn ImportVm(
     #[props(default)] existing_id: String,
+    #[props(default)] revision: String,
     onclose: EventHandler<()>,
     onsaved: EventHandler<String>,
 ) -> Element {
     let auth = use_auth();
+    let revision = use_signal(|| revision);
     let mut source = use_signal(String::new);
+    let pagination = use_pagination(source());
     let mut name = use_signal(String::new);
     let mut error = use_signal(String::new);
     let mut busy = use_signal(|| false);
@@ -47,7 +50,7 @@ pub fn ImportVm(
                         } }
                     }
                     label { class: "field", r#for: "vm-import-name", span { "VM name override (optional)" }
-                        input { id: "vm-import-name", value: name(), maxlength: 64, disabled: busy(), placeholder: "Use the name from the config", oninput: move |event| { name.set(event.value()); preview.set(None); } }
+                        input { id: "vm-import-name", value: name(), maxlength: 63, disabled: busy(), placeholder: "Use the name from the config", oninput: move |event| { name.set(event.value()); preview.set(None); } }
                     }
                     label { class: "field", r#for: "vm-import-toml", span { "Configuration TOML" }
                         textarea { id: "vm-import-toml", rows: 14, value: source(), disabled: busy(), oninput: move |event| { source.set(event.value()); preview.set(None); } }
@@ -56,10 +59,11 @@ pub fn ImportVm(
                     if let Some(value) = preview() {
                         h3 { "Resolved references" }
                         table { thead { tr { th { "Type" } th { "Alias / name" } } }
-                            tbody { for item in value["references"].as_array().into_iter().flatten() { tr { td { "{text(item, \"kind\")}" } td { "{text(item, \"alias\")}" } } } }
+                            tbody { for item in pagination.slice(value["references"].as_array().map_or(&[][..], Vec::as_slice)) { tr { td { "{text(item, \"kind\")}" } td { "{text(item, \"alias\")}" } } } }
                         }
+                        Pager { pagination, total: value["references"].as_array().map_or(0, Vec::len), label: "Import reference pages" }
                         p { "VM: {text(&value, \"name\")}" }
-                        if value["address"].is_string() { p { class: "small", "Guest IP: {text(&value, \"address\")}" } }
+                        if value["address"].is_string() { p { class: "small vm-guest-address", "Guest addresses: {text(&value, \"address\")}" } }
                         p { class: "small muted", if existing { "The existing VM definition will be updated. Existing disk replacement is not allowed." } else { "Import saves the definition without starting it. New IP and MAC addresses are suggested from the selected network." } }
                     }
                 }
@@ -75,7 +79,7 @@ pub fn ImportVm(
                         let path = import_path.clone();
                         let body = json!({"toml":source(),"name":if name().is_empty() {None} else {Some(name())}});
                         busy.set(true); error.set(String::new());
-                        spawn(async move { match request(if existing {"PUT"} else {"POST"}, &path, Some(body), &auth.csrf()).await { Ok(value) => onsaved.call(text(&value,"id")), Err(message) => {error.set(message); preview.set(None);} } busy.set(false); });
+                        spawn(async move { match request_if_match(if existing {"PUT"} else {"POST"}, &path, Some(body), &auth.csrf(), Some(&revision())).await { Ok(value) => onsaved.call(text(&value,"id")), Err(message) => {error.set(message); preview.set(None);} } busy.set(false); });
                     }, if existing { "Import config" } else { "Import VM" } }
                 }
             }

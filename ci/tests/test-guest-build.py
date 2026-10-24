@@ -77,6 +77,7 @@ class GuestTests(unittest.TestCase):
             (work / 'crates/guest').mkdir(parents=True)
             (work / 'crates/guest/Cargo.toml').touch()
             shutil.copy(ROOT / 'ci/build/cargo.sh', work / 'ci/build/cargo.sh')
+            shutil.copy(ROOT / 'ci/build/cargo-paths.py', work / 'ci/build/cargo-paths.py')
             (work / 'ci/build/guest.sh').write_text('echo "guest" >> "$CALL_LOG"\necho /static/guest\n')
             cargo = work / 'cargo'
             cargo.write_text('#!/usr/bin/env python3\nimport json, os, sys\n'
@@ -91,6 +92,8 @@ class GuestTests(unittest.TestCase):
             cases = [(['check', '--workspace'], True),
                      (['nextest', 'run', '-p', 'firemage-guest', '-p', 'firemage-runtime'], True),
                      (['test', '-p', 'firemage-guest'], False),
+                     (['test', '-p', 'firemage-tests-infra'], False),
+                     (['nextest', 'run', '-p', 'firemage-webui-e2e'], False),
                      (['check', '--workspace', '-p', 'firemage-guest'], True),
                      (['check', '--target', 'wasm32-unknown-unknown'], False),
                      (['install', 'cargo-nextest'], False)]

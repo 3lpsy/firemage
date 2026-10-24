@@ -43,6 +43,7 @@ impl MockProvider {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let (ca_cert, cert, key) = super::tls::certificates(directory)?;
         let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        listener.set_nonblocking(true)?;
         let issuer = format!("https://{}", listener.local_addr()?);
         let last_callback = Arc::new(Mutex::new(None));
         let state = ProviderState {
@@ -65,11 +66,9 @@ impl MockProvider {
             .route("/token", post(super::routes::token))
             .with_state(state);
         let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key).await?;
+        let server = axum_server::from_tcp_rustls(listener, tls)?;
         let task = tokio::spawn(async move {
-            if let Err(error) = axum_server::from_tcp_rustls(listener, tls)
-                .serve(app.into_make_service())
-                .await
-            {
+            if let Err(error) = server.serve(app.into_make_service()).await {
                 eprintln!("OIDC fixture server: {error}");
             }
         });

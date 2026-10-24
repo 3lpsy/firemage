@@ -10,11 +10,24 @@ pub async fn extract(
     output: &Path,
     isolation: ExtractionIsolation,
 ) -> anyhow::Result<()> {
+    let bytes = extract_bytes(disk, guest_path, isolation).await?;
+    let mut file = tokio::fs::File::create(output).await?;
+    file.write_all(&bytes).await?;
+    file.flush().await?;
+    Ok(())
+}
+
+/// Returns bounded guest bytes without creating a host output file.
+pub async fn extract_bytes(
+    disk: &Path,
+    guest_path: &str,
+    isolation: ExtractionIsolation,
+) -> anyhow::Result<Vec<u8>> {
     ensure_guest_path(guest_path)?;
     let mut sandbox = crate::extract_sandbox::command(disk, guest_path, isolation)
         .await
         .with_context(|| prerequisites(isolation))?;
-    extract_with(&mut sandbox.command, guest_path, output).await
+    extract_with(&mut sandbox.command, guest_path).await
 }
 
 /// What a failed setup means: the sandboxed levels need host tools, `none` only the disk.
@@ -26,12 +39,8 @@ pub(crate) fn prerequisites(isolation: ExtractionIsolation) -> &'static str {
     }
 }
 
-/// One `cat` of `guest_path`, bounded like every other guest read, written to `output`.
-async fn extract_with(
-    command: &mut Command,
-    guest_path: &str,
-    output: &Path,
-) -> anyhow::Result<()> {
+/// One `cat` of `guest_path`, bounded like every other guest read.
+async fn extract_with(command: &mut Command, guest_path: &str) -> anyhow::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     crate::guest_files::run_reader(
         command,
@@ -41,8 +50,9 @@ async fn extract_with(
     )
     .await
     .with_context(|| format!("reading /{guest_path}"))?;
-    let mut file = tokio::fs::File::create(output).await?;
-    file.write_all(&bytes).await?;
-    file.flush().await?;
-    Ok(())
+    Ok(bytes)
 }
+
+#[cfg(test)]
+#[path = "tests/extract_tests.rs"]
+mod tests;

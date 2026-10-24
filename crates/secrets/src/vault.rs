@@ -10,14 +10,18 @@ use zeroize::Zeroizing;
 
 #[derive(Clone)]
 pub struct Vault {
-    db: DatabaseConnection,
+    pub(crate) db: DatabaseConnection,
     key: Arc<Zeroizing<[u8; 32]>>,
+    pub(crate) remote: Arc<crate::RemoteState>,
+    pub(crate) direct_owner: bool,
 }
 impl Vault {
     pub async fn new(db: DatabaseConnection, data_dir: &Path) -> anyhow::Result<Self> {
         Ok(Self {
             db,
             key: Arc::new(crate::key::load(data_dir)?),
+            remote: Arc::new(crate::RemoteState::default()),
+            direct_owner: false,
         })
     }
     pub async fn put(
@@ -26,11 +30,27 @@ impl Vault {
         name: &str,
         value: &str,
     ) -> anyhow::Result<SecretMetadata> {
+        self.put_if_revision(owner, name, value, None).await
+    }
+    pub async fn put_if_revision(
+        &self,
+        owner: &str,
+        name: &str,
+        value: &str,
+        revision: Option<u64>,
+    ) -> anyhow::Result<SecretMetadata> {
         firemage_wire::ensure_name(name)?;
-        anyhow::ensure!(
-            !value.is_empty() && value.len() <= 65536 && !value.contains('\0'),
-            "secret must contain 1-65536 bytes without NUL"
-        );
+        firemage_wire::ensure_secret_value(value)?;
+        // New secrets follow the 0.23 name rule; one stored under an older name can be rotated.
+        if !firemage_wire::is_alias(name) {
+            match firemage_queries::secret(&self.db, owner, name).await {
+                Ok(_) => {}
+                Err(error) if error.is::<firemage_queries::NotFound>() => {
+                    firemage_wire::ensure_alias("secret name", name)?;
+                }
+                Err(error) => return Err(error),
+            }
+        }
         let mut nonce = [0u8; 24];
         rand::rngs::OsRng.fill_bytes(&mut nonce);
         let aad = format!("firemage-secret-v1\0{owner}\0{name}");
@@ -45,29 +65,34 @@ impl Vault {
             )
             .map_err(|_| anyhow::anyhow!("secret encryption failed"))?;
         let encoded = format!("v1:{}:{}", hex::encode(nonce), hex::encode(ciphertext));
-        let updated_at = firemage_queries::put_secret(&self.db, owner, name, encoded).await?;
-        Ok(SecretMetadata {
-            name: name.into(),
-            updated_at,
-        })
+        metadata(
+            firemage_queries::put_secret_if_revision(&self.db, owner, name, encoded, revision)
+                .await?,
+        )
     }
     pub async fn list(&self, owner: &str) -> anyhow::Result<Vec<SecretMetadata>> {
-        Ok(firemage_queries::secrets(&self.db, owner)
-            .await?
-            .into_iter()
-            .map(|row| SecretMetadata {
-                name: row.name,
-                updated_at: row.updated_at,
+        let rows = firemage_queries::secrets(&self.db, owner).await?;
+        let checks = self.remote.checks.lock().await;
+        rows.into_iter()
+            .map(|row| {
+                let saved = checks
+                    .get(&(owner.to_owned(), row.name.clone()))
+                    .filter(|check| check.0 == row.revision && check.1 == row.incarnation);
+                let mut metadata = metadata(row)?;
+                if let Some((_, _, check)) = saved {
+                    metadata.check = check.clone();
+                }
+                Ok(metadata)
             })
-            .collect())
+            .collect()
     }
     pub async fn delete(&self, owner: &str, name: &str) -> anyhow::Result<bool> {
         firemage_wire::ensure_name(name)?;
         firemage_queries::delete_secret(&self.db, owner, name).await
     }
-    pub async fn resolve(&self, owner: &str, name: &str) -> anyhow::Result<String> {
-        firemage_wire::ensure_name(name)?;
-        let row = firemage_queries::secret(&self.db, owner, name).await?;
+    pub(crate) fn decrypt(&self, row: &firemage_orm::secrets::Model) -> anyhow::Result<String> {
+        let owner = &row.owner_id;
+        let name = &row.name;
         let fail = || anyhow::anyhow!("secret decryption failed");
         let parts: Vec<_> = row.ciphertext.split(':').collect();
         anyhow::ensure!(
@@ -90,9 +115,33 @@ impl Vault {
             .map_err(|_| fail())?;
         String::from_utf8(plain).map_err(|_| fail())
     }
-    fn cipher(&self) -> XChaCha20Poly1305 {
+    pub(crate) fn cipher(&self) -> XChaCha20Poly1305 {
         XChaCha20Poly1305::new_from_slice(self.key.as_ref().as_ref()).expect("32-byte key")
     }
+    pub fn with_transport(self, transport: Arc<dyn crate::VaultTransport>) -> Self {
+        self.with_remote(transport, Vec::new())
+    }
+
+    /// The host's DNS grants, matched per request against the owner and proxy rows.
+    pub fn with_remote(
+        mut self,
+        transport: Arc<dyn crate::VaultTransport>,
+        dns_delegations: Vec<firemage_wire::OutboundDnsDelegation>,
+    ) -> Self {
+        self.remote = Arc::new(crate::RemoteState {
+            transport: Some(transport),
+            dns_delegations,
+            ..Default::default()
+        });
+        self
+    }
+
+    /// Enable only while the caller retains the exclusive local engine lock.
+    pub fn with_direct_owner(mut self) -> Self {
+        self.direct_owner = true;
+        self
+    }
+
     pub fn scoped(&self, owner: String) -> ScopedSecrets {
         ScopedSecrets {
             vault: self.clone(),
@@ -100,13 +149,47 @@ impl Vault {
         }
     }
 }
+#[derive(Clone)]
 pub struct ScopedSecrets {
     vault: Vault,
     owner: String,
 }
 #[async_trait::async_trait]
 impl firemage_request_signing::SecretResolver for ScopedSecrets {
+    fn owned_resolver(&self) -> Option<Arc<dyn firemage_request_signing::SecretResolver>> {
+        Some(Arc::new(self.clone()))
+    }
     async fn resolve(&self, name: &str) -> anyhow::Result<String> {
         self.vault.resolve(&self.owner, name).await
     }
+    async fn resolve_batch(
+        &self,
+        names: &[String],
+    ) -> anyhow::Result<firemage_request_signing::ResolvedSecrets> {
+        self.vault.resolve_batch(&self.owner, names).await
+    }
+    async fn ensure_current(
+        &self,
+        stamp: &firemage_request_signing::ResolutionStamp,
+    ) -> anyhow::Result<()> {
+        self.vault.ensure_current(&self.owner, stamp).await
+    }
+}
+
+pub(crate) fn metadata(row: firemage_orm::secrets::Model) -> anyhow::Result<SecretMetadata> {
+    Ok(SecretMetadata {
+        name: row.name,
+        updated_at: row.updated_at,
+        revision: u64::try_from(row.revision)?,
+        check: firemage_wire::SecretCheck {
+            status: firemage_wire::SecretCheckStatus::Configured,
+            ..Default::default()
+        },
+        source: row
+            .source
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?
+            .unwrap_or_default(),
+    })
 }

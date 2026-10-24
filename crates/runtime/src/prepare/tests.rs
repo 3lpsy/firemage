@@ -41,13 +41,15 @@ async fn launch_plan_resolves_calls_and_commands_without_creating_files() {
     for (mode, expect_program) in [("trusted", "/opt/firecracker"), ("jailed", "/opt/jailer")] {
         let mut spec: VmSpec = serde_json::from_value(spec.clone()).unwrap();
         spec.security.mode = serde_json::from_value(json!(mode)).unwrap();
-        spec.network.as_mut().unwrap().address = if mode == "jailed" {
-            "10.80.0.3"
-        } else {
-            "10.80.0.2"
-        }
-        .parse()
-        .unwrap();
+        spec.network.as_mut().unwrap().address = Some(
+            if mode == "jailed" {
+                "10.80.0.3"
+            } else {
+                "10.80.0.2"
+            }
+            .parse()
+            .unwrap(),
+        );
         let row = firemage_queries::insert_vm(
             &db,
             &user.id,
@@ -76,7 +78,7 @@ async fn launch_plan_resolves_calls_and_commands_without_creating_files() {
         );
         assert!(plan.calls.iter().all(|call| call.method == "PUT"));
         let boot = &plan.calls[1].body;
-        assert_eq!(boot["boot_args"], "console=ttyS0 firemage.seed=1 init=/firemage-init ip=10.80.0.2::10.80.0.1:255.255.255.0::eth0:off".replace("10.80.0.2", &spec.network.as_ref().unwrap().address.to_string()));
+        assert_eq!(boot["boot_args"], "console=ttyS0 firemage.seed=1 init=/firemage-init ip=10.80.0.2::10.80.0.1:255.255.255.0::eth0:off".replace("10.80.0.2", &spec.network.as_ref().unwrap().address.unwrap().to_string()));
         let tap = firemage_network::identifiers(&row.id).unwrap().0;
         assert_eq!(plan.calls[6].body["host_dev_name"], tap);
         assert_eq!(plan.calls[4].body["is_read_only"], true);
@@ -87,6 +89,10 @@ async fn launch_plan_resolves_calls_and_commands_without_creating_files() {
                 .collect::<Vec<_>>(),
             [
                 "firemage/firemage-guest",
+                "firemage/terminal.json",
+                "firemage/control.json",
+                "firemage/mount-workload.sh",
+                "firemage/control-required",
                 "firemage/workload.sh",
                 "firemage/network.sh"
             ]
@@ -166,4 +172,150 @@ async fn external_socket_plans_have_no_command_and_prepare_applies_the_same_call
             .map(|c| c.path.as_str())
             .collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn reclaim_adds_only_a_zero_inflation_reporting_device() {
+    let mut spec: VmSpec = serde_json::from_value(json!({"name":"vm"})).unwrap();
+    let inputs = super::PrepareInputs {
+        kernel: "/kernel".into(),
+        rootfs: "/rootfs".into(),
+        initrd: None,
+        seed: None,
+        drives: Vec::new(),
+        vsock: None,
+        network: None,
+    };
+    let default_calls = super::firecracker_calls(&spec, &inputs);
+    assert!(!default_calls.iter().any(|call| call.path == "/balloon"));
+    spec.memory_management.reclaim = true;
+    let calls = super::firecracker_calls(&spec, &inputs);
+    assert_eq!(calls.len(), default_calls.len() + 1);
+    assert_eq!(calls[0].body, default_calls[0].body);
+    assert_eq!(calls[1].path, "/balloon");
+    assert_eq!(
+        calls[1].body,
+        json!({"amount_mib":0,"deflate_on_oom":true,
+        "stats_polling_interval_s":0,"free_page_reporting":true,"free_page_hinting":false})
+    );
+}
+
+#[tokio::test]
+async fn launch_plan_keeps_install_policy_per_attachment_of_the_same_asset() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = firemage_queries::connect("sqlite::memory:").await.unwrap();
+    let user = firemage_queries::add_user(&db, "operator".into(), None, true, None)
+        .await
+        .unwrap();
+    let mut runtime = runtime(dir.path(), db);
+    runtime.config.asset_dir = Some(dir.path().join("assets"));
+    let asset = runtime
+        .upload_file_asset(
+            &user.id,
+            firemage_wire::FileAssetUpload {
+                alias: "shared".into(),
+                filename: "config.txt".into(),
+            },
+            b"configuration".to_vec(),
+        )
+        .await
+        .unwrap();
+    let vm = runtime
+        .define(
+            &user.id,
+            serde_json::from_value(json!({
+                "name": "mixed-installs", "security": {"mode": "trusted"},
+                "attachments": [
+                    {"asset_id": asset.id, "destination": "/workspace/once", "install": "once"},
+                    {"asset_id": asset.id, "destination": "/workspace/every-start"}
+                ]
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let plan = runtime.launch_plan(&user.id, &vm.id).await.unwrap();
+    let files = runtime.seed_files(&user.id, &vm.spec).await.unwrap();
+    for (index, destination) in [None, Some("/workspace/every-start")]
+        .into_iter()
+        .enumerate()
+    {
+        let path = format!("firemage/attachments/{index}-{}", asset.id);
+        let planned = plan.seed.iter().find(|entry| entry.path == path).unwrap();
+        let actual = files.iter().find(|entry| entry.path == path).unwrap();
+        assert_eq!(planned.destination.as_deref(), destination);
+        assert_eq!(planned.destination, actual.destination);
+    }
+    assert!(
+        plan.seed
+            .iter()
+            .any(|entry| entry.path == "firemage/assets.json")
+    );
+}
+
+#[tokio::test]
+async fn direct_boot_files_inject_only_the_copy_helper_and_match_launch_preview() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = firemage_queries::connect("sqlite::memory:").await.unwrap();
+    let owner = firemage_queries::add_user(&db, "boot-copy-owner".into(), None, true, None)
+        .await
+        .unwrap()
+        .id;
+    let runtime = runtime(directory.path(), db.clone());
+    runtime
+        .secrets()
+        .await
+        .unwrap()
+        .put(&owner, "config", "secret-data")
+        .await
+        .unwrap();
+    for managed in [false, true] {
+        for secret in [false, true] {
+            let mut spec: VmSpec = serde_json::from_value(json!({"name":"copy-helper"})).unwrap();
+            spec.name = format!("copy-helper-{managed}-{secret}");
+            if secret {
+                spec.secret_attachments = serde_json::from_value(
+                    json!([{"secret":"config", "destination":"/workspace/config"}]),
+                )
+                .unwrap();
+            } else {
+                spec.files = serde_json::from_value(json!([{"path":"config", "content":"inline-data", "destination":"/workspace/config"}])).unwrap();
+            }
+            if managed {
+                spec.rootfs = Some(serde_json::from_value(json!({"kind":"oci", "image":"example/app:1", "connection":{"route":{"mode":"direct"},"dns":"server"}})).unwrap());
+            }
+            let row = firemage_queries::insert_vm(
+                &db,
+                &owner,
+                &spec.name,
+                serde_json::to_string(&spec).unwrap(),
+                directory
+                    .path()
+                    .join(format!("{managed}-{secret}.sock"))
+                    .to_string_lossy()
+                    .into(),
+            )
+            .await
+            .unwrap();
+            let files = runtime.seed_files(&owner, &spec).await.unwrap();
+            let plan = runtime.launch_plan(&owner, &row.id).await.unwrap();
+            for path in ["firemage/firemage-guest", "firemage/control.json"] {
+                let expected = managed && path.ends_with("firemage-guest");
+                assert_eq!(files.iter().any(|file| file.path == path), expected);
+                assert_eq!(plan.seed.iter().any(|entry| entry.path == path), expected);
+            }
+            assert!(
+                plan.seed
+                    .iter()
+                    .any(|entry| entry.path == firemage_asset_install::FILE_MANIFEST_PATH)
+            );
+            assert!(
+                files
+                    .iter()
+                    .any(|file| file.destination.as_deref() == Some("/workspace/config"))
+            );
+            let json = serde_json::to_string(&plan).unwrap();
+            assert!(!json.contains("secret-data") && !json.contains("inline-data"));
+        }
+    }
 }

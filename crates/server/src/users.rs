@@ -43,15 +43,13 @@ pub async fn create(
         .as_deref()
         .map(|subject| issuer(&app, subject))
         .transpose()?;
-    let hash = tokio::task::spawn_blocking(move || {
-        input
-            .password
-            .as_deref()
-            .map(firemage_auth::hash_password)
-            .transpose()
-    })
-    .await
-    .map_err(anyhow::Error::from)??;
+    let hash = match input.password {
+        Some(password) => Some(
+            crate::login::password_work(&app, move || firemage_auth::hash_password(&password))
+                .await?,
+        ),
+        None => None,
+    };
     let user = firemage_queries::add_user_with_issuer(
         &app.runtime.db,
         input.username,
@@ -82,36 +80,49 @@ pub async fn update(
 ) -> Result<Json<User>> {
     identity.ensure_admin()?;
     firemage_wire::ensure_name(&input.username)?;
-    let _guard = app.runtime.lock("users").await;
-    let mut user = firemage_queries::user(&app.runtime.db, &id).await?;
-    user.username = input.username;
-    user.admin = input.admin;
-    user.disabled = input.disabled;
-    if let Some(password) = input.password {
-        user.password_hash = Some(
-            tokio::task::spawn_blocking(move || firemage_auth::hash_password(&password))
-                .await
-                .map_err(anyhow::Error::from)??,
+    let password_hash = match input.password {
+        Some(password) => Some(
+            crate::login::password_work(&app, move || firemage_auth::hash_password(&password))
+                .await?,
+        ),
+        None => None,
+    };
+    // A started mutation finishes its credential drain even if the client disconnects.
+    let user = firemage_runtime::spawn_operation(async move {
+        let _guard = app.runtime.lock("users").await;
+        let mut user = firemage_queries::user(&app.runtime.db, &id).await?;
+        user.username = input.username;
+        user.admin = input.admin;
+        user.disabled = input.disabled;
+        if let Some(hash) = password_hash {
+            user.password_hash = Some(hash);
+        }
+        crate::ensure!(
+            !input.clear_oidc || input.oidc_subject.is_none(),
+            "choose an OIDC subject or clear the binding"
         );
-    }
-    crate::ensure!(
-        !input.clear_oidc || input.oidc_subject.is_none(),
-        "choose an OIDC subject or clear the binding"
-    );
-    if input.clear_oidc {
-        user.oidc_subject = None;
-        user.oidc_issuer = None;
-    }
-    if let Some(subject) = input.oidc_subject {
-        user.oidc_issuer = Some(issuer(&app, &subject)?);
-        user.oidc_subject = Some(subject);
-    }
-    crate::ensure!(
-        user.password_hash.is_some() || user.oidc_subject.is_some(),
-        "user needs a password or OIDC binding"
-    );
-    let user = firemage_queries::update_user(&app.runtime.db, user).await?;
-    app.record(&identity, "user.update", &id).await?;
+        if input.clear_oidc {
+            user.oidc_subject = None;
+            user.oidc_issuer = None;
+        }
+        if let Some(subject) = input.oidc_subject {
+            user.oidc_issuer = Some(issuer(&app, &subject)?);
+            user.oidc_subject = Some(subject);
+        }
+        crate::ensure!(
+            user.password_hash.is_some() || user.oidc_subject.is_some(),
+            "user needs a password or OIDC binding"
+        );
+        let _credentials = app.runtime.lock("managed-identities").await;
+        let user = firemage_queries::update_user(&app.runtime.db, user).await?;
+        if user.disabled {
+            app.runtime.fence_owner_credentials(&id).await?;
+        }
+        app.record(&identity, "user.update", &id).await?;
+        Ok::<_, anyhow::Error>(user)
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
     Ok(Json(view(user)))
 }
 pub async fn delete(
@@ -121,7 +132,15 @@ pub async fn delete(
 ) -> Result<StatusCode> {
     identity.ensure_admin()?;
     let _guard = app.runtime.lock("users").await;
-    firemage_queries::remove_user(&app.runtime.db, &id).await?;
-    app.record(&identity, "user.delete", &id).await?;
+    firemage_runtime::spawn_operation(async move {
+        let _users = _guard;
+        let _credentials = app.runtime.lock("managed-identities").await;
+        firemage_queries::remove_user(&app.runtime.db, &id).await?;
+        app.runtime.fence_owner_credentials(&id).await?;
+        app.record(&identity, "user.delete", &id).await?;
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
     Ok(StatusCode::NO_CONTENT)
 }

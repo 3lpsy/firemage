@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 #[component]
 pub fn StorageEditor(
     spec: Value,
+    owner: String,
     onclose: EventHandler<()>,
     onapply: EventHandler<Value>,
 ) -> Element {
@@ -16,7 +17,8 @@ pub fn StorageEditor(
         Modal { title: "Configure initrd and additional drives", onclose,
             form { class: "modal-form", onsubmit: move |event| {
                 event.prevent_default(); event.stop_propagation();
-                let value = match parse(&text()) { Ok(value) => value, Err(message) => { error.set(message); return; } };
+                let mut value = match parse(&text()) { Ok(value) => value, Err(message) => { error.set(message); return; } };
+                crate::storage_connections::ensure_new_connections(&mut value, &spec);
                 let mut updated = spec.clone();
                 updated["initrd"] = value["initrd"].clone();
                 updated["drives"] = value["drives"].clone();
@@ -25,6 +27,7 @@ pub fn StorageEditor(
                 div { class: "modal-form-body",
                     Notice { message: error() }
                     Editor { label: "Storage TOML", id: "vm-storage-toml", value: text, rows: 16 }
+                    crate::storage_connections::StorageConnections { text, owner }
                     p { class: "small muted", "Use an optional [initrd] table and [[drives]] entries with id, asset and read_only. Local paths must be inside allowed host asset roots." }
                     pre { class: "vm-storage-example", "[[drives]]\nid = \"data\"\nread_only = false\n[drives.asset]\nkind = \"local\"\npath = \"/var/lib/firemage/assets/data.ext4\"" }
                 }

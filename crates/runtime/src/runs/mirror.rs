@@ -5,7 +5,7 @@ use std::path::Path;
 
 impl Runtime {
     /// Writes the VM state and keeps a Job's active run in step: live states are mirrored,
-    /// `stopped`/`failed` finalize the run with its exit code and disk size.
+    /// `stopped`/`failed` finalize the run and then apply `keep_latest`. Callers hold the VM lock.
     pub(crate) async fn set_state(
         &self,
         row: vms::Model,
@@ -15,21 +15,41 @@ impl Runtime {
     ) -> anyhow::Result<vms::Model> {
         let is_job =
             serde_json::from_str::<VmSpec>(&row.spec).is_ok_and(|spec| spec.kind().is_job());
+        let mut finalized = false;
+        let from = row.state.clone();
+        let mut run_number = None;
         if is_job
             && let Some(run) =
                 firemage_queries::active_run(&self.db, &row.owner_id, &row.id).await?
         {
+            run_number = Some(run.number);
             let run_state = RunState::parse(state);
             if run_state.is_terminal() {
                 // Close the run before the VM row flips, so a stopped VM never shows a live run.
                 self.finalize_run(&row, run, run_state, error.clone())
                     .await?;
+                finalized = true;
             } else if run.state != state {
                 firemage_queries::set_run_state(&self.db, run, run_state, None, None, None, None)
                     .await?;
             }
         }
-        firemage_queries::set_vm_state(&self.db, row, state, error, pid).await
+        let row = firemage_queries::set_vm_state(&self.db, row, state, error, pid).await?;
+        if from != state {
+            tracing::info!(
+                vm = %row.id,
+                owner = %row.owner_id,
+                from = %from,
+                to = state,
+                run = run_number,
+                error = row.error.as_deref(),
+                "vm state changed"
+            );
+        }
+        if finalized {
+            self.ensure_run_retention(&row).await;
+        }
+        Ok(row)
     }
     /// Closes a run: finish time, terminal state, guest exit code from its disk, clone sizes.
     pub(crate) async fn finalize_run(

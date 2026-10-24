@@ -105,14 +105,36 @@ impl Directory {
                 continue;
             }
             if let Ok(file) = self.file(&name) {
+                let metadata = file.metadata()?;
                 entries.push(Entry {
                     name,
-                    size_bytes: file.metadata()?.len(),
+                    size_bytes: metadata.len(),
+                    modified: metadata.modified()?,
                 });
             }
         }
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(entries)
+    }
+    /// Removes `.import-*` temps an interrupted writer left. Call before any writer starts.
+    pub fn sweep_temporaries(&self) -> anyhow::Result<usize> {
+        let mut removed = 0;
+        for entry in std::fs::read_dir(self.path())? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if !name.as_encoded_bytes().starts_with(b".import-") || !entry.file_type()?.is_file() {
+                continue;
+            }
+            let name = CString::new(name.as_encoded_bytes())?;
+            if unsafe { libc::unlinkat(self.directory.as_raw_fd(), name.as_ptr(), 0) } != 0 {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            removed += 1;
+        }
+        if removed > 0 {
+            self.directory.sync_all()?;
+        }
+        Ok(removed)
     }
     pub fn temporary(&self) -> anyhow::Result<tempfile::NamedTempFile> {
         Ok(tempfile::Builder::new()
@@ -202,6 +224,7 @@ impl Directory {
 pub struct Entry {
     pub name: String,
     pub size_bytes: u64,
+    pub modified: std::time::SystemTime,
 }
 fn ensure_filename(name: &str) -> anyhow::Result<()> {
     anyhow::ensure!(

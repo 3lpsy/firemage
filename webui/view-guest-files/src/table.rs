@@ -1,6 +1,8 @@
 use crate::state::{Crumb, Directory, visible_name};
 use dioxus::prelude::*;
-use firemage_webui_component_controls::{CopyButton, CopySource, Icon, size};
+use firemage_webui_component_controls::{
+    CopyButton, CopySource, Icon, Pager, size, use_pagination,
+};
 use firemage_webui_provider_api::encode;
 
 #[component]
@@ -13,25 +15,33 @@ pub fn Entries(
     #[props(default)]
     scope: String,
 ) -> Element {
+    let pagination = use_pagination(format!(
+        "{id}:{scope}:{}",
+        path.iter()
+            .map(|part| part.inode.to_string())
+            .collect::<Vec<_>>()
+            .join("/")
+    ));
     rsx! {
         p { class: "muted small guest-entry-count", "{directory.entries.len()} entries" }
         div { class: "guest-file-table-wrap",
             table { class: "guest-file-table",
                 thead { tr { th { "Name" } th { "Size" } th { "Owner" } th { "Mode" } th { "" } } }
                 tbody {
-                    for entry in &directory.entries {
+                    for entry in pagination.slice(&directory.entries) {
                         tr { key: "{entry.inode}-{entry.name}",
-                            td {
+                            // Names stay on one line and clip with an ellipsis; the title carries the full name.
+                            td { class: "guest-entry-name", title: visible_name(&entry.name),
                                 if entry.kind == "directory" {
                                     a { class: "guest-folder-link", href: format!("#vms/{}", encode(&id)),
                                         onclick: { let mut target = path.clone(); target.push(Crumb { inode: entry.inode, name: entry.name.clone() }); move |event| { if event.modifiers().is_empty() { event.prevent_default(); navigate.call(target.clone()); } } },
                                         span { class: "guest-folder-icon", "aria-hidden": "true" }
-                                        "{visible_name(&entry.name)}"
+                                        span { class: "guest-entry-label", "{visible_name(&entry.name)}" }
                                     }
                                 } else {
                                     span { class: "guest-file-name",
                                         Icon { name: "assets", size: 16 }
-                                        "{visible_name(&entry.name)}"
+                                        span { class: "guest-entry-label", "{visible_name(&entry.name)}" }
                                     }
                                 }
                             }
@@ -55,6 +65,7 @@ pub fn Entries(
                 }
             }
         }
+        Pager { pagination, total: directory.entries.len(), label: "Directory pages" }
         if directory.entries.is_empty() { p { class: "muted", "This directory is empty." } }
     }
 }

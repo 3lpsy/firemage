@@ -51,7 +51,13 @@ pub enum Offline {
         key: String,
     },
     /// Load, resolve references and check the manifest offline.
-    Validate { file: PathBuf },
+    Validate {
+        file: PathBuf,
+        /// Print the document apply would post as TOML on stdout: bases merged, templates
+        /// expanded and every `${VAR}` interpolated. Secret values are never read.
+        #[arg(long)]
+        print: bool,
+    },
     /// Export a data directory as a manifest with its kernels, assets and VM documents.
     Export {
         #[arg(short = 'd', long, env = "FIREMAGE_DATA_DIR")]
@@ -92,29 +98,48 @@ pub async fn run(command: Offline) -> anyhow::Result<()> {
             write(&file, &Manifest::new())
         }
         Offline::Add { file, entry } => {
-            let mut manifest = firemage_manifest::parse(&std::fs::read_to_string(&file)?)?;
             let base = file
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
-            super::add::add(&mut manifest, base, entry)?;
-            write(&file, &manifest)
+            edit(&file, |manifest| super::add::add(manifest, base, entry))
         }
         Offline::Remove { file, section, key } => {
-            let mut manifest = firemage_manifest::parse(&std::fs::read_to_string(&file)?)?;
-            manifest.remove(section, &key)?;
-            write(&file, &manifest)
+            edit(&file, |manifest| manifest.remove(section, &key))
         }
-        Offline::Validate { file } => {
+        Offline::Validate { file, print } => {
             let resolved = firemage_manifest::load(&file)?.resolve()?;
             for warning in resolved.validate()? {
                 eprintln!("warning: {warning}");
+            }
+            // Offline there is no library, so this lists what a new data directory refuses.
+            let names = resolved.document().new_legacy_names(&Default::default());
+            if !names.is_empty() {
+                eprintln!(
+                    "warning: apply refuses these unless they already exist (new names {}): {}",
+                    firemage_wire::ALIAS_RULE,
+                    names.join(", ")
+                );
+            }
+            if print {
+                print!("{}", resolved.document_toml()?);
             }
             eprintln!("{} is valid ({} VMs)", file.display(), resolved.vms.len());
             Ok(())
         }
         Offline::Export { data_dir, output } => super::export::export(&data_dir, &output).await,
     }
+}
+
+/// Rewrites the file from its uninterpolated form, so `${VAR}` and `$$` stay as written and
+/// no environment value lands in it.
+fn edit(
+    file: &Path,
+    change: impl FnOnce(&mut Manifest) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let mut manifest = firemage_manifest::parse_raw(&std::fs::read_to_string(file)?)?;
+    change(&mut manifest)?;
+    write(file, &manifest)
 }
 
 fn write(file: &Path, manifest: &Manifest) -> anyhow::Result<()> {

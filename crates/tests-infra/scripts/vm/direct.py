@@ -1,19 +1,21 @@
-"""Daemonless `firemage direct` acceptance: jailed Job runs from a manifest, repeated runs,
+"""Daemonless `firemage direct` acceptance: a doctor report, jailed Job runs from a manifest, repeated runs,
 run-scoped reads, Ctrl-C on a Persistent VM, a monitored run, and dispose. CI only (root, KVM, real guests)."""
 import json
 import os
 from pathlib import Path
-import shutil
 import signal
 import subprocess
 import time
 
 from .harness import wait_for
+from .logs import preserve as preserve_logs
 from .security import cleanup_cgroup
+from .direct_websocket import direct_websocket
+from .service_maps_direct import direct_services
 
 JOB_SCRIPT = """set -eu
 printf '%s\\n' "${MARKER:-none}" > /firemage/output/result
-[ -z "${PROBE:-}" ] || timeout 3 nslookup example.test 8.8.8.8 >/dev/null 2>&1 || true
+[ -z "${PROBE:-}" ] || timeout 3 nslookup example.test 8.8.8.8 || true
 exit 7
 """
 PERSISTENT_SCRIPT = """set -eu
@@ -54,6 +56,10 @@ rootfs = {{ kind = "local", path = "{harness.rootfs}" }}
 network = {{ network = "ci", address = "10.77.9.{2 if kind == 'job' else 3}", mac = "02:00:00:00:09:0{2 if kind == 'job' else 3}" }}
 files = [{{ path = "run.sh", content = {json.dumps(script)} }}]
 """
+        # The manifest interpolates job.toml, so its shell `$` is escaped; `vm import --file`
+        # reads persistent.toml raw.
+        if name == "job":
+            doc = doc.replace("$", "$$")
         (root / "vms" / f"{name}.toml").write_text(doc)
     (root / "network.toml").write_text('name = "ci"\nsubnet = "10.77.9.0/29"\ngateway = "10.77.9.1"\npolicy = { mode = "firemage-only" }\n')
     manifest = root / "manifest.toml"
@@ -66,14 +72,25 @@ files = [{{ path = "run.sh", content = {json.dumps(script)} }}]
     return manifest
 
 
+def _doctor(harness):
+    """`direct doctor --json` after init: host-invariant checks pass and the VMM binaries do not
+    fail (their version rows may warn). The exit code varies with hardware and version rows."""
+    result = _run(harness, ["doctor", "--json"], check=False)
+    context = f"doctor exited {result.returncode}\n--- stdout\n{result.stdout}\n--- stderr\n{result.stderr}"
+    assert result.returncode in (0, 1), context
+    try:
+        checks = {check["id"]: check["status"] for check in json.loads(result.stdout)["checks"]}
+    except (ValueError, KeyError, TypeError) as error:
+        raise AssertionError(f"doctor JSON unreadable: {error!r}\n{context}") from None
+    for check_id in ("config", "kvm", "jailer-range", "cgroup2", "cgroup-controllers"):
+        assert checks.get(check_id) == "ok", f"{check_id} is {checks.get(check_id)}\n{context}"
+    for check_id in ("firecracker", "jailer"):
+        assert checks.get(check_id) not in (None, "fail"), f"{check_id} is {checks.get(check_id)}\n{context}"
+    print("PASS direct mode: doctor host checks", flush=True)
+
+
 def _preserve_logs(harness):
-    """Copy every guest and VMM log under the direct data dir into the results dir."""
-    if not harness.results.exists() or not harness.direct_dir.exists():
-        return
-    for source in harness.direct_dir.glob("vms/**/*.log"):
-        name = "direct-" + "-".join(source.relative_to(harness.direct_dir / "vms").parts)
-        shutil.copyfile(source, harness.results / name)
-        (harness.results / name).chmod(0o644)
+    preserve_logs(harness.direct_dir, harness.results, direct=True)
 
 
 def _summary_line(result):
@@ -94,7 +111,7 @@ def _monitored_runs(harness, job):
     assert totals["rows"] == line["network_rows"] and totals["pcap_bytes"] == 0, totals
     # The DNS probe leaves under firemage-only only as an nflog drop row.
     drops = json.loads(_run(harness, ["vm", "network", "events", job, "--kind", "drop", "--verdict", "denied"]).stdout)
-    assert any(e.get("dst_port") == 53 for e in drops["events"]), drops
+    assert any(e.get("dst_port") == 53 for e in drops["events"]), (drops, result.stdout, result.stderr)
     runs = json.loads(_run(harness, ["vm", "run", "list", job]).stdout)["runs"]
     assert (runs[0]["network_rows"], runs[0]["network_bytes"]) == (totals["rows"], 0), runs[0]
 
@@ -135,6 +152,7 @@ def _direct_mode(harness):
         "--jailer-cgroup-parent", harness.cgroup_parent, "--local-asset-roots", harness.directory,
         "init",
     ])
+    _doctor(harness)
     manifest = _manifest(harness, harness.directory / "manifest")
     for attempt in (1, 2):
         result = _run(harness, ["apply", manifest], check=False)
@@ -173,6 +191,8 @@ def _direct_mode(harness):
     cgroup = Path("/sys/fs/cgroup") / harness.cgroup_parent
     assert not any(cgroup.glob("*-*-*")), list(cgroup.iterdir()) if cgroup.exists() else []
     _monitored_runs(harness, job)
+    direct_websocket(harness, _run)
+    direct_services(harness, _run)
     _preserve_logs(harness)
     _run(harness, ["dispose", "--yes"])
     assert not harness.direct_dir.exists()

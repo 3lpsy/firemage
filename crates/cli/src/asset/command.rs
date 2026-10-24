@@ -7,6 +7,20 @@ use std::path::PathBuf;
 pub enum Command {
     /// List uploaded files owned by your account.
     List,
+    /// Show the retained remote source and effective DNS without URL query tokens.
+    Source {
+        id: String,
+        /// Apply complete JSON/TOML source settings, including its revision; omit URL to keep it.
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    /// Fetch the latest remote bytes or selected Git ref into the shared cache.
+    #[command(aliases = ["redownload", "pull"])]
+    Refresh {
+        id: String,
+    },
+    /// Import an HTTPS or SSH Git checkout into the asset library.
+    Git(super::source::GitArgs),
     Get {
         id: String,
     },
@@ -24,6 +38,8 @@ pub enum Command {
     },
     /// Fetch a file from an HTTPS URL on the host.
     Import {
+        #[command(flatten)]
+        connection: crate::outbound_args::OutboundArgs,
         url: String,
         #[arg(long)]
         alias: String,
@@ -31,6 +47,12 @@ pub enum Command {
         filename: String,
         #[arg(long)]
         sha256: Option<String>,
+        /// JSON or TOML authentication configuration containing Secret names only.
+        #[arg(long)]
+        auth_file: Option<PathBuf>,
+        /// Replace the bytes of the asset with that alias if it already exists.
+        #[arg(long)]
+        replace: bool,
     },
     /// Download a file to a new local path. Existing files are never overwritten.
     Download {
@@ -65,6 +87,18 @@ fn basename(file: &std::path::Path, what: &str) -> anyhow::Result<String> {
 pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
     match command {
         Command::List => crate::print(&backend.file_assets().await?),
+        Command::Source { id, file } => {
+            let id = crate::resolve::asset(backend, &id).await?;
+            match file {
+                Some(file) => super::source::edit(&id, &file, backend).await,
+                None => crate::print(&backend.file_asset_source(&id).await?),
+            }
+        }
+        Command::Refresh { id } => {
+            let id = crate::resolve::asset(backend, &id).await?;
+            crate::print(&backend.refresh_file_asset(&id).await?)
+        }
+        Command::Git(args) => super::source::git(args, backend).await,
         Command::Get { id } => {
             let id = crate::resolve::asset(backend, &id).await?;
             crate::print(&backend.file_asset(&id).await?)
@@ -83,6 +117,10 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
                 },
             };
             input.validate()?;
+            // A create: refuse a name the server would refuse before reading a large file.
+            if !replace {
+                firemage_wire::ensure_alias("asset alias", &input.alias)?;
+            }
             let bytes = crate::upload::read(&file, backend.asset_max_bytes().await?, true)?;
             if replace {
                 crate::print(&crate::upsert::asset(backend, input, bytes).await?)
@@ -91,19 +129,28 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
             }
         }
         Command::Import {
+            connection,
             url,
             alias,
             filename,
             sha256,
+            auth_file,
+            replace,
         } => {
             let input = FileAssetImport {
+                auth: super::source::auth(auth_file.as_deref())?,
+                connection: Some(connection.resolve(backend).await?),
                 alias,
                 filename,
                 url,
                 sha256,
             };
             input.validate()?;
-            crate::print(&backend.import_file_asset(input).await?)
+            if replace {
+                crate::print(&crate::upsert::asset_import(backend, input).await?)
+            } else {
+                crate::print(&backend.import_file_asset(input).await?)
+            }
         }
         Command::Alias { id, alias } => {
             let id = crate::resolve::asset(backend, &id).await?;

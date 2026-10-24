@@ -155,6 +155,7 @@ async fn imports_choose_free_addresses_and_edits_keep_their_own_reservation() {
         "review",
         json!({
             "name":"review", "subnet":"10.77.1.0/29", "gateway":"10.77.1.1",
+            "subnet6":"fd77:1::/126", "gateway6":"fd77:1::1",
             "policy":{"mode":"host-only","address":"10.77.1.3"}
         })
         .to_string(),
@@ -165,7 +166,8 @@ async fn imports_choose_free_addresses_and_edits_keep_their_own_reservation() {
         .suggest_network_address(&owner, "review", None)
         .await
         .unwrap();
-    assert_eq!(net.address.to_string(), "10.77.1.2");
+    assert_eq!(net.address.unwrap().to_string(), "10.77.1.2");
+    assert_eq!(net.address6.unwrap().to_string(), "fd77:1::2");
     let spec: VmSpec = serde_json::from_value(json!({"name":"first","network":net})).unwrap();
     let vm = runtime.define(&owner, spec.clone()).await.unwrap();
     assert!(runtime.define(&owner, spec.clone()).await.is_err());
@@ -174,7 +176,8 @@ async fn imports_choose_free_addresses_and_edits_keep_their_own_reservation() {
         .suggest_network_address(&owner, "review", None)
         .await
         .unwrap();
-    assert_eq!(next.address.to_string(), "10.77.1.4");
+    assert_eq!(next.address.unwrap().to_string(), "10.77.1.4");
+    assert_eq!(next.address6.unwrap().to_string(), "fd77:1::3");
     assert_ne!(next.mac, net.mac);
     assert!(
         runtime
@@ -200,24 +203,125 @@ async fn imports_choose_free_addresses_and_edits_keep_their_own_reservation() {
         .resolve_vm_config(&owner, &input, None)
         .await
         .unwrap();
-    assert_eq!(preview.address.as_deref(), Some("10.77.1.4"));
-    assert_ne!(imported.network.as_ref().unwrap().mac, net.mac);
+    assert_eq!(preview.address.as_deref(), Some("10.77.1.4, fd77:1::3"));
+    // The preview is non-binding; `define` assigns under the network lock.
+    let pending = imported.network.as_ref().unwrap();
+    assert!(pending.address.is_none() && pending.address6.is_none() && pending.mac.is_none());
     let (edited, _) = runtime
         .resolve_vm_config(&owner, &input, Some(&vm.id))
         .await
         .unwrap();
     assert_eq!(edited.network.as_ref().unwrap().address, net.address);
+    assert_eq!(edited.network.as_ref().unwrap().address6, net.address6);
     assert_eq!(edited.network.as_ref().unwrap().mac, net.mac);
-    runtime.define(&owner, imported).await.unwrap();
-    assert_eq!(
+    let second = runtime.define(&owner, imported).await.unwrap();
+    let assigned = second.spec.network.unwrap();
+    assert_eq!(assigned.address6.unwrap().to_string(), "fd77:1::3");
+    assert_ne!(assigned.mac, net.mac);
+    assert!(
         runtime
             .suggest_network_address(&owner, "review", None)
             .await
-            .unwrap()
-            .address
-            .to_string(),
-        "10.77.1.5"
+            .is_err(),
+        "exhausting either family must fail the combined suggestion"
     );
+}
+
+#[tokio::test]
+async fn ipv6_only_metadata_is_rejected_before_definition_edit_import_or_raw_mutation() {
+    const ERROR: &str = "Native MMDS requires IPv4; use a dual-stack network for metadata.";
+    let (_dir, runtime, owner, _) = fixture().await;
+    runtime
+        .create_network(
+            &owner,
+            serde_json::from_value(json!({
+                "name":"ipv6", "subnet6":"fd77:12::/64", "gateway6":"fd77:12::1"
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let spec: VmSpec = serde_json::from_value(json!({"name":"metadata-check", "network":{
+        "network":"ipv6","address6":"fd77:12::2","mac":"02:00:00:00:12:02"
+    }}))
+    .unwrap();
+    let vm = runtime.define(&owner, spec.clone()).await.unwrap();
+    let mut invalid = spec.clone();
+    invalid.metadata = Some(json!({"test":true}));
+    invalid.name = "metadata-invalid".into();
+    assert_eq!(
+        runtime
+            .define(&owner, invalid.clone())
+            .await
+            .unwrap_err()
+            .to_string(),
+        ERROR
+    );
+    assert_eq!(
+        runtime
+            .update(&owner, &vm.id, invalid.clone())
+            .await
+            .unwrap_err()
+            .to_string(),
+        ERROR
+    );
+    let overrides = firemage_wire::RunOverrides {
+        metadata: invalid.metadata.clone(),
+        ..Default::default()
+    };
+    assert_eq!(overrides.apply(&spec).unwrap_err().to_string(), ERROR);
+    let row = firemage_queries::vm(&runtime.db, &owner, &vm.id)
+        .await
+        .unwrap();
+    for method in ["PUT", "PATCH"] {
+        let request = firemage_wire::RawRequest {
+            method: method.into(),
+            path: "/mmds".into(),
+            body: invalid.metadata.clone(),
+        };
+        assert_eq!(
+            runtime
+                .ensure_raw_request(&row, &request)
+                .await
+                .unwrap_err()
+                .to_string(),
+            ERROR
+        );
+    }
+    let encoded = runtime
+        .export_vm_config(&owner, &vm.id, false)
+        .await
+        .unwrap();
+    let mut document: VmConfigDocument = toml::from_str(&encoded).unwrap();
+    document.vm.metadata = invalid.metadata;
+    let input = VmConfigImport {
+        toml: toml::to_string(&document).unwrap(),
+        name: Some("invalid-import".into()),
+        keep_address: false,
+    };
+    assert_eq!(
+        runtime
+            .resolve_vm_config(&owner, &input, None)
+            .await
+            .unwrap_err()
+            .to_string(),
+        ERROR
+    );
+    assert_eq!(
+        firemage_queries::vms(&runtime.db, Some(&owner))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        firemage_queries::vm(&runtime.db, &owner, &vm.id)
+            .await
+            .unwrap()
+            .spec,
+        row.spec
+    );
+    assert!(!runtime.directory(&vm.id).exists());
 }
 
 #[tokio::test]

@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+#[derive(Clone, PartialEq)]
 pub struct Form {
     pub name: String,
     pub mode: String,
@@ -7,22 +8,29 @@ pub struct Form {
     pub kernel: String,
     pub source: String,
     pub rootfs: String,
+    pub connection: Option<firemage_wire::OutboundConnection>,
     pub rootfs_sha: String,
     pub rootfs_size: String,
     pub kind: String,
+    pub keep_latest: String,
     pub command: String,
     pub terminal: bool,
     pub web_terminal: bool,
     pub shell_command: String,
+    pub shell_sessions: firemage_webui_view_web_shell::TerminalForm,
     pub metadata: String,
     pub registry: crate::registry::RegistryForm,
     pub vcpus: String,
     pub memory: String,
     pub network: String,
     pub address: String,
+    pub address6: String,
     pub mac: String,
     pub monitoring: String,
     pub userdata: String,
+    pub userdata_asset: String,
+    pub userdata_asset_refresh: firemage_wire::AssetRefreshPolicy,
+    pub userdata_from_asset: bool,
     pub boot_args: String,
 }
 impl Form {
@@ -62,6 +70,19 @@ impl Form {
             return Err("Choose Persistent or Job.".into());
         }
         spec["kind"] = json!(effective_kind(&self.kind, &self.source, &self.mode));
+        let keep = self.keep_latest.trim();
+        if spec["kind"] == "job" && !keep.is_empty() {
+            spec["keep_latest"] = match keep.parse::<u32>() {
+                Ok(n) if (1..=firemage_wire::MAX_KEEP_LATEST).contains(&n) => json!(n),
+                _ if is_draft => json!(keep),
+                _ => {
+                    return Err(format!(
+                        "Keep latest runs must be 1–{}, or blank to keep every run.",
+                        firemage_wire::MAX_KEEP_LATEST
+                    ));
+                }
+            };
+        }
         spec["terminal"] = json!(self.terminal);
         if self.web_terminal {
             if self.mode == "socket" {
@@ -72,14 +93,17 @@ impl Form {
             } else {
                 parse_json(&self.shell_command, "Shell command", is_draft)?
             };
+            let mut terminal = json!({"command":command});
+            self.shell_sessions.apply(&mut terminal, is_draft)?;
             if !is_draft {
-                let terminal: firemage_wire::WebTerminal =
-                    serde_json::from_value(json!({"command":command})).map_err(|_| {
-                        "Shell command must be a JSON array of arguments.".to_owned()
-                    })?;
-                terminal.validate().map_err(|error| error.to_string())?;
+                // The session count is checked by the server against the saved `max_sessions`.
+                let mut check = terminal.clone();
+                check["max_sessions"] = json!(32);
+                let check: firemage_wire::WebTerminal = serde_json::from_value(check)
+                    .map_err(|_| "Shell command must be a JSON array of arguments.".to_owned())?;
+                check.validate().map_err(|error| error.to_string())?;
             }
-            spec["web_terminal"] = json!({"command":command});
+            spec["web_terminal"] = terminal;
         }
         if !self.metadata.trim().is_empty() {
             spec["metadata"] = parse_json(&self.metadata, "Metadata", is_draft)?;
@@ -106,8 +130,12 @@ impl Form {
                         ensure_oci_reference(&self.rootfs)?;
                     }
                     let size = self.rootfs_size.parse::<u64>();
-                    if !is_draft && !size.as_ref().is_ok_and(|n| (16..=32768).contains(n)) {
-                        return Err("Root disk size must be 16–32768 MiB.".into());
+                    if !is_draft
+                        && !size
+                            .as_ref()
+                            .is_ok_and(|n| (16..=firemage_wire::MAX_OCI_DISK_MIB).contains(n))
+                    {
+                        return Err("Root disk size must be 16-65536 MiB.".into());
                     }
                     let size = size.map_or_else(|_| json!(self.rootfs_size), |n| json!(n));
                     let mut rootfs = json!({"kind":"oci", "image":self.rootfs, "size_mib":size});
@@ -132,10 +160,24 @@ impl Form {
                 _ => json!({ "kind" : "local", "path" : self.rootfs }),
             };
         }
+        if matches!(self.source.as_str(), "remote" | "oci")
+            && self.mode != "socket"
+            && let Some(connection) = self.connection
+        {
+            connection.validate().map_err(|error| error.to_string())?;
+            spec["rootfs"]["connection"] = json!(connection);
+        }
         if !self.network.is_empty() {
-            spec["network"] = json!(
-                { "network" : self.network, "address" : self.address, "mac" : self.mac }
-            );
+            spec["network"] = json!({"network": self.network});
+            if !self.mac.trim().is_empty() {
+                spec["network"]["mac"] = json!(self.mac.trim());
+            }
+            if !self.address.trim().is_empty() {
+                spec["network"]["address"] = json!(self.address);
+            }
+            if !self.address6.trim().is_empty() {
+                spec["network"]["address6"] = json!(self.address6);
+            }
             if !matches!(self.monitoring.as_str(), "" | "off" | "metadata" | "pcap") {
                 return Err("Choose a monitoring level.".into());
             }
@@ -143,8 +185,15 @@ impl Form {
                 spec["monitoring"] = json!({"network": true, "level": self.monitoring});
             }
         }
-        if !self.userdata.is_empty() {
-            spec["userdata"] = json!(self.userdata);
+        firemage_webui_view_boot::apply_userdata(
+            &mut spec,
+            self.userdata_from_asset,
+            &self.userdata,
+            &self.userdata_asset,
+            is_draft,
+        )?;
+        if self.userdata_from_asset {
+            spec["userdata_asset_refresh"] = json!(self.userdata_asset_refresh);
         }
         Ok(spec)
     }
@@ -165,6 +214,7 @@ fn ensure_oci_reference(image: &str) -> Result<(), String> {
         image: image.into(),
         size_mib: 2048,
         registry: None,
+        connection: None,
     }
     .validate()
     .map_err(|error| error.to_string())
@@ -191,56 +241,6 @@ pub fn to_toml(value: &Value) -> Result<String, String> {
         }
     }
     toml::to_string_pretty(&clean(value)).map_err(|e| e.to_string())
-}
-
-/// Replace guided fields while retaining settings edited elsewhere.
-pub fn merge_guided(base: &Value, generated: Value) -> Value {
-    let mut result = if base.is_object() {
-        base.clone()
-    } else {
-        json!({})
-    };
-    for key in [
-        "name",
-        "vcpus",
-        "memory_mib",
-        "boot_args",
-        "userdata",
-        "network",
-        "socket",
-        "kernel",
-        "rootfs",
-        "security",
-        "kind",
-        "workload",
-        "terminal",
-        "web_terminal",
-        "metadata",
-        "monitoring",
-    ] {
-        let Some(next) = generated.get(key) else {
-            if matches!(key, "kernel" | "rootfs") && generated.get("socket").is_some() {
-                continue;
-            }
-            result.as_object_mut().unwrap().remove(key);
-            continue;
-        };
-        if matches!(key, "rootfs" | "security")
-            && result[key].is_object()
-            && (key == "security" || result[key]["kind"] == next["kind"])
-        {
-            let previous = result[key].as_object_mut().unwrap();
-            if key == "rootfs" {
-                previous.remove("registry");
-            }
-            for (field, value) in next.as_object().unwrap() {
-                previous.insert(field.clone(), value.clone());
-            }
-        } else {
-            result[key] = next.clone();
-        }
-    }
-    result
 }
 
 fn parse_json(text: &str, label: &str, is_draft: bool) -> Result<Value, String> {

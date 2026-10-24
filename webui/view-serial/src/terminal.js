@@ -1,7 +1,7 @@
 import "/assets/vendor/xterm.js";
 import "/assets/vendor/addon-fit.js";
 
-export function mountTerminal(containerId, statusId, actionId, id, csrf) {
+export function mountTerminal(containerId, statusId, actionId, id, csrf, bindCopy, bindInteraction) {
   const container = document.getElementById(containerId);
   const status = document.getElementById(statusId);
   const action = document.getElementById(actionId);
@@ -13,21 +13,8 @@ export function mountTerminal(containerId, statusId, actionId, id, csrf) {
   const fit = new globalThis.FitAddon.FitAddon();
   terminal.loadAddon(fit);
   terminal.open(container);
-  const readText = event => {
-    const buffer = terminal.buffer.active;
-    let text = "";
-    for (let index = 0; index < buffer.length; index++) {
-      const line = buffer.getLine(index);
-      if (index && !line.isWrapped) text += "\n";
-      const nextWrapped = buffer.getLine(index + 1)?.isWrapped === true;
-      text += line.translateToString(!nextWrapped);
-    }
-    event.detail.text = text.replace(/\n+$/, "");
-  };
-  container.addEventListener("firemage-copy-content", readText);
-  const resize = new ResizeObserver(() => fit.fit());
-  resize.observe(container);
-  fit.fit();
+  const copy = bindCopy(terminal, container);
+  const interaction = bindInteraction(terminal, container, fit, () => {});
   const path = `/v1/vms/${encodeURIComponent(id)}`;
   const encoder = new TextEncoder();
   let disposed = false;
@@ -51,6 +38,7 @@ export function mountTerminal(containerId, statusId, actionId, id, csrf) {
       session = undefined;
     }
     terminal.options.disableStdin = true;
+    interaction.reset();
   };
   const fail = (current, error) => {
     if (!isCurrent(current)) return;
@@ -72,12 +60,13 @@ export function mountTerminal(containerId, statusId, actionId, id, csrf) {
   document.fonts.load('13px "Firemage Mono"').then(() => {
     if (!disposed) {
       terminal.options.fontFamily = '"Firemage Mono", monospace';
-      fit.fit();
+      interaction.schedule();
     }
   }).catch(() => {});
   const input = terminal.onData((data) => {
     const current = session;
     if (!current || !isCurrent(current) || terminal.options.disableStdin) return;
+    data = interaction.input(data);
     const bytes = encoder.encode(data).length;
     if (current.queuedBytes + bytes > 65536) return fail(current, new Error("Serial input queue is full"));
     current.queuedBytes += bytes;
@@ -117,7 +106,7 @@ export function mountTerminal(containerId, statusId, actionId, id, csrf) {
       const query = offset === undefined ? "" : `&offset=${offset}`;
       const output = await request(current, `${path}/logs?stream=serial${query}`);
       if (!isCurrent(current)) return;
-      if (output.reset) terminal.reset();
+      if (output.reset) terminal.reset(); copy.refresh();
       const data = Uint8Array.from(atob(output.base64), character => character.charCodeAt(0));
       // The first page lands at the end; later writes follow it unless the reader scrolled up.
       const fresh = offset === undefined || output.reset;
@@ -148,8 +137,8 @@ export function mountTerminal(containerId, statusId, actionId, id, csrf) {
       disposed = true;
       disconnect();
       action.removeEventListener("click", toggle);
-      container.removeEventListener("firemage-copy-content", readText);
-      resize.disconnect();
+      copy.dispose();
+      interaction.dispose();
       input.dispose();
       terminal.dispose();
     },

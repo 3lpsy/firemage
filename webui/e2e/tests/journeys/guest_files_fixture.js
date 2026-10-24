@@ -21,7 +21,7 @@ window.fetch = async function(input, options) {
             status: 200, headers: { "content-type": "application/json" }
         });
     }
-    const response = await original.call(this, input, options);
+    const response = await original.call(window, input, options);
     if (fixture.stopped && response.ok && (url.pathname === "/v1/vms" || url.pathname === `/v1/vms/${vmId}`)) {
         const data = await response.clone().json();
         const values = Array.isArray(data) ? data : [data];

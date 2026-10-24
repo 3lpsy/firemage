@@ -18,7 +18,11 @@ pub async fn client(config: &Client, refresh: bool) -> anyhow::Result<firemage_c
         config.authtoken.is_none() || config.apitoken.is_none(),
         "choose FIREMAGE_AUTHTOKEN or FIREMAGE_APITOKEN, not both"
     );
-    let mut token = config.authtoken.clone().or(config.apitoken.clone());
+    let mut token = config
+        .authtoken
+        .clone()
+        .or(config.apitoken.clone())
+        .map(firemage_config::Secret::into_inner);
     let mut saved = None;
     if token.is_none()
         && let Some(path) = &config.auth_token_path
@@ -28,13 +32,7 @@ pub async fn client(config: &Client, refresh: bool) -> anyhow::Result<firemage_c
         token = Some(credential.token.clone());
         saved = Some(credential);
     }
-    let base = config.url.as_deref().unwrap_or("http://127.0.0.1:8080");
-    let client = firemage_client::Client::with_ca(
-        base,
-        config.client_socket.as_deref(),
-        token,
-        config.ca_cert.as_deref(),
-    )?;
+    let client = crate::client_transport::client(config, token).await?;
     if refresh
         && saved
             .as_ref()
@@ -58,12 +56,7 @@ pub async fn client(config: &Client, refresh: bool) -> anyhow::Result<firemage_c
         .await??;
         let latest: Token = crate::toml_file(path)?;
         let credential = if latest.expires_at < firemage_queries::now() + 300 {
-            let refreshing = firemage_client::Client::with_ca(
-                base,
-                config.client_socket.as_deref(),
-                Some(latest.token),
-                config.ca_cert.as_deref(),
-            )?;
+            let refreshing = crate::client_transport::client(config, Some(latest.token)).await?;
             let credential: Token = refreshing
                 .post("/v1/auth/refresh", &serde_json::json!({}))
                 .await?;
@@ -72,12 +65,7 @@ pub async fn client(config: &Client, refresh: bool) -> anyhow::Result<firemage_c
         } else {
             latest
         };
-        return firemage_client::Client::with_ca(
-            base,
-            config.client_socket.as_deref(),
-            Some(credential.token),
-            config.ca_cert.as_deref(),
-        );
+        return crate::client_transport::client(config, Some(credential.token)).await;
     }
     Ok(client)
 }
@@ -94,14 +82,9 @@ pub async fn login(
             .post("/v1/auth/refresh", &serde_json::json!({}))
             .await?
     } else {
-        let client = firemage_client::Client::with_ca(
-            settings.url.as_deref().unwrap_or("http://127.0.0.1:8080"),
-            settings.client_socket.as_deref(),
-            None,
-            settings.ca_cert.as_deref(),
-        )?;
+        let client = crate::client_transport::client(&settings, None).await?;
         if settings.oidc.unwrap_or(false) {
-            crate::oidc::login(&client).await?
+            crate::oidc::login(&client, &settings).await?
         } else {
             anyhow::ensure!(
                 !settings.password_stdin.unwrap_or(false) || settings.username.is_some(),
@@ -139,7 +122,7 @@ pub async fn login(
     settings.auth_token_path = Some(std::fs::canonicalize(token_path)?);
     settings
         .url
-        .get_or_insert_with(|| "http://127.0.0.1:8080".into());
+        .get_or_insert_with(|| firemage_config::DEFAULT_URL.into());
     settings.authtoken = None;
     settings.apitoken = None;
     config.client = settings;

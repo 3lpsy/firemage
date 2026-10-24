@@ -10,6 +10,8 @@ serde_json = { workspace = true }
 firemage-webui-provider-api = { path = "../provider-api" }
 firemage-webui-provider-auth = { path = "../provider-auth" }
 firemage-webui-component-controls = { path = "../component-controls" }
+firemage-webui-component-layout = { path = "../component-layout" }
+firemage-webui-component-code = { path = "../component-code" }
 toml = { workspace = true }
 firemage-wire = { path = "../../crates/wire" }
 firemage-webui-view-security = { path = "../view-security" }
@@ -17,6 +19,10 @@ firemage-webui-view-asset-attachments = { path = "../view-asset-attachments" }
 firemage-webui-view-egress = { path = "../view-egress" }
 firemage-webui-view-environment = { path = "../view-environment" }
 firemage-webui-view-boot = { path = "../view-boot" }
-web-sys = { workspace = true, features = ["Window", "Document", "Element"] }
 
 firemage-webui-view-web-shell = { path = "../view-web-shell" }
+
+firemage-webui-view-mounts = { path = "../view-mounts" }
+firemage-webui-view-volumes = { path = "../view-volumes" }
+
+firemage-webui-view-services = { path = "../view-services" }

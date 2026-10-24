@@ -14,28 +14,41 @@ pub struct VmArgs {
     /// job or persistent.
     #[arg(long, value_parser = ["job", "persistent"])]
     pub kind: Option<String>,
+    /// Jobs: finished runs to keep, newest first; omitted keeps every run.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=i64::from(firemage_wire::MAX_KEEP_LATEST)))]
+    pub keep_latest: Option<u32>,
     /// OCI image reference for the root disk.
     #[arg(long)]
     pub image: Option<String>,
+    /// Root image source proxy alias; omitted fetches directly.
+    #[arg(long, requires = "image")]
+    pub image_proxy: Option<String>,
+    #[arg(long, requires = "image_proxy", value_parser = ["server", "proxy"])]
+    pub image_dns: Option<String>,
     /// Root disk size for an OCI image.
     #[arg(long)]
     pub size_mib: Option<u64>,
     /// Kernel alias from the catalog.
     #[arg(long)]
     pub kernel: Option<String>,
-    /// Egress policy alias.
+    /// Ordered egress policy aliases; repeat this flag to append.
     #[arg(long)]
-    pub egress_policy: Option<String>,
-    /// Network name; needs --address and --mac.
-    #[arg(long, requires_all = ["address", "mac"])]
+    pub egress_policy: Vec<String>,
+    /// Network name; omitted addresses and MAC are assigned by the server.
+    #[arg(long)]
     pub network: Option<String>,
-    #[arg(long)]
+    #[arg(long, requires = "network")]
     pub address: Option<std::net::Ipv4Addr>,
-    #[arg(long)]
+    #[arg(long, requires = "network")]
+    pub address6: Option<std::net::Ipv6Addr>,
+    #[arg(long, requires = "network")]
     pub mac: Option<String>,
     /// Asset attachment ALIAS:/guest/path[:MODE] (octal MODE, default 644).
     #[arg(long = "attach")]
     pub attachments: Vec<String>,
+    /// Publish a service route as MAP:ROUTE, using catalog names.
+    #[arg(long = "service")]
+    pub services: Vec<String>,
     /// Network monitoring: off, metadata or pcap.
     #[arg(long, value_parser = ["off", "metadata", "pcap"])]
     pub monitor: Option<String>,
@@ -48,8 +61,11 @@ pub struct VmArgs {
     #[arg(long)]
     pub command: Option<String>,
     /// Userdata shell script file, run before the workload.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "userdata_asset")]
     pub userdata: Option<PathBuf>,
+    /// Asset alias whose text is the userdata script; replacing the asset changes the next boot.
+    #[arg(long)]
+    pub userdata_asset: Option<String>,
     /// Environment entry KEY=VALUE.
     #[arg(long = "env")]
     pub environment: Vec<String>,
@@ -65,37 +81,49 @@ impl VmArgs {
             file: _,
             name,
             kind,
+            keep_latest,
             image,
+            image_proxy,
+            image_dns,
             size_mib,
             kernel,
             egress_policy,
             network,
             address,
+            address6,
             mac,
             attachments,
+            services,
             monitor,
             vcpus,
             memory,
             command,
             userdata,
+            userdata_asset,
             environment,
             security,
         } = self;
         name.is_some()
             || kind.is_some()
+            || keep_latest.is_some()
             || image.is_some()
+            || image_proxy.is_some()
+            || image_dns.is_some()
             || size_mib.is_some()
             || kernel.is_some()
-            || egress_policy.is_some()
+            || !egress_policy.is_empty()
             || network.is_some()
             || address.is_some()
+            || address6.is_some()
             || mac.is_some()
             || !attachments.is_empty()
+            || !services.is_empty()
             || monitor.is_some()
             || vcpus.is_some()
             || memory.is_some()
             || command.is_some()
             || userdata.is_some()
+            || userdata_asset.is_some()
             || !environment.is_empty()
             || security.is_some()
     }
@@ -111,18 +139,40 @@ impl VmArgs {
             .ok_or_else(|| anyhow::anyhow!("--name is required"))?;
         vm.insert("name".into(), json!(name));
         vm.insert("kind".into(), json!(self.kind.as_deref().unwrap_or("job")));
+        if let Some(keep) = self.keep_latest {
+            vm.insert("keep_latest".into(), json!(keep));
+        }
         if let Some(image) = self.image {
             let mut rootfs = json!({"kind": "oci", "image": image});
+            rootfs["connection"] = json!(firemage_wire::OutboundConnection {
+                route: self
+                    .image_proxy
+                    .map_or(firemage_wire::OutboundRoute::Direct, |proxy| {
+                        firemage_wire::OutboundRoute::Proxy { proxy }
+                    }),
+                dns: self.image_dns.map(|dns| if dns == "proxy" {
+                    firemage_wire::DestinationDns::Proxy
+                } else {
+                    firemage_wire::DestinationDns::Server
+                }),
+            });
             if let Some(size) = self.size_mib {
                 rootfs["size_mib"] = json!(size);
             }
             vm.insert("rootfs".into(), rootfs);
         }
         if let Some(network) = self.network {
-            vm.insert(
-                "network".into(),
-                json!({"network": network, "address": self.address, "mac": self.mac}),
-            );
+            let mut attachment = json!({"network": network});
+            if let Some(mac) = self.mac {
+                attachment["mac"] = json!(mac);
+            }
+            if let Some(address) = self.address {
+                attachment["address"] = json!(address);
+            }
+            if let Some(address) = self.address6 {
+                attachment["address6"] = json!(address);
+            }
+            vm.insert("network".into(), attachment);
         }
         if let Some(monitor) = self.monitor.filter(|m| m != "off") {
             vm.insert(
@@ -168,14 +218,35 @@ impl VmArgs {
             };
             attachments.push(json!({"alias": alias, "destination": destination, "mode": mode}));
         }
+        let services = self
+            .services
+            .iter()
+            .map(|value| {
+                let (name, route) = value
+                    .split_once(':')
+                    .ok_or_else(|| anyhow::anyhow!("--service needs MAP:ROUTE"))?;
+                let reference = firemage_wire::ConfigServiceAttachment {
+                    name: name.into(),
+                    route: route.into(),
+                };
+                reference.ensure_valid()?;
+                Ok(reference)
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
         let document = json!({
             "version": 1,
             "kernel_alias": self.kernel,
-            "egress_policy_alias": self.egress_policy,
+            "egress_policy_aliases": self.egress_policy,
+            "userdata_alias": self.userdata_asset,
             "attachments": attachments,
+            "services": services,
             "vm": Value::Object(vm),
         });
         let document: VmConfigDocument = serde_json::from_value(document)?;
         Ok(toml::to_string(&document)?)
     }
 }
+
+#[cfg(test)]
+#[path = "tests/userdata_tests.rs"]
+mod tests;

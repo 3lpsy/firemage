@@ -1,0 +1,14 @@
+[package]
+name = "firemage-hardware-usbmuxd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+tokio.workspace = true
+tokio-util = "0.7"
+quick-xml = "0.37"
+base64 = "0.22"
+firemage-hardware-types = { path = "../hardware-types" }

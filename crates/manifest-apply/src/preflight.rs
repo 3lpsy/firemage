@@ -1,4 +1,3 @@
-use anyhow::Context;
 use firemage_runtime::Runtime;
 use firemage_wire::ManifestDocument;
 use std::collections::BTreeSet;
@@ -8,15 +7,20 @@ fn missing(kind: &'static str, key: &str) -> anyhow::Error {
         .context(format!("{kind} {key:?} not found"))
 }
 
-/// Read-only checks against `owner`'s library before anything is applied: every reference
-/// resolves, kernel aliases are free, network names are not held by another account, and
-/// VM names are unique and idle. Reference misses are `NotFound` errors.
+/// Read-only checks against `owner`'s library before anything is applied: new names follow
+/// the alias rule, every reference resolves, kernel aliases are free, network names are not
+/// held by another account, and VM names are unique. Reference misses are `NotFound`.
 pub async fn preflight(
     runtime: &Runtime,
     owner: &str,
     document: &ManifestDocument,
 ) -> anyhow::Result<()> {
     firemage_wire::ensure_asset_id(owner)?;
+    crate::bootstrap::preflight(runtime, owner, document).await?;
+    crate::preflight_credentials(runtime, owner, document).await?;
+    crate::ensure_new_names(runtime, owner, document).await?;
+    crate::mounts::preflight(runtime, owner, document).await?;
+    crate::services::preflight(runtime, owner, document).await?;
     let secrets: BTreeSet<String> = runtime
         .secrets()
         .await?
@@ -26,7 +30,10 @@ pub async fn preflight(
         .map(|secret| secret.name)
         .collect();
     for name in &document.secrets {
-        anyhow::ensure!(secrets.contains(name), missing("secret", name));
+        anyhow::ensure!(
+            secrets.contains(name) || document.secret_sources.contains_key(name),
+            missing("secret", name)
+        );
     }
     let assets = firemage_queries::file_assets(&runtime.db, owner).await?;
     for asset in document.assets.iter().filter(|asset| asset.is_reference()) {
@@ -59,10 +66,54 @@ pub async fn preflight(
         .map(|proxy| proxy.alias)
         .chain(document.upstream_proxies.iter().map(|p| p.alias.clone()))
         .collect();
+    for connection in document
+        .kernels
+        .iter()
+        .filter_map(|row| row.connection.as_ref())
+        .chain(
+            document
+                .assets
+                .iter()
+                .filter_map(|row| row.connection.as_ref()),
+        )
+        .chain(
+            document
+                .vms
+                .iter()
+                .flat_map(|row| row.config.vm.resource_connections()),
+        )
+    {
+        if let firemage_wire::OutboundRoute::Proxy { proxy } = &connection.route {
+            anyhow::ensure!(proxies.contains(proxy), missing("resource proxy", proxy));
+        }
+    }
     for policy in &document.egress {
-        if let Some(alias) = &policy.upstream_proxy {
+        for alias in policy.policy.proxy_references() {
             anyhow::ensure!(proxies.contains(alias), missing("upstream proxy", alias));
         }
+    }
+    let providers = runtime.catalog_credential_providers(owner).await?;
+    for reference in document
+        .egress
+        .iter()
+        .flat_map(|entry| entry.policy.provider_references())
+    {
+        let source = document
+            .credential_providers
+            .iter()
+            .find(|input| input.name == reference)
+            .map(|input| &input.source)
+            .or_else(|| {
+                providers
+                    .iter()
+                    .find(|row| row.input.name == reference)
+                    .map(|row| &row.input.source)
+            })
+            .ok_or_else(|| missing("signing credential provider", reference))?;
+        anyhow::ensure!(
+            source.is_aws_provider(),
+            "signing requires an AWS credential provider"
+        );
     }
     // Network names are unique across accounts, so another owner's row would surface as a
     // create failure halfway through; refuse it here instead.
@@ -76,25 +127,13 @@ pub async fn preflight(
     }
     for vm in &document.vms {
         let name = &vm.config.vm.name;
-        let mut matches = firemage_queries::vms_by_name(&runtime.db, owner, name).await?;
+        let matches = firemage_queries::vms_by_name(&runtime.db, owner, name).await?;
         anyhow::ensure!(
             matches.len() <= 1,
             "ambiguous VM name {name:?}: {} VMs share it",
             matches.len()
         );
-        if let Some(row) = matches.pop() {
-            // Under the VM lock: an unlocked refresh could finalize a start in progress.
-            let _guard = runtime.lock(&row.id).await;
-            let current = runtime
-                .refresh(row)
-                .await
-                .with_context(|| format!("VM {name}"))?;
-            anyhow::ensure!(
-                matches!(current.state.as_str(), "defined" | "stopped" | "failed"),
-                "VM {name} is {}; stop it before applying",
-                current.state
-            );
-        }
     }
+    crate::service_bindings::ensure_valid(runtime, owner, document).await?;
     Ok(())
 }

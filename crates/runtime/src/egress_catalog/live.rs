@@ -1,13 +1,14 @@
 use crate::Runtime;
 use anyhow::Context;
 use firemage_wire::{EgressPolicy, NetworkSpec, VmSpec};
-use std::{future::Future, sync::Arc};
+use std::future::Future;
 
 pub(super) struct Change {
     pub row: firemage_orm::vms::Model,
     pub spec: VmSpec,
     pub network: NetworkSpec,
     pub before: Option<EgressPolicy>,
+    pub before_valid: bool,
     pub after: Option<EgressPolicy>,
 }
 impl Runtime {
@@ -29,6 +30,7 @@ impl Runtime {
         row: firemage_orm::vms::Model,
         mut after: Option<EgressPolicy>,
     ) -> anyhow::Result<Option<Change>> {
+        self.ensure_no_pending_update(&row.id)?;
         // Lifecycle actions can finish while a shared update waits for VM locks.
         let row = firemage_queries::vm(&self.db, &row.owner_id, &row.id).await?;
         let row = self.refresh(row).await?;
@@ -39,6 +41,7 @@ impl Runtime {
         if let Some(policy) = &after {
             policy.validate()?;
         }
+        self.ensure_hardware_ports(&row.id, after.as_ref()).await?;
         if matches!(row.state.as_str(), "defined" | "stopped" | "failed") {
             return Ok(None);
         }
@@ -58,12 +61,12 @@ impl Runtime {
             "egress requires a Firemage-only network"
         );
         // If old credentials cannot resolve, rollback must leave access blocked.
-        let before = self
-            .effective_egress(&row.owner_id, &spec)
-            .await
-            .unwrap_or(None);
+        let previous = self.effective_egress(&row.owner_id, &spec).await;
+        let before_valid = previous.is_ok();
+        let before = previous.unwrap_or(None);
+        let stored_before = self.configured_egress(&row.owner_id, &spec).await?;
         let adding_http = after.as_ref().is_some_and(|p| p.http.is_some())
-            && before.as_ref().is_none_or(|p| p.http.is_none());
+            && stored_before.as_ref().is_none_or(|p| p.http.is_none());
         anyhow::ensure!(
             !adding_http || self.directory(&row.id).join("egress-bootstrap").exists(),
             "VM {} needs stop and prepare once before enabling HTTP egress; its current guest has no proxy bootstrap",
@@ -74,13 +77,14 @@ impl Runtime {
             spec,
             network,
             before,
+            before_valid,
             after,
         }))
     }
     pub(crate) fn egress_pending(&self, id: &str) -> std::path::PathBuf {
         self.config.data_dir().join("egress-pending").join(id)
     }
-    pub(super) fn mark_egress_pending(&self, id: &str) -> anyhow::Result<()> {
+    pub(crate) fn mark_egress_pending(&self, id: &str) -> anyhow::Result<()> {
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
         firemage_wire::ensure_asset_id(id)?;
         std::fs::DirBuilder::new()
@@ -105,6 +109,10 @@ impl Runtime {
         let mut rules = Vec::new();
         let mut listeners = Vec::new();
         for change in changes {
+            anyhow::ensure!(
+                after || change.before_valid,
+                "previous egress authorization unavailable"
+            );
             let policy = if after { &change.after } else { &change.before };
             let attachment = change
                 .spec
@@ -113,10 +121,10 @@ impl Runtime {
                 .context("missing network attachment")?;
             replacements.push(firemage_egress_proxy::Replacement {
                 id: change.row.id.clone(),
-                guest: attachment.address,
-                gateway: change.network.gateway,
+                identity: change.network.identity(attachment)?,
                 policy: policy.clone(),
-                secrets: Arc::new(self.secrets().await?.scoped(change.row.owner_id.clone())),
+                secrets: self.egress_secrets(&change.row.owner_id).await?,
+                unix_grants: self.resolve_unix_grants(&change.row.owner_id, policy.as_ref())?,
             });
             let ports = policy.as_ref().map(EgressPolicy::ports).unwrap_or_default();
             listeners.push((
@@ -124,6 +132,7 @@ impl Runtime {
                 crate::network::listeners(&change.network, &ports),
             ));
             rules.push(firemage_network::RulesReplacement {
+                routing: self.network_routing()?,
                 id: change.row.id.clone(),
                 network: change.network.clone(),
                 attachment: attachment.clone(),
@@ -148,7 +157,13 @@ impl Runtime {
                 .network
                 .as_ref()
                 .context("missing network attachment")?;
-            firemage_network::resume(&change.row.id, &change.network, attachment).await?;
+            firemage_network::resume(
+                &self.network_routing()?,
+                &change.row.id,
+                &change.network,
+                attachment,
+            )
+            .await?;
         }
         for change in changes {
             let _ = std::fs::remove_file(self.egress_pending(&change.row.id));
@@ -166,8 +181,11 @@ impl Runtime {
     }
     async fn block_failed_egress(&self, changes: &[Change], error: &anyhow::Error) {
         for change in changes {
+            tracing::error!(vm = %change.row.id, error = %format_args!("{error:#}"), "egress live update failed; vm isolated");
             let _ = self.mark_egress_pending(&change.row.id);
-            let _ = firemage_network::suspend(&change.row.id).await;
+            if let Ok(routing) = self.network_routing() {
+                let _ = firemage_network::suspend(&routing, &change.row.id).await;
+            }
             self.unregister_egress(&change.row.id).await;
             let _ = self.set_state(change.row.clone(), &change.row.state, Some(format!("Egress update failed: {error}; retry the policy update or restart Firemage to recover network access")), change.row.pid).await;
         }
@@ -185,10 +203,12 @@ impl Runtime {
         }
         for change in &changes {
             self.mark_egress_pending(&change.row.id)?;
+            self.fence_vm_tls_credentials(&change.row.id, &change.after)
+                .await;
         }
         let staged = async {
             for change in &changes {
-                firemage_network::quiesce(&change.row.id).await?;
+                firemage_network::quiesce(&self.network_routing()?, &change.row.id).await?;
             }
             self.replace_egress_engine(&changes, true).await?;
             commit.await
@@ -196,6 +216,9 @@ impl Runtime {
         .await;
         match staged {
             Ok(result) => {
+                for change in &changes {
+                    self.schedule_credentials_refresh(&change.row);
+                }
                 if let Err(error) = self.resume_egress_changes(&changes).await {
                     self.block_failed_egress(&changes, &error).await;
                     anyhow::bail!("policy saved, but live network activation failed: {error}");
@@ -205,9 +228,12 @@ impl Runtime {
             Err(error) => {
                 let restored = async {
                     for change in &changes {
-                        firemage_network::quiesce(&change.row.id).await?;
+                        firemage_network::quiesce(&self.network_routing()?, &change.row.id).await?;
                     }
                     self.replace_egress_engine(&changes, false).await?;
+                    for change in &changes {
+                        self.schedule_credentials_refresh(&change.row);
+                    }
                     self.resume_egress_changes(&changes).await
                 }
                 .await;

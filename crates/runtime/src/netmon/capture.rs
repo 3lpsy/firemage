@@ -2,7 +2,7 @@ use firemage_network::{Counter, MonitorRules};
 use firemage_wire::{MonitoringLevel, NetworkEvent};
 use std::{
     collections::{BTreeMap, HashMap},
-    net::Ipv4Addr,
+    net::IpAddr,
     sync::{Arc, Mutex, atomic::AtomicU64},
 };
 use tokio::sync::mpsc;
@@ -15,7 +15,7 @@ pub(crate) type Captures = Arc<Mutex<HashMap<String, Arc<Capture>>>>;
 pub struct CaptureActive;
 impl std::fmt::Display for CaptureActive {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("network capture is active; stop the VM or pick a finished run")
+        f.write_str("network history is active; stop the VM or pick a finished run")
     }
 }
 impl std::error::Error for CaptureActive {}
@@ -31,15 +31,17 @@ pub(crate) struct Live {
     /// Last raw reading, subtracted to turn readings into deltas.
     pub last: BTreeMap<String, Counter>,
     pub stats: firemage_netmon::Stats,
+    pub base_stats: firemage_netmon::Stats,
     pub nflog_unavailable: bool,
 }
 
 /// One monitored VM: kernel session, writer task and shared totals.
 pub(crate) struct Capture {
+    pub(super) websockets: Mutex<super::websocket::Sessions>,
     pub vm_id: String,
     pub owner: String,
     pub run: Option<String>,
-    pub guest: Ipv4Addr,
+    pub guest: IpAddr,
     pub level: MonitoringLevel,
     pub rules: MonitorRules,
     pub(super) session: Option<Arc<firemage_netmon::Session>>,
@@ -47,6 +49,10 @@ pub(crate) struct Capture {
     /// Events the proxy sink could not queue; the writer folds them into `dropped` markers.
     pub(super) sink_dropped: AtomicU64,
     pub(super) live: Arc<Mutex<Live>>,
+    pub(super) admission_closed: CancellationToken,
+    pub(super) counter_read: tokio::sync::Mutex<()>,
+    pub(super) checkpoint: tokio::sync::Mutex<()>,
+    pub(super) stop_reason: Mutex<super::reasons::CaptureStopReason>,
     pub(super) stop: CancellationToken,
     pub(super) writer: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -60,7 +66,7 @@ impl Capture {
     pub fn live(&self) -> Live {
         let mut live = self.live.lock().expect("capture totals").clone();
         if let Some(session) = &self.session {
-            live.stats = session.stats();
+            live.stats = super::totals::add_stats(live.base_stats, session.stats());
         }
         live
     }
@@ -69,6 +75,9 @@ impl Capture {
     }
     /// Non-blocking hand-off from the proxy sink; a full channel counts as a drop.
     pub fn offer(&self, event: NetworkEvent) {
+        if self.admission_closed.is_cancelled() {
+            return;
+        }
         if self.tx.try_send(event).is_err() {
             self.sink_dropped
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);

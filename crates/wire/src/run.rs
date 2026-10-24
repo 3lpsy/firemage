@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// Per-run changes applied over a Job's stored spec at start; every field is optional.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunOverrides {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -23,6 +23,25 @@ pub struct RunOverrides {
     /// Replaces the VM's monitoring setting for this run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub monitoring: Option<crate::MonitoringSpec>,
+}
+
+/// Environment values, userdata, metadata and argv can hold credentials; keys and sizes print.
+impl std::fmt::Debug for RunOverrides {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use firemage_redact::{Items, Len, Redacted};
+        f.debug_struct("RunOverrides")
+            .field("command", &self.command.as_ref().map(|c| Items(c.len())))
+            .field(
+                "environment",
+                &self.environment.as_ref().map(BTreeMap::keys),
+            )
+            .field("userdata", &self.userdata.as_ref().map(|u| Len(u.len())))
+            .field("metadata", &self.metadata.as_ref().map(|_| Redacted))
+            .field("vcpus", &self.vcpus)
+            .field("memory_mib", &self.memory_mib)
+            .field("monitoring", &self.monitoring)
+            .finish()
+    }
 }
 
 impl RunOverrides {
@@ -56,6 +75,8 @@ impl RunOverrides {
         }
         if let Some(userdata) = &self.userdata {
             effective.userdata = Some(userdata.clone());
+            effective.userdata_asset = None;
+            effective.userdata_asset_refresh = Default::default();
         }
         if let Some(metadata) = &self.metadata {
             effective.metadata = Some(metadata.clone());
@@ -70,6 +91,7 @@ impl RunOverrides {
             effective.monitoring = monitoring.clone();
         }
         effective.validate()?;
+        effective.ensure_resolved_mmds()?;
         Ok(effective)
     }
 }
@@ -80,6 +102,7 @@ pub enum RunState {
     Starting,
     Running,
     Paused,
+    Stopping,
     Stopped,
     Failed,
     Unknown,
@@ -93,6 +116,7 @@ impl RunState {
             Self::Starting => "starting",
             Self::Running => "running",
             Self::Paused => "paused",
+            Self::Stopping => "stopping",
             Self::Stopped => "stopped",
             Self::Failed => "failed",
             Self::Unknown => "unknown",
@@ -117,12 +141,25 @@ pub struct Run {
     pub overrides: Option<RunOverrides>,
     /// Apparent size of the run disk and drive clones; an upper bound under reflink.
     pub disk_bytes: u64,
+    /// Current host allocation; omitted when the disks cannot be measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_usage: Option<RunDiskUsage>,
     /// Network monitoring rows recorded for this run.
     #[serde(default)]
     pub network_rows: u64,
     /// Bytes of pcap on disk for this run.
     #[serde(default)]
     pub network_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RunDiskUsage {
+    pub capacity_bytes: u64,
+    pub allocated_bytes: u64,
+    /// Unshared allocation, including metadata counted by the filesystem.
+    pub used_bytes: Option<u64>,
+    /// Unknown when the filesystem cannot reliably identify shared extents.
+    pub shared_bytes: Option<u64>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunList {
@@ -147,5 +184,5 @@ impl RunDelete {
 }
 
 #[cfg(test)]
-#[path = "run_tests.rs"]
+#[path = "tests/run_tests.rs"]
 mod tests;

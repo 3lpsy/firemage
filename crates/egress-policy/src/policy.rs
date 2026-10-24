@@ -1,13 +1,16 @@
+use crate::TcpTunnel;
 use ipnet::IpNet;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EgressPolicy {
-    #[serde(default = "default_inherit_upstream")]
-    pub inherit_upstream: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub upstream: Option<UpstreamProxy>,
+    #[serde(skip)]
+    pub socks_listener: Option<crate::SocksListener>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub socks: Vec<crate::SocksRule>,
+    #[serde(skip)]
+    pub sources: Vec<crate::PolicyRevision>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub http: Option<HttpProxy>,
     #[serde(default)]
@@ -102,6 +105,16 @@ impl RuleAction {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HttpRule {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<firemage_outbound_types::OutboundConnection>,
+    #[serde(skip)]
+    pub resolved: Option<crate::ResolvedHttpRule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_identity: Option<firemage_managed_identity_types::HttpsClientIdentity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub websocket: Option<crate::WebSocketOptions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<crate::UpstreamRoute>,
     #[serde(default, skip_serializing_if = "RuleAction::is_allow")]
     pub action: RuleAction,
     #[serde(default)]
@@ -122,32 +135,48 @@ pub struct HttpRule {
     pub path_prefix: String,
     #[serde(default)]
     pub allowed_ips: Vec<IpNet>,
-    /// Seconds to wait for upstream response headers; unset means the default.
+    /// HTTP response-header or complete WebSocket handshake budget; unset uses the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_secs: Option<u32>,
+    /// Client labels (the proxy URL username) the rule applies to; empty matches every request.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clients: Vec<String>,
+    /// Real destination of an exact virtual `host`; DNS, `allowed_ips`, TLS and `Host` use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rewrite_host: Option<String>,
 }
 
 fn default_path() -> String {
     "/".into()
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TcpTunnel {
-    pub name: String,
-    pub listen_port: u16,
-    pub target_host: String,
-    pub target_port: u16,
-    #[serde(default)]
-    pub allowed_ips: Vec<IpNet>,
-}
-
 impl EgressPolicy {
+    pub fn is_socks_transport_enabled(&self, transport: crate::SocksTransport) -> bool {
+        self.socks_listener
+            .as_ref()
+            .is_some_and(|listener| match transport {
+                crate::SocksTransport::Tcp => listener.tcp,
+                crate::SocksTransport::Udp => listener.udp,
+            })
+            && self
+                .socks
+                .iter()
+                .any(|rule| rule.action == RuleAction::Allow && rule.transport == transport)
+    }
     pub fn ports(&self) -> Vec<u16> {
         self.http
             .iter()
             .map(|p| p.port)
             .chain(self.tunnels.iter().map(|t| t.listen_port))
+            .chain(
+                self.socks_listener
+                    .iter()
+                    .filter(|_| {
+                        self.is_socks_transport_enabled(crate::SocksTransport::Tcp)
+                            || self.is_socks_transport_enabled(crate::SocksTransport::Udp)
+                    })
+                    .map(|listener| listener.port),
+            )
             .collect()
     }
 }
@@ -155,7 +184,18 @@ impl EgressPolicy {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpstreamProxy {
+    /// Runtime-owned reference resolved with proxy authentication for each connection.
+    #[serde(skip)]
+    pub ca_secret: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub udp: Option<crate::SocksUdpOptions>,
     pub url: String,
+    /// Missing legacy settings preserve proxy-side DNS; new resources select it explicitly.
+    #[serde(default = "legacy_proxy_dns")]
+    pub dns: crate::DestinationDns,
+    /// Host-owned destination grants, populated only by runtime route resolution.
+    #[serde(skip)]
+    pub delegated_dns_hosts: crate::DelegatedHosts,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<firemage_request_signing::ValueSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -164,19 +204,6 @@ pub struct UpstreamProxy {
     pub ca_pem: Option<String>,
 }
 
-fn default_inherit_upstream() -> bool {
-    true
-}
-impl Default for EgressPolicy {
-    fn default() -> Self {
-        Self {
-            inherit_upstream: true,
-            upstream: None,
-            http: None,
-            tunnels: Vec::new(),
-        }
-    }
-}
 impl EgressPolicy {
     pub fn secret_names(&self) -> Vec<&str> {
         let mut sources = Vec::new();
@@ -188,16 +215,41 @@ impl EgressPolicy {
                 }
             }
         }
-        if let Some(upstream) = &self.upstream {
-            sources.extend(upstream.username.iter());
-            sources.extend(upstream.password.iter());
+        for route in self.upstream_routes().flatten() {
+            if let crate::UpstreamRoute::Inline { proxy } = route {
+                sources.extend(proxy.username.iter());
+                sources.extend(proxy.password.iter());
+            }
         }
         let mut names: Vec<_> = sources
             .into_iter()
             .filter_map(|source| source.secret_name())
             .collect();
+        names.extend(
+            self.upstream_routes()
+                .flatten()
+                .filter_map(|route| match route {
+                    crate::UpstreamRoute::Inline { proxy } => proxy.ca_secret.as_deref(),
+                    _ => None,
+                }),
+        );
         names.sort_unstable();
         names.dedup();
         names
+    }
+}
+
+fn legacy_proxy_dns() -> crate::DestinationDns {
+    crate::DestinationDns::Proxy
+}
+
+impl EgressPolicy {
+    pub fn provider_references(&self) -> Vec<&str> {
+        self.http
+            .iter()
+            .flat_map(|http| &http.rules)
+            .filter_map(|rule| rule.signing.as_ref())
+            .filter_map(|signing| signing.provider_reference())
+            .collect()
     }
 }

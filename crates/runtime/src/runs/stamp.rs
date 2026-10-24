@@ -9,7 +9,7 @@ pub(crate) fn base_stamp(spec: &VmSpec) -> anyhow::Result<String> {
     let inputs = json!({
         "rootfs": spec.rootfs,
         "command": spec.workload.as_ref().and_then(|w| w.command.as_ref()),
-        "init": "1",
+        "init": "4",
         "drives": spec.drives,
     });
     Ok(hex::encode(Sha256::digest(serde_json::to_vec(&inputs)?)))
@@ -20,7 +20,8 @@ impl Runtime {
         self.directory(id).join("base-stamp")
     }
     fn is_seed_init_present(&self, id: &str) -> bool {
-        std::fs::read(self.directory(id).join("oci-init-version")).is_ok_and(|v| v == b"1\n")
+        std::fs::read(self.directory(id).join("oci-init-version"))
+            .is_ok_and(|v| v == b"1\n" || v == b"3\n" || v == b"4\n")
     }
     /// Job start: a base matching the stamp is kept, an unstamped one is adopted unless the
     /// workload needs the newer init, and anything else is removed so `materialize_assets`
@@ -35,7 +36,10 @@ impl Runtime {
             None => {
                 !dir.join("rootfs.ext4").exists()
                     || !spec.is_seed_init_required()
-                    || self.is_seed_init_present(id)
+                    || (self.is_seed_init_present(id)
+                        && (spec.mounts.is_empty()
+                            || std::fs::read(dir.join("oci-init-version"))
+                                .is_ok_and(|v| v == b"3\n" || v == b"4\n")))
             }
         };
         if !keep {

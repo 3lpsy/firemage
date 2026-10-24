@@ -13,6 +13,7 @@ pub fn VmPicker(
 ) -> Element {
     let mut open = use_signal(|| false);
     let mut search = use_signal(String::new);
+    let pagination = firemage_webui_component_controls::use_pagination(search());
     let mut active = use_signal(|| None::<usize>);
     let mut trigger = use_signal(|| None::<Rc<MountedData>>);
     let mut options = use_signal(HashMap::<usize, Rc<MountedData>>::new);
@@ -58,16 +59,25 @@ pub fn VmPicker(
         })
         .cloned()
         .collect();
+    let resource_total = rows.len();
+    let matching_total = matching.len();
+    let matching = if resource_total > 25 {
+        pagination.slice(&matching).to_vec()
+    } else {
+        matching
+    };
+    use_effect(move || {
+        pagination.state.read();
+        active.set(None);
+    });
     let keyboard_rows = matching.clone();
-    let duplicate_names: std::collections::HashSet<_> = rows
-        .iter()
-        .filter(|vm| {
-            rows.iter()
-                .filter(|other| crate::model::vm_name(other) == crate::model::vm_name(vm))
-                .count()
-                > 1
-        })
-        .map(crate::model::vm_name)
+    let mut counts = HashMap::new();
+    for vm in &rows {
+        *counts.entry(crate::model::vm_name(vm)).or_insert(0usize) += 1;
+    }
+    let duplicate_names: std::collections::HashSet<_> = counts
+        .into_iter()
+        .filter_map(|(name, count)| (count > 1).then_some(name))
         .collect();
     let list_id = format!("{id}-options");
     let keyboard_id = id.clone();
@@ -110,6 +120,9 @@ pub fn VmPicker(
                                 if duplicate_names.contains(&crate::model::vm_name(vm)) { span { class: "small mono muted", "{text(vm, \"id\")}" } }
                             }
                         }
+                    }
+                    if resource_total > 25 {
+                        firemage_webui_component_controls::Pager { pagination, total: matching_total, resource_total, label: "Option pages" }
                     }
                     if matching.is_empty() { p { class: "small muted", "No matching compatible VMs." } }
                 }

@@ -1,6 +1,6 @@
 use super::fixtures::{Server, digest};
 use crate::{RegistryOptions, registry::Registry};
-use axum::{Router, routing::get};
+use axum::{Router, http::Method, routing::get};
 use serde_json::json;
 use std::sync::{
     Arc,
@@ -12,35 +12,24 @@ fn manifest(config: &[u8]) -> Vec<u8> {
         "config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":digest(config),"size":config.len()},"layers":[]})).unwrap()
 }
 
-fn registry(server: &Server, tag: &str) -> Registry {
-    Registry::new(
-        &format!(
-            "{}/test/image:{tag}",
-            server.origin.trim_start_matches("https://")
-        ),
-        &RegistryOptions {
-            ca_pem: Some(server.pem.clone()),
-            ..Default::default()
-        },
-    )
-    .unwrap()
-}
-
 #[tokio::test]
-async fn tagged_manifest_is_resolved_once_and_config_stays_on_its_digest() {
+async fn a_tag_resolves_once_per_pull_and_later_documents_stay_on_its_digest() {
     let original = manifest(b"original");
     let changed = manifest(b"changed");
     let pin = digest(&original);
-    let calls = Arc::new(AtomicUsize::new(0));
-    let handler_calls = calls.clone();
+    let gets = Arc::new(AtomicUsize::new(0));
+    let handler_gets = gets.clone();
     let tagged = original.clone();
     let header = pin.clone();
     let server = Server::start(
         Router::new()
             .route(
                 "/v2/test/image/manifests/latest",
-                get(move || {
-                    let body = if handler_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                get(move |method: Method| {
+                    // An anonymous HEAD is unconfirmed, so the GET decides; the tag then moves.
+                    let first =
+                        method != Method::GET || handler_gets.fetch_add(1, Ordering::SeqCst) == 0;
+                    let body = if first {
                         tagged.clone()
                     } else {
                         changed.clone()
@@ -62,16 +51,13 @@ async fn tagged_manifest_is_resolved_once_and_config_stays_on_its_digest() {
             ),
     )
     .await;
-    let mut registry = registry(&server, "latest");
-    let first = registry.manifest().await.unwrap();
-    assert_eq!(registry.reference.digest(), Some(pin.as_str()));
-    assert_eq!(
-        registry.blob_bytes(first.config(), 1024).await.unwrap(),
-        b"original"
-    );
-    let second = registry.manifest().await.unwrap();
+    let (_cache, mut pull) = server.pull(":latest");
+    let first = pull.manifest().await.unwrap();
+    assert_eq!(pull.registry.reference.digest(), Some(pin.as_str()));
+    assert_eq!(pull.config(first.config()).await.unwrap(), b"original");
+    let second = pull.manifest().await.unwrap();
     assert_eq!(first.config().digest(), second.config().digest());
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(gets.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
@@ -86,9 +72,9 @@ async fn tag_without_digest_header_resolves_from_content() {
         }),
     ))
     .await;
-    let mut registry = registry(&server, "stable");
-    registry.manifest().await.unwrap();
-    assert_eq!(registry.reference.digest(), Some(pin.as_str()));
+    let (_cache, mut pull) = server.pull(":stable");
+    pull.manifest().await.unwrap();
+    assert_eq!(pull.registry.reference.digest(), Some(pin.as_str()));
 }
 
 #[tokio::test]
@@ -102,9 +88,9 @@ async fn tag_rejects_mismatched_or_malformed_advertised_digest() {
             }),
         ))
         .await;
-        let mut registry = registry(&server, "stable");
-        assert!(registry.manifest().await.is_err());
-        assert!(registry.reference.digest().is_none());
+        let (_cache, mut pull) = server.pull(":stable");
+        assert!(pull.manifest().await.is_err());
+        assert!(pull.registry.reference.digest().is_none());
     }
 }
 

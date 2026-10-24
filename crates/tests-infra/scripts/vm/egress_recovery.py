@@ -1,5 +1,7 @@
 """Preserve guest egress policy across daemon recovery and managed snapshots."""
+import copy
 import hashlib
+import ipaddress
 import json
 import urllib.request
 import urllib.error
@@ -17,8 +19,19 @@ def recovery(harness, target, gateway, network, policy, plain, tls, host_port):
     harness.networks.append(network)
     tls.stage = "initial"
     script = guest_script(target, gateway, plain_port, tls_port, host_port)
-    attachment = harness.request("GET", f"/v1/networks/{network}/suggestion")
-    vm = harness.define("egress-recovery", script, network=attachment, egress=policy)
+    # Address and MAC are omitted, so the server assigns them; they must survive the restart below.
+    definitions = [copy.deepcopy(policy), copy.deepcopy(policy)]
+    definitions[0]["http"]["rules"] = [policy["http"]["rules"][0]]
+    definitions[0]["http"].pop("upstream_ca_pem", None)
+    definitions[1]["http"]["rules"] = [policy["http"]["rules"][1]]
+    definitions[1]["tunnels"] = []
+    policies = [harness.request("POST", "/v1/egress/policies", {
+        "alias": f"ordered-recovery-{index}", "policy": definition})["id"]
+        for index, definition in enumerate(definitions)]
+    vm = harness.define("egress-recovery", script, network={"network": network}, egress_policies=policies)
+    assigned = harness.request("GET", f"/v1/vms/{vm}")["spec"]["network"]
+    assert (ipaddress.ip_address(assigned["address"]) in ipaddress.ip_network(definition["subnet"], strict=False)
+            and assigned["mac"].startswith("02:")), assigned
     harness.action(vm, "start")
     wait_for("initial guest egress", lambda: "FIREMAGE_EGRESS_INITIAL_OK" in harness.console(vm))
     initial = harness.request("GET", f"/v1/vms/{vm}/egress")
@@ -27,6 +40,8 @@ def recovery(harness, target, gateway, network, policy, plain, tls, host_port):
     harness.stop_server()
     harness.start_server()
     harness.state(vm, "running", timeout=20)
+    assert harness.request("GET", f"/v1/vms/{vm}")["spec"]["network"] == assigned
+    assert harness.request("GET", f"/v1/vms/{vm}")["spec"]["egress_policies"] == policies
     recovered = harness.request("GET", f"/v1/vms/{vm}/egress")
     assert recovered["active"] and recovered["ca_fingerprint"] == initial["ca_fingerprint"], recovered
     tls.stage = "restarted"
@@ -74,6 +89,7 @@ def recovery(harness, target, gateway, network, policy, plain, tls, host_port):
     harness.request("DELETE", f"/v1/snapshots/{uploaded['id']}")
     with seed.open("rb") as source:
         assert hashlib.file_digest(source, "sha256").digest() == seed_digest, "restore changed the guest's mounted seed disk"
+    assert harness.request("GET", f"/v1/vms/{vm}")["spec"]["egress_policies"] == policies
     restored = harness.request("GET", f"/v1/vms/{vm}/egress")
     assert restored["active"] and restored["ca_fingerprint"] == initial["ca_fingerprint"], restored
     harness.action(vm, "resume")
@@ -84,7 +100,7 @@ def recovery(harness, target, gateway, network, policy, plain, tls, host_port):
     for phase in ("initial", "restart", "restore"):
         assert f"/allowed/{phase}" in plain.paths, plain.paths
         assert f"/allowed/{phase}" in tls.paths, tls.paths
-    print("PASS egress recovery: daemon restart, stable CA, unchanged seed disk, snapshot upload/download, source VM/network deletion, renamed target network, cross-VM restore, independent disks, HTTP/TLS allow and deny", flush=True)
+    print("PASS ordered egress recovery: policy order and separate destination trust, daemon restart, stable CA, unchanged seed disk, snapshot upload/download, source VM/network deletion, renamed target network, cross-VM restore, independent disks, HTTP/TLS allow and deny", flush=True)
 
 
 def guest_script(target, gateway, plain_port, tls_port, host_port):

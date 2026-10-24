@@ -1,6 +1,5 @@
 use anyhow::Context;
-use std::path::Path;
-use tokio::io::AsyncWriteExt;
+use std::{io::Write, os::unix::fs::OpenOptionsExt, path::Path};
 
 pub(crate) async fn oci(
     image: &str,
@@ -10,8 +9,8 @@ pub(crate) async fn oci(
     command_override: Option<&[String]>,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
-        (16..=32768).contains(&size_mib),
-        "OCI disk size must be 16-32768 MiB"
+        (16..=firemage_wire::MAX_OCI_DISK_MIB).contains(&size_mib),
+        "OCI disk size must be 16-65536 MiB"
     );
     let parent = destination
         .parent()
@@ -24,6 +23,23 @@ pub(crate) async fn oci(
         command_override,
     )
     .await?;
+    let destination = destination.to_owned();
+    let runtime = tokio::runtime::Handle::current();
+    // Metadata walks and temporary-tree deletion stay off the async executor, including on error.
+    tokio::task::spawn_blocking(move || {
+        prepare_image(&image)?;
+        runtime.block_on(crate::ext4(
+            image.rootfs(),
+            &destination,
+            size_mib,
+            "rootfs",
+        ))
+    })
+    .await
+    .context("OCI disk preparation worker failed")?
+}
+
+fn prepare_image(image: &firemage_oci::Image) -> anyhow::Result<()> {
     anyhow::ensure!(
         image.has_file("/bin/sh")?,
         "OCI simple path requires /bin/sh, mount and reboot; supply a bootable rootfs for minimal images"
@@ -38,17 +54,14 @@ pub(crate) async fn oci(
         "OCI non-root USER requires a BYO init"
     );
     let init = crate::oci_init::init(process)?;
-    let init_path = image.rootfs().join("firemage-init");
-    let mut init_file = tokio::fs::OpenOptions::new()
+    let mut init_file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o755)
-        .open(init_path)
-        .await
+        .open(image.rootfs().join("firemage-init"))
         .context("OCI image reserves /firemage-init")?;
-    init_file.write_all(init.as_bytes()).await?;
-    init_file.sync_all().await?;
+    init_file.write_all(init.as_bytes())?;
+    init_file.sync_all()?;
     drop(init_file);
-    image.finalize()?;
-    crate::ext4(image.rootfs(), destination, size_mib, "rootfs").await
+    image.finalize()
 }

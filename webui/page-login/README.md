@@ -1,7 +1,7 @@
 # page-login
 
-Password login and the configured OpenID Connect entry point.
+Password and OpenID Connect sign-in page shown before the authenticated app shell.
 
-- `page` crate in the desktop web UI.
-- Rendered by the authenticated app shell.
-- Mutations use the server session and CSRF token.
+- Uses `provider-auth` to establish an HttpOnly cookie session and clears the password after each attempt.
+- Offers the server's OIDC redirect only when enabled; no bearer credentials enter browser storage.
+- Shows expired-session and failed-OIDC messages. The server validates login origin and applies authentication rate limits.

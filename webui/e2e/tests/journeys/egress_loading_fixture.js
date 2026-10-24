@@ -15,5 +15,5 @@ window.fetch = function(input, init) {
             },
         }));
     }
-    return original.call(this, input, init);
+    return original.call(window, input, init);
 };

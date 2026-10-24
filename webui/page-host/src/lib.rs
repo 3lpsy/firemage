@@ -1,4 +1,5 @@
 //! Live host capacity and runtime prerequisites.
+mod updater;
 use dioxus::prelude::*;
 use firemage_webui_component_controls::*;
 use firemage_webui_provider_api::get;
@@ -15,7 +16,10 @@ pub fn Host() -> Element {
                 div { class: "eyebrow", "OBSERVABILITY" }
                 h1 { "Host" }
             }
-            button { class: "icon-button", title: "Refresh host", "aria-label": "Refresh host", onclick: move |_| refresh += 1, Icon { name: "refresh", size: 16 } }
+            div { class: "actions",
+                if firemage_webui_provider_auth::use_auth().is_admin() { updater::Updater {} }
+                button { class: "icon-button", title: "Refresh host", "aria-label": "Refresh host", onclick: move |_| refresh += 1, Icon { name: "refresh", size: 16 } }
+            }
         }
         match host.read().as_ref() {
             Some(Ok(v)) => rsx! {
@@ -35,6 +39,20 @@ pub fn Host() -> Element {
                         unit: "GiB",
                     }
                     Metric { label: "Running VMs", value: v["vms"]["running"].to_string() }
+                }
+                if let Some(storage) = v.get("storage").filter(|storage| storage.is_object()) {
+                    section { class: "host-panel host-storage", h2 { "Storage" }
+                        div { class: "table-scroll", table { class: "compact-table", thead { tr { th { "Directory" } th { "Path" } th { "Disk used" } } }
+                            tbody { for row in storage["directories"].as_array().into_iter().flatten() { tr {
+                                td { {row["name"].as_str().unwrap_or_default()} }
+                                td { class: "mono small", {row["path"].as_str().unwrap_or_default()} }
+                                td { {size(row["allocated_bytes"].as_u64().unwrap_or_default())} if row["complete"] != true { " or more (partial)" } }
+                            } } }
+                        }
+                        }
+                        p { class: "small muted", "Allocated disk space, excluding separately listed folders. Hard links count once; filesystem-shared extents may count more than once. Updated at most once per minute." }
+                        p { class: "small muted", "Measured " {firemage_webui_provider_api::timestamp(&storage["measured_at"])} }
+                    }
                 }
                 section { class: "host-panel",
                     h2 { "Runtime" }

@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+firemage-outbound-types = { path = "../outbound-types" }
+firemage-managed-identity-types = { path = "../managed-identity-types" }
+firemage-network-types = { path = "../network-types" }
 anyhow.workspace = true
 serde.workspace = true
 ipnet.workspace = true
@@ -12,4 +15,5 @@ firemage-request-signing = { path = "../request-signing", default-features = fal
 url.workspace = true
 
 [dev-dependencies]
+toml.workspace = true
 serde_json.workspace = true

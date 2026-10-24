@@ -1,3 +1,4 @@
+use super::copy::{copy_private, snapshot_limits};
 use crate::Runtime;
 use anyhow::Context;
 use firemage_wire::{IsolationMode, VmSpec};
@@ -49,13 +50,32 @@ impl Runtime {
         let name = uuid::Uuid::new_v4().to_string();
         let guest_state = format!("/snapshots/{name}.state");
         let guest_memory = format!("/snapshots/{name}.memory");
-        fc.call("PUT", "/snapshot/create", serde_json::json!({"snapshot_type":"Full","snapshot_path":guest_state,"mem_file_path":guest_memory})).await?;
-        for (source, destination) in [(guest_state, state), (guest_memory, memory)] {
-            let source = self.jail_root(row).join(source.trim_start_matches('/'));
-            copy_private(&source, Path::new(destination)).await?;
-            tokio::fs::remove_file(source).await?;
+        let sources = [&guest_state, &guest_memory]
+            .map(|path| self.jail_root(row).join(path.trim_start_matches('/')));
+        let (state_limit, memory_limit) = snapshot_limits(&spec);
+        let mut copied = Vec::new();
+        let result = async {
+            fc.call("PUT", "/snapshot/create", serde_json::json!({"snapshot_type":"Full","snapshot_path":guest_state,"mem_file_path":guest_memory})).await?;
+            for (source, destination, limit) in [
+                (&sources[0], state, state_limit),
+                (&sources[1], memory, memory_limit),
+            ] {
+                copy_private(source, Path::new(destination), limit).await?;
+                copied.push(destination);
+            }
+            anyhow::Ok(())
         }
-        Ok(())
+        .await;
+        // Jail-side files never outlive the call; host copies only a successful one.
+        for source in &sources {
+            let _ = tokio::fs::remove_file(source).await;
+        }
+        if result.is_err() {
+            for destination in copied {
+                let _ = tokio::fs::remove_file(destination).await;
+            }
+        }
+        result
     }
     pub(crate) async fn snapshot_import(
         &self,
@@ -68,9 +88,13 @@ impl Runtime {
             return Ok((state.into(), memory.into()));
         }
         let mut paths = Vec::new();
-        for (source, name) in [(state, "restore.state"), (memory, "restore.memory")] {
+        let (state_limit, memory_limit) = snapshot_limits(&spec);
+        for (source, name, limit) in [
+            (state, "restore.state", state_limit),
+            (memory, "restore.memory", memory_limit),
+        ] {
             let destination = self.jail_root(row).join("snapshots").join(name);
-            copy_private(Path::new(source), &destination).await?;
+            copy_private(Path::new(source), &destination, limit).await?;
             super::own(&destination, self.jail_uid(&row.id)?, 0o400)?;
             paths.push(format!("/snapshots/{name}"));
         }
@@ -101,29 +125,14 @@ impl Runtime {
             self.resource_path_from(row, spec, &source, &name, !drive.read_only)
                 .await?;
         }
+        for volume in &spec.volumes {
+            let name = volume.file_name();
+            let source = self.directory(&row.id).join(&name);
+            self.resource_path_from(row, spec, &source, &name, true)
+                .await?;
+        }
         Ok(())
     }
-}
-async fn copy_private(source: &Path, destination: &Path) -> anyhow::Result<()> {
-    let mut input = tokio::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(source)
-        .await?;
-    anyhow::ensure!(
-        input.metadata().await?.is_file(),
-        "snapshot must be a regular file"
-    );
-    let mut output = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(destination)
-        .await
-        .context("snapshot destination must not exist")?;
-    tokio::io::copy(&mut input, &mut output).await?;
-    output.sync_all().await?;
-    Ok(())
 }
 
 pub(super) fn resolve_path(base: &Path, value: &str) -> anyhow::Result<String> {
@@ -147,6 +156,11 @@ pub(super) fn resolve_path(base: &Path, value: &str) -> anyhow::Result<String> {
             && name != "."
             && name != "..",
         "invalid snapshot filename"
+    );
+    // The startup sweep owns `.tmp` names in this directory.
+    anyhow::ensure!(
+        !name.ends_with(".tmp"),
+        "snapshot filenames cannot end in .tmp"
     );
     if path.is_absolute() {
         anyhow::ensure!(

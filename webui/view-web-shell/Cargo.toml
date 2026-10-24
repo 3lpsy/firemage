@@ -8,6 +8,9 @@ publish = false
 dioxus.workspace = true
 serde_json.workspace = true
 wasm-bindgen.workspace = true
+gloo-timers.workspace = true
+firemage-guest-protocol = { path = "../../crates/guest-protocol" }
+firemage-wire = { path = "../../crates/wire" }
 firemage-webui-component-controls = { path = "../component-controls" }
 firemage-webui-provider-api = { path = "../provider-api" }
 firemage-webui-provider-auth = { path = "../provider-auth" }

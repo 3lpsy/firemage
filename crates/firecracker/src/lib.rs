@@ -2,6 +2,13 @@ use anyhow::Context;
 use serde_json::Value;
 use std::{path::Path, time::Duration};
 
+mod linkage;
+mod version;
+pub use linkage::ensure_static;
+pub use version::{TESTED_MINOR, minor_release};
+
+const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+
 #[derive(Clone)]
 pub struct Firecracker {
     client: reqwest::Client,
@@ -10,6 +17,7 @@ impl Firecracker {
     pub fn new(socket: &Path) -> anyhow::Result<Self> {
         Ok(Self {
             client: reqwest::Client::builder()
+                .no_proxy()
                 .unix_socket(socket.to_path_buf())
                 .timeout(Duration::from_secs(120))
                 .redirect(reqwest::redirect::Policy::none())
@@ -45,12 +53,26 @@ impl Firecracker {
         if let Some(body) = body {
             request = request.json(body);
         }
-        let response = request
+        let mut response = request
             .send()
             .await
             .context("Firecracker socket request failed")?;
         let status = response.status().as_u16();
-        let text = response.text().await?;
+        anyhow::ensure!(
+            response
+                .content_length()
+                .is_none_or(|size| size <= MAX_RESPONSE_BYTES as u64),
+            "Firecracker response exceeds 8 MiB"
+        );
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            anyhow::ensure!(
+                chunk.len() <= MAX_RESPONSE_BYTES - bytes.len(),
+                "Firecracker response exceeds 8 MiB"
+            );
+            bytes.extend_from_slice(&chunk);
+        }
+        let text = String::from_utf8_lossy(&bytes).into_owned();
         let value = if text.is_empty() {
             Value::Null
         } else {

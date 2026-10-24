@@ -1,11 +1,14 @@
 use crate::{
-    RegistryOptions,
+    Cache, RegistryOptions,
     extract::{self, ExtractionBudget},
-    registry::Registry,
+    registry::Pull,
 };
 use anyhow::{Context, ensure};
 use oci_spec::image::ImageConfiguration;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 pub struct Image {
     directory: tempfile::TempDir,
@@ -39,7 +42,7 @@ pub async fn unpack(
     command_override: Option<&[String]>,
 ) -> anyhow::Result<Image> {
     ensure!(
-        (16 * 1024 * 1024..=32 * 1024 * 1024 * 1024).contains(&max_bytes),
+        (16 * 1024 * 1024..=64 * 1024 * 1024 * 1024).contains(&max_bytes),
         "invalid OCI extraction size limit"
     );
     tokio::time::timeout(
@@ -57,11 +60,19 @@ async fn unpack_inner(
     max_bytes: u64,
     command_override: Option<&[String]>,
 ) -> anyhow::Result<Image> {
-    let mut registry = Registry::new(image, options)?;
-    let manifest = registry.manifest().await?;
-    let config = registry
-        .blob_bytes(manifest.config(), 4 * 1024 * 1024)
-        .await?;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let directory = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .prefix(".firemage-oci-")
+        .tempdir_in(std::path::absolute(parent)?)?;
+    // Without the host cache, a private one lives and goes with this staging directory.
+    let cache = match &options.cache {
+        Some(cache) => cache.clone(),
+        None => Cache::open(&directory.path().join("cache"), 0)?,
+    };
+    let mut pull = Pull::new(image, options, cache)?;
+    let manifest = pull.manifest().await?;
+    let config = pull.config(manifest.config()).await?;
     let config: ImageConfiguration =
         serde_json::from_slice(&config).context("invalid OCI image configuration")?;
     ensure!(
@@ -75,13 +86,7 @@ async fn unpack_inner(
         "OCI configuration layer digests do not match the manifest"
     );
     let process = crate::process::process(&config, command_override)?;
-    use std::os::unix::fs::PermissionsExt;
-    let directory = tempfile::Builder::new()
-        .permissions(std::fs::Permissions::from_mode(0o700))
-        .prefix(".firemage-oci-")
-        .tempdir_in(parent)?;
     let root = directory.path().join("rootfs");
-    use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new().mode(0o700).create(&root)?;
     let mut result = Image {
         directory,
@@ -89,26 +94,47 @@ async fn unpack_inner(
         process,
         budget: ExtractionBudget::new(max_bytes, 1_000_000),
     };
+    for layer in manifest.layers() {
+        pull.lease(layer.digest().as_ref());
+    }
     let mut remaining = max_bytes;
+    let mut extract = Duration::ZERO;
     for (layer, diff_id) in manifest.layers().iter().zip(config.rootfs().diff_ids()) {
-        let archive = result.directory.path().join("layer");
-        registry.blob_file(layer, &archive, &mut remaining).await?;
+        // Cached and downloaded layers charge the same download budget.
+        ensure!(
+            layer.size() <= remaining,
+            "OCI download exceeds its size limit"
+        );
+        remaining -= layer.size();
+        let archive = pull.layer(layer).await?;
         let media_type = layer.media_type().to_string();
         let diff_id = diff_id.clone();
+        let started = Instant::now();
         // The blocking worker owns the temporary tree, including when its caller is cancelled.
         result = tokio::task::spawn_blocking(move || -> anyhow::Result<Image> {
             extract::apply_layer(
                 &result.root,
-                &archive,
+                archive,
+                result.directory.path(),
                 &media_type,
                 &diff_id,
                 &mut result.budget,
             )?;
-            std::fs::remove_file(archive)?;
             Ok(result)
         })
         .await
         .context("OCI extraction worker failed")??;
+        extract += started.elapsed();
     }
+    let stats = &pull.stats;
+    tracing::info!(
+        layers = manifest.layers().len(),
+        cached_layers = stats.cached_layers,
+        downloaded_layers = stats.downloaded_layers,
+        downloaded_bytes = stats.downloaded_bytes,
+        download_ms = stats.download.as_millis() as u64,
+        extract_ms = extract.as_millis() as u64,
+        "OCI image layers ready"
+    );
     Ok(result)
 }

@@ -9,22 +9,29 @@ fn form() -> Form {
         kernel: "vmlinux".into(),
         source: "local".into(),
         rootfs: "/assets/root.ext4".into(),
+        connection: Some(firemage_wire::OutboundConnection::direct()),
         rootfs_sha: String::new(),
         rootfs_size: "2048".into(),
         kind: "job".into(),
+        keep_latest: String::new(),
         command: String::new(),
         terminal: false,
         web_terminal: false,
         shell_command: String::new(),
+        shell_sessions: Default::default(),
         metadata: String::new(),
         registry: Default::default(),
         vcpus: "2".into(),
         memory: "512".into(),
         network: String::new(),
         address: String::new(),
+        address6: String::new(),
         mac: "06:00:00:00:00:02".into(),
         monitoring: "off".into(),
         userdata: String::new(),
+        userdata_asset: String::new(),
+        userdata_asset_refresh: Default::default(),
+        userdata_from_asset: false,
         boot_args: "console=ttyS0".into(),
     }
 }
@@ -44,13 +51,46 @@ fn monitoring_round_trips_through_the_spec_and_is_absent_when_off() {
     let mut off = form();
     off.network = "isolated".into();
     off.address = "10.77.0.2".into();
-    let cleared = super::spec::merge_guided(&spec, off.spec().unwrap());
+    let cleared = super::merge::merge_guided(&spec, off.spec().unwrap());
     assert!(cleared.get("monitoring").is_none());
     assert!(form().spec().unwrap().get("monitoring").is_none());
+    let mut assigned = form();
+    assigned.network = "isolated".into();
+    assigned.mac.clear();
+    assert!(assigned.spec().unwrap()["network"].get("mac").is_none());
     let mut invalid = form();
     invalid.network = "isolated".into();
     invalid.monitoring = "full".into();
     assert!(invalid.spec().is_err());
+}
+
+#[test]
+fn guided_ipv6_and_dual_stack_keep_each_address_through_toml() {
+    let mut input = form();
+    input.network = "ipv6".into();
+    input.address6 = "fd30::2".into();
+    let ipv6 = input.spec().unwrap();
+    assert!(ipv6["network"].get("address").is_none());
+    assert_eq!(ipv6["network"]["address6"], "fd30::2");
+    let parsed: firemage_wire::VmSpec = toml::from_str(&to_toml(&ipv6).unwrap()).unwrap();
+    assert!(parsed.network.as_ref().unwrap().address.is_none());
+    assert_eq!(
+        parsed
+            .network
+            .as_ref()
+            .unwrap()
+            .address6
+            .unwrap()
+            .to_string(),
+        "fd30::2"
+    );
+    let mut input = form();
+    input.network = "dual".into();
+    input.address = "172.30.0.2".into();
+    input.address6 = "fd30::2".into();
+    let dual = input.spec().unwrap();
+    assert_eq!(dual["network"]["address"], "172.30.0.2");
+    assert_eq!(dual["network"]["address6"], "fd30::2");
 }
 #[test]
 fn guided_offline_definition_omits_network_and_preserves_resources() {
@@ -241,9 +281,10 @@ fn guided_edits_preserve_hidden_settings_and_remove_cleared_fields() {
     input.source = "oci".into();
     input.rootfs = "alpine:3.22".into();
     input.registry = super::registry::RegistryForm::from_value(&base["rootfs"]["registry"]);
+    input.connection = serde_json::from_value(base["rootfs"]["connection"].clone()).ok();
     input.memory = "1024".into();
     input.rootfs_size = "4096".into();
-    let updated = super::spec::merge_guided(&base, input.spec().unwrap());
+    let updated = super::merge::merge_guided(&base, input.spec().unwrap());
     for key in [
         "attachments",
         "files",
@@ -271,6 +312,39 @@ fn toml_draft_preserves_incomplete_guided_inputs() {
 }
 
 #[test]
+fn unchanged_toml_returns_to_the_original_invalid_guided_input() {
+    let mut input = form();
+    input.source = "oci".into();
+    input.rootfs = "alpine:latest".into();
+    input.command = "asdfasdf".into();
+    let generated = to_toml(&input.draft().unwrap()).unwrap();
+    assert!(super::tabs::parse(&generated).is_err());
+    assert_eq!(
+        super::tabs::guided_value(&generated, &generated).unwrap(),
+        None,
+        "returning to Guided setup must retain the raw invalid command"
+    );
+}
+
+#[test]
+fn changed_toml_only_replaces_guided_fields_when_it_parses() {
+    let original = form().spec().unwrap();
+    let generated = to_toml(&original).unwrap();
+    for invalid in [
+        format!("{generated}\n["),
+        generated.replace("memory_mib = 512", "memory_mib = \"unfinished\""),
+    ] {
+        assert!(super::tabs::guided_value(&invalid, &generated).is_err());
+    }
+    let corrected = generated.replace("memory_mib = 512", "memory_mib = 1024");
+    let guided = super::tabs::guided_value(&corrected, &generated)
+        .unwrap()
+        .unwrap();
+    assert_eq!(guided["memory_mib"], 1024);
+    assert_eq!(guided["kernel"], original["kernel"]);
+}
+
+#[test]
 fn guided_external_edits_preserve_boot_sources() {
     let mut base = form().spec().unwrap();
     base["socket"] = json!("/run/external.sock");
@@ -278,7 +352,7 @@ fn guided_external_edits_preserve_boot_sources() {
     let mut input = form();
     input.mode = "socket".into();
     input.socket = "/run/external.sock".into();
-    let updated = super::spec::merge_guided(&base, input.spec().unwrap());
+    let updated = super::merge::merge_guided(&base, input.spec().unwrap());
     assert_eq!(updated["kernel"], base["kernel"]);
     assert_eq!(updated["rootfs"], base["rootfs"]);
 }
@@ -305,7 +379,7 @@ fn complete_guided_definition_preserves_all_sections_through_toml() {
         "drives":[{"id":"data","asset":{"kind":"local","path":"/assets/data"},"read_only":true}],
         "security":{"mode":"jailed","pids_max":200}
     });
-    let value = super::spec::merge_guided(&base, input.spec().unwrap());
+    let value = super::merge::merge_guided(&base, input.spec().unwrap());
     let validated = super::draft::validate(value, &Value::Null).unwrap();
     let restored: firemage_wire::VmSpec = toml::from_str(&to_toml(&validated).unwrap()).unwrap();
     assert!(restored.terminal);
@@ -340,7 +414,7 @@ fn workload_and_metadata_validate_before_saving_and_source_changes_clear_workloa
     input.metadata = "invalid JSON".into();
     assert!(input.spec().is_err());
     let base = json!({"kind":"persistent","workload":{"command":["sh"]}});
-    let changed = super::spec::merge_guided(&base, form().spec().unwrap());
+    let changed = super::merge::merge_guided(&base, form().spec().unwrap());
     assert!(changed.get("workload").is_none());
     assert_eq!(changed["kind"], "job");
     let mut invalid = form();
@@ -372,6 +446,17 @@ fn edit_validation_preserves_immutable_runtime_and_isolation() {
     super::draft::validate(changed, &original).unwrap();
 }
 
+/// New VM names follow the alias rule; an edit may keep the stored name.
+#[test]
+fn vm_names_follow_the_rule_unless_kept() {
+    let mut legacy = form();
+    legacy.name = "build_runner".into();
+    let spec = legacy.spec().unwrap();
+    let error = super::draft::validate(spec.clone(), &Value::Null).unwrap_err();
+    assert!(error.starts_with("VM name must be"), "{error}");
+    super::draft::validate(spec.clone(), &spec).unwrap();
+}
+
 #[test]
 fn web_terminal_defaults_validates_and_survives_guided_toml() {
     let mut input = form();
@@ -382,8 +467,47 @@ fn web_terminal_defaults_validates_and_survives_guided_toml() {
         restored["web_terminal"]["command"],
         json!(["/bin/sh", "-i"])
     );
-    let disabled = super::spec::merge_guided(&value, form().spec().unwrap());
+    let disabled = super::merge::merge_guided(&value, form().spec().unwrap());
     assert!(disabled.get("web_terminal").is_none());
+    // S9: limits set in TOML or through the CLI survive a guided save. The form loads and owns
+    // the default user and sessions, and TOML keeps the sessions table.
+    let mut limited = value.clone();
+    limited["web_terminal"]["max_sessions"] = json!(4);
+    limited["web_terminal"]["scrollback_kib"] = json!(1024);
+    limited["web_terminal"]["user"] = json!("agent");
+    limited["web_terminal"]["sessions"] = json!({"claude":{"command":["/bin/claude"]}});
+    let bash = |sessions: firemage_webui_view_web_shell::TerminalForm| {
+        let mut input = form();
+        input.web_terminal = true;
+        input.shell_command = r#"["/bin/bash","-l"]"#.into();
+        input.shell_sessions = sessions;
+        input.spec()
+    };
+    let loaded = firemage_webui_view_web_shell::TerminalForm::from_spec(&limited);
+    let saved = super::merge::merge_guided(&limited, bash(loaded).unwrap());
+    assert_eq!(
+        saved["web_terminal"],
+        json!({"command":["/bin/bash","-l"],"max_sessions":4,"scrollback_kib":1024,
+            "user":"agent","sessions":{"claude":{"command":["/bin/claude"]}}})
+    );
+    let restored: Value = toml::from_str(&to_toml(&saved).unwrap()).unwrap();
+    assert_eq!(restored["web_terminal"], saved["web_terminal"]);
+    let cleared = super::merge::merge_guided(&saved, bash(Default::default()).unwrap());
+    assert_eq!(
+        cleared["web_terminal"],
+        json!({"command":["/bin/bash","-l"],"max_sessions":4,"scrollback_kib":1024})
+    );
+    // The spec validation also checks the sessions, here a relative program.
+    let relative = firemage_webui_view_web_shell::TerminalForm {
+        user: String::new(),
+        sessions: vec![firemage_webui_view_web_shell::SessionRow {
+            name: "claude".into(),
+            command: r#"["claude"]"#.into(),
+            user: String::new(),
+        }],
+    };
+    let error = bash(relative).unwrap_err();
+    assert!(error.contains("web_terminal.sessions.claude"), "{error}");
     for command in ["[]", "[1]", "[\"sh\"]", "invalid"] {
         let mut input = form();
         input.web_terminal = true;
@@ -411,4 +535,153 @@ fn machine_summary_uses_display_labels() {
         machine_summary("persistent", "local", "socket", "external"),
         "Persistent · Socket · External"
     );
+}
+
+#[test]
+fn guided_edits_preserve_mounts_and_their_init_contract() {
+    let base = json!({"name":"runner","mount_init":"managed-v1","mounts":[{
+        "mount_id":"12345678-1234-1234-1234-123456789012","guest_path":"/workspace",
+        "direction":"host-to-vm","permissions":{"uid":1000,"gid":1000,"file_mode":416,"directory_mode":488,"xattrs":["user.comment"]}
+    }]});
+    let merged = super::merge::merge_guided(&base, form().spec().unwrap());
+    assert_eq!(merged["mounts"], base["mounts"]);
+    assert_eq!(merged["mount_init"], base["mount_init"]);
+    let text = to_toml(&merged).unwrap();
+    let restored: firemage_wire::VmSpec = toml::from_str(&text).unwrap();
+    assert_eq!(restored.mounts[0].permissions.file_mode, 0o640);
+    assert_eq!(restored.mounts[0].permissions.xattrs, vec!["user.comment"]);
+}
+
+// The guided form edits only the workload command; `tty` settings from TOML survive a save.
+#[test]
+fn guided_save_keeps_workload_tty_settings() {
+    let base =
+        json!({"name":"agent","workload":{"command":["/bin/old"],"tty":true,"tty_serial":false}});
+    let oci = |command: &str| {
+        let mut input = form();
+        input.source = "oci".into();
+        input.rootfs = "alpine:latest".into();
+        input.rootfs_size = "2048".into();
+        input.command = command.into();
+        input.spec().unwrap()
+    };
+    let updated = super::merge::merge_guided(&base, oci(r#"["/usr/bin/agent"]"#));
+    assert_eq!(
+        updated["workload"],
+        json!({"command":["/usr/bin/agent"],"tty":true,"tty_serial":false})
+    );
+    let cleared = super::merge::merge_guided(&base, oci(""));
+    assert_eq!(cleared["workload"], json!({"tty":true,"tty_serial":false}));
+    let plain = super::merge::merge_guided(&json!({"workload":{"command":["/bin/old"]}}), oci(""));
+    assert!(plain.get("workload").is_none());
+}
+#[test]
+fn keep_latest_is_a_job_setting_and_blank_clears_it() {
+    let mut input = form();
+    input.keep_latest = " 3 ".into();
+    let kept = input.spec().unwrap();
+    assert_eq!(kept["keep_latest"], 3);
+    for invalid in ["0", "1001", "x"] {
+        let mut input = form();
+        input.keep_latest = invalid.into();
+        let error = input.spec().unwrap_err();
+        assert!(error.contains("Keep latest runs"), "{invalid}: {error}");
+    }
+    let mut persistent = form();
+    persistent.kind = "persistent".into();
+    persistent.keep_latest = "3".into();
+    assert!(persistent.spec().unwrap().get("keep_latest").is_none());
+    let cleared = super::merge::merge_guided(&kept, form().spec().unwrap());
+    assert!(cleared.get("keep_latest").is_none());
+}
+
+#[test]
+fn userdata_source_switches_replace_the_other_field() {
+    let asset = "00000000-0000-4000-8000-000000000001";
+    let base = json!({"userdata": "echo inline", "files": []});
+    let mut input = form();
+    input.userdata = "echo kept for switching back".into();
+    input.userdata_from_asset = true;
+    assert!(input.spec().is_err(), "an asset source needs an asset");
+    let mut input = form();
+    input.userdata_from_asset = true;
+    input.userdata_asset = asset.into();
+    input.userdata_asset_refresh = firemage_wire::AssetRefreshPolicy::OnStart;
+    let updated = super::merge::merge_guided(&base, input.spec().unwrap());
+    assert_eq!(updated["userdata_asset"], asset);
+    assert_eq!(updated["userdata_asset_refresh"], "on_start");
+    assert!(updated.get("userdata").is_none());
+    let mut input = form();
+    input.userdata = "echo back".into();
+    let restored = super::merge::merge_guided(&updated, input.spec().unwrap());
+    assert_eq!(restored["userdata"], "echo back");
+    assert!(restored.get("userdata_asset").is_none());
+    assert!(restored.get("userdata_asset_refresh").is_none());
+}
+
+#[test]
+fn boot_summary_names_the_userdata_source() {
+    use super::guided::boot_summary;
+    assert_eq!(
+        boot_summary(0, true, false, Some("agent-init")),
+        "0 inline files · Userdata asset agent-init"
+    );
+    assert_eq!(
+        boot_summary(2, false, true, None),
+        "2 inline files · Userdata configured"
+    );
+    assert_eq!(boot_summary(1, false, false, None), "1 inline files");
+}
+
+#[test]
+fn guided_remote_routes_preserve_dns_and_explicit_direct_clears_a_proxy() {
+    let mut input = form();
+    input.source = "remote".into();
+    input.rootfs = "https://images.example.com/root.ext4".into();
+    input.rootfs_sha = "a".repeat(64);
+    input.connection = Some(firemage_wire::OutboundConnection {
+        route: firemage_wire::OutboundRoute::Proxy {
+            proxy: "11111111-1111-1111-1111-111111111111".into(),
+        },
+        dns: Some(firemage_wire::DestinationDns::Server),
+    });
+    let original = input.spec().unwrap();
+    let mut edited = form();
+    edited.source = "remote".into();
+    edited.rootfs = "https://images.example.com/root.ext4".into();
+    edited.rootfs_sha = "a".repeat(64);
+    edited.connection = Some(firemage_wire::OutboundConnection::direct());
+    let merged = super::merge::merge_guided(&original, edited.spec().unwrap());
+    assert_eq!(
+        merged["rootfs"]["connection"],
+        json!({"route":{"mode":"direct"}})
+    );
+    assert_eq!(original["rootfs"]["connection"]["dns"], "server");
+}
+
+#[test]
+fn storage_connection_edits_preserve_other_sources_and_initialize_only_new_routes() {
+    let original = json!({"initrd":{"kind":"remote","url":"https://images.example.com/initrd","sha256":"a".repeat(64)},"drives":[{"id":"old","asset":{"kind":"remote","url":"https://images.example.com/data","sha256":"a".repeat(64)}}]});
+    let mut edited = original.clone();
+    edited["drives"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"new","asset":{"kind":"oci","image":"alpine:3.22","size_mib":32}}));
+    super::storage_connections::ensure_new_connections(&mut edited, &original);
+    assert!(edited["initrd"].get("connection").is_none());
+    assert!(edited["drives"][0]["asset"].get("connection").is_none());
+    assert_eq!(
+        edited["drives"][1]["asset"]["connection"]["route"]["mode"],
+        "direct"
+    );
+    let toml = super::spec::to_toml(&edited).unwrap();
+    let updated = super::storage_connections::update_connection(
+        &toml,
+        None,
+        firemage_wire::OutboundConnection::direct(),
+    )
+    .unwrap();
+    let parsed: serde_json::Value = toml::from_str(&updated).unwrap();
+    assert_eq!(parsed["drives"], edited["drives"]);
+    assert_eq!(parsed["initrd"]["connection"]["route"]["mode"], "direct");
 }

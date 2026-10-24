@@ -5,8 +5,15 @@ use rcgen::{
 use std::{fs, io::Write, path::Path, sync::Arc};
 use tokio_rustls::{
     TlsAcceptor,
-    rustls::{self, pki_types::PrivatePkcs8KeyDer},
+    rustls::{
+        self,
+        pki_types::{CertificateDer, PrivatePkcs8KeyDer, pem::PemObject},
+    },
 };
+
+#[cfg(test)]
+#[path = "tests/ca_tests.rs"]
+mod tests;
 
 pub(crate) struct Authority {
     cert: Certificate,
@@ -53,7 +60,7 @@ impl Authority {
             write_private(&cert_path, pem.as_bytes())?;
         }
         let certificates =
-            rustls_pemfile::certs(&mut pem.as_bytes()).collect::<std::io::Result<Vec<_>>>()?;
+            CertificateDer::pem_slice_iter(pem.as_bytes()).collect::<Result<Vec<_>, _>>()?;
         ensure!(
             certificates.len() == 1,
             "egress CA must contain exactly one certificate"
@@ -87,8 +94,9 @@ impl Authority {
 
     pub fn acceptor(&self, host: &str) -> Result<TlsAcceptor> {
         let key = KeyPair::generate()?;
-        let cert = CertificateParams::new(vec![host.to_owned()])?
-            .signed_by(&key, &self.cert, &self.key)?;
+        let mut params = CertificateParams::new(vec![host.to_owned()])?;
+        params.use_authority_key_identifier_extension = true;
+        let cert = params.signed_by(&key, &self.cert, &self.key)?;
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let mut config = rustls::ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()?

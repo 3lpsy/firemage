@@ -5,8 +5,8 @@ use super::{
     key::{FlowKey, bucket_start},
 };
 use crate::{
-    decode::{Decoded, inspect},
-    limits::{DECODE_PACKETS, FLOW_TABLE},
+    decode::{Decoded, inspect, parse_dns},
+    limits::{DECODE_PACKETS, DNS_DECODE_PPS, FLOW_TABLE},
     packet::Packet,
 };
 use firemage_wire::{NetworkEvent, Verdict};
@@ -16,7 +16,7 @@ use std::{
 };
 
 pub struct FlowTable {
-    guest: IpAddr,
+    guests: Vec<IpAddr>,
     nflog: bool,
     /// Gateway proxy and tunnel endpoints; TCP flows to them are `proxied`, not `allowed`.
     listeners: Vec<(IpAddr, u16)>,
@@ -27,6 +27,9 @@ pub struct FlowTable {
     recent: BTreeMap<(i64, u64), FlowKey>,
     next_seq: u64,
     dns: DnsPending,
+    dns_second: i64,
+    dns_decoded: u32,
+    dropped: u64,
     out: Vec<NetworkEvent>,
 }
 
@@ -36,9 +39,19 @@ impl FlowTable {
         Self::with_capacity(guest, nflog, FLOW_TABLE)
     }
 
+    pub fn new_many(guests: Vec<IpAddr>, nflog: bool) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            !guests.is_empty() && guests.len() <= 2,
+            "capture requires guest identities"
+        );
+        let mut table = Self::new(guests[0], nflog);
+        table.guests = guests;
+        Ok(table)
+    }
+
     pub fn with_capacity(guest: IpAddr, nflog: bool, capacity: usize) -> Self {
         Self {
-            guest,
+            guests: vec![guest],
             nflog,
             listeners: Vec::new(),
             capacity: capacity.max(1),
@@ -46,6 +59,9 @@ impl FlowTable {
             recent: BTreeMap::new(),
             next_seq: 0,
             dns: DnsPending::default(),
+            dns_second: i64::MIN,
+            dns_decoded: 0,
+            dropped: 0,
             out: Vec::new(),
         }
     }
@@ -67,6 +83,13 @@ impl FlowTable {
                 .is_some_and(|port| self.listeners.contains(&(key.remote, port)));
         if listener && !entry.is_denied_only() {
             Verdict::Proxied
+        } else if matches!(
+            key.proto,
+            crate::packet::Proto::Tcp | crate::packet::Proto::Udp
+        ) && key.guest_port.is_none()
+            && !entry.is_denied_only()
+        {
+            Verdict::Unknown
         } else {
             entry.verdict(self.nflog)
         }
@@ -85,6 +108,10 @@ impl FlowTable {
         std::mem::take(&mut self.out)
     }
 
+    pub fn take_dropped(&mut self) -> u64 {
+        std::mem::take(&mut self.dropped)
+    }
+
     /// A packet seen on the wire, scaled by the sampling `ratio`.
     pub fn observe(
         &mut self,
@@ -94,7 +121,7 @@ impl FlowTable {
         at: i64,
         ratio: u32,
     ) {
-        let (key, from_guest) = FlowKey::normalize(packet, self.guest, from_guest);
+        let (key, from_guest) = FlowKey::normalize_many(packet, &self.guests, from_guest);
         let n = u64::from(ratio.max(1));
         let entry = self.touch(key, at);
         entry.packets += n;
@@ -110,7 +137,7 @@ impl FlowTable {
 
     /// A packet nftables dropped, as reported by nflog.
     pub fn observe_denied(&mut self, packet: &Packet, bytes: &[u8], from_guest: bool, at: i64) {
-        let (key, from_guest) = FlowKey::normalize(packet, self.guest, from_guest);
+        let (key, from_guest) = FlowKey::normalize_many(packet, &self.guests, from_guest);
         let entry = self.touch(key, at);
         entry.denied_packets += 1;
         if from_guest {
@@ -123,6 +150,9 @@ impl FlowTable {
 
     /// Emits buckets past their grace period and timed-out DNS queries.
     pub fn expire(&mut self, now: i64) {
+        let (entries, nflog) = (&self.entries, self.nflog);
+        self.dns
+            .expire(now, &mut self.out, |key| verdict_for(entries, nflog, key));
         while let Some((&index, &key)) = self.recent.first_key_value() {
             let expired = self.entries.get(&key).is_some_and(|e| e.is_expired(now));
             if !expired {
@@ -134,19 +164,16 @@ impl FlowTable {
                 self.out.push(entry.to_event(&key, verdict));
             }
         }
-        let (entries, nflog) = (&self.entries, self.nflog);
-        self.dns
-            .expire(now, &mut self.out, |key| verdict_for(entries, nflog, key));
     }
 
     /// Emits everything, in bucket order.
     pub fn flush(&mut self, now: i64) {
+        let (entries, nflog) = (&self.entries, self.nflog);
+        self.dns
+            .flush(now, &mut self.out, |key| verdict_for(entries, nflog, key));
         let mut entries: Vec<_> = self.entries.drain().collect();
         self.recent.clear();
         entries.sort_by_key(|(_, e)| (e.bucket, e.first_seen));
-        let (empty, nflog) = (HashMap::new(), self.nflog);
-        self.dns
-            .flush(now, &mut self.out, |key| verdict_for(&empty, nflog, key));
         for (key, entry) in entries {
             let verdict = self.verdict(&key, &entry);
             self.out.push(entry.to_event(&key, verdict));
@@ -194,17 +221,42 @@ impl FlowTable {
         }
     }
 
-    /// Runs the decoders on the first payload-bearing packets of a flow.
+    /// DNS transactions keep arriving on reused sockets; other protocols need only initial metadata.
     fn inspect(&mut self, key: FlowKey, packet: &Packet, bytes: &[u8], at: i64) {
         let payload = packet.payload(bytes);
         let entry = self.entries.get_mut(&key).expect("touched");
-        if payload.is_empty() || entry.meta.decoded >= DECODE_PACKETS {
+        let is_dns = matches!(
+            key.proto,
+            crate::packet::Proto::Tcp | crate::packet::Proto::Udp
+        ) && (key.guest_port == Some(53) || key.remote_port == Some(53));
+        if payload.is_empty() {
             return;
         }
-        entry.meta.decoded += 1;
-        let Some(decoded) = inspect(key.proto, key.guest_port, key.remote_port, payload) else {
-            return;
+        let decoded = if is_dns {
+            let second = at.div_euclid(1000);
+            if second > self.dns_second {
+                self.dns_second = second;
+                self.dns_decoded = 0;
+            }
+            if self.dns_decoded >= DNS_DECODE_PPS {
+                self.dropped = self.dropped.saturating_add(1);
+                return;
+            }
+            self.dns_decoded += 1;
+            let payload = if key.proto == crate::packet::Proto::Tcp {
+                payload.get(2..)
+            } else {
+                Some(payload)
+            };
+            payload.and_then(parse_dns).map(Decoded::Dns)
+        } else {
+            if entry.meta.decoded >= DECODE_PACKETS {
+                return;
+            }
+            entry.meta.decoded += 1;
+            inspect(key.proto, key.guest_port, key.remote_port, payload)
         };
+        let Some(decoded) = decoded else { return };
         let meta = &mut entry.meta;
         match decoded {
             Decoded::Tls(hello) => {
@@ -239,10 +291,6 @@ impl FlowTable {
     }
 }
 
-fn verdict_for(entries: &HashMap<FlowKey, Entry>, nflog: bool, key: &FlowKey) -> Verdict {
-    match entries.get(key) {
-        Some(entry) => entry.verdict(nflog),
-        None if nflog => Verdict::Allowed,
-        None => Verdict::Unknown,
-    }
+fn verdict_for(entries: &HashMap<FlowKey, Entry>, nflog: bool, key: &FlowKey) -> Option<Verdict> {
+    entries.get(key).map(|entry| entry.verdict(nflog))
 }

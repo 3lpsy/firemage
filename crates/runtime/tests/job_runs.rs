@@ -77,6 +77,7 @@ async fn job_runs_get_fresh_disks_history_and_reject_prepare_and_double_start() 
             .unwrap();
         assert_eq!(started.state, VmState::Running);
         let runs = runtime.runs(&user.id, &vm.id).await.unwrap().runs;
+        assert_eq!(started.started_run_id.as_deref(), Some(runs[0].id.as_str()));
         assert_eq!(runs.len(), attempt + 1);
         assert_eq!(runs[0].number as usize, attempt + 1);
         assert_eq!(runs[0].state, RunState::Running);

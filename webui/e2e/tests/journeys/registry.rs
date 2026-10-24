@@ -3,8 +3,13 @@ use firemage_webui_e2e::Harness;
 use thirtyfour::{components::SelectElement, prelude::*};
 
 pub async fn registry(h: &Harness) -> Result<()> {
-    h.navigate("Secrets").await?;
-    h.button("+ Create secret").await?;
+    let proxy: serde_json::Value = h.client.post(format!("{}/v1/egress/proxies",h.url)).bearer_auth(&h.token)
+        .json(&serde_json::json!({"alias":"registry-route","proxy":{"url":"http://proxy.example.com:3128","dns":"proxy"}}))
+        .send().await?.error_for_status()?.json().await?;
+    let proxy_id = proxy["id"].as_str().context("registry proxy id")?;
+    h.navigate("Credentials").await?;
+    h.tab("Secrets").await?;
+    h.button("Create secret").await?;
     h.fill("secret-name", "registry-password").await?;
     h.fill("secret-value", "browser-registry-private-value")
         .await?;
@@ -17,6 +22,9 @@ pub async fn registry(h: &Harness) -> Result<()> {
     h.radio("asset-source", "OCI Image").await?;
     h.fill("vm-rootfs", "registry.example.com/jobs/runner:review")
         .await?;
+    h.select_value("vm-rootfs-connection-route", proxy_id)
+        .await?;
+    h.select_value("vm-rootfs-connection-dns", "server").await?;
     h.element(By::Css(".vm-form-registry > summary"))
         .await?
         .click()
@@ -39,6 +47,11 @@ pub async fn registry(h: &Harness) -> Result<()> {
     h.absent(By::Css(".vm-editor-page")).await?;
     let vms = h.api("/v1/vms").await?;
     let registry = &vms[0]["spec"]["rootfs"]["registry"];
+    let connection = &vms[0]["spec"]["rootfs"]["connection"];
+    anyhow::ensure!(
+        connection["route"]["proxy"] == proxy_id && connection["dns"] == "server",
+        "OCI route or DNS override lost"
+    );
     anyhow::ensure!(
         registry["auth"]["kind"] == "basic"
             && registry["auth"]["username"] == "robot-build"
@@ -61,7 +74,8 @@ pub async fn registry(h: &Harness) -> Result<()> {
     h.absent(By::Css(".vm-editor-page")).await?;
     let edited = h.api("/v1/vms").await?;
     anyhow::ensure!(
-        edited[0]["spec"]["rootfs"]["registry"] == *registry,
+        edited[0]["spec"]["rootfs"]["registry"] == *registry
+            && edited[0]["spec"]["rootfs"]["connection"] == *connection,
         "editing the VM discarded registry access settings"
     );
     h.button("Delete VM").await?;

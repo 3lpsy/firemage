@@ -4,7 +4,7 @@ members = ["crates/*", "webui/*"]
 default-members = ["crates/*"]
 
 [workspace.package]
-version = "0.16.15"
+version = "0.33.4"
 edition = "2024"
 license = "MIT"
 
@@ -16,6 +16,8 @@ serde_json = "1"
 toml = "0.8"
 tokio = { version = "1", features = ["full"] }
 axum = { version = "0.8", features = ["macros"] }
+axum-server = { version = "0.8", default-features = false, features = ["tls-rustls-no-provider"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 clap = { version = "4", features = ["derive", "env"] }
 sea-orm = { version = "1.1", features = ["sqlx-sqlite", "runtime-tokio-rustls", "macros"] }
@@ -29,7 +31,7 @@ ipnet = { version = "2", features = ["serde"] }
 url = "2"
 rpassword = "7"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 
@@ -39,8 +41,16 @@ gloo-net = "0.6"
 gloo-timers = { version = "0.3", features = ["futures"] }
 web-sys = { version = "0.3", features = ["Window", "Location", "RequestCredentials"] }
 
+[profile.release]
+lto = "thin"
+strip = "symbols"
+
 [profile.wasm-release]
 inherits = "release"
 opt-level = "s"
 lto = true
 strip = true
+
+# Mount journals hold 100k-entry manifests; unoptimized serde makes their tests crawl.
+[profile.dev.package.firemage-mount-sync]
+opt-level = 2

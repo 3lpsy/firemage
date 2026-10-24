@@ -19,7 +19,9 @@ struct Claims {
     azp: Option<String>,
     nonce: Option<String>,
 }
-pub(crate) async fn discovery(app: &App) -> anyhow::Result<(reqwest::Client, Value)> {
+pub(crate) async fn discovery(
+    app: &App,
+) -> anyhow::Result<(crate::oidc_transport::OidcClient, Value)> {
     let issuer = app
         .runtime
         .config
@@ -31,38 +33,13 @@ pub(crate) async fn discovery(app: &App) -> anyhow::Result<(reqwest::Client, Val
         is_secure_url(&url) && url.query().is_none() && url.fragment().is_none(),
         "OIDC issuer must be HTTPS without query or fragment"
     );
-    let mut builder = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(15));
-    if let Some(path) = &app.runtime.config.oidc_ca_cert {
-        anyhow::ensure!(
-            tokio::fs::metadata(path).await?.len() <= 1024 * 1024,
-            "OIDC CA certificate exceeds 1 MiB"
-        );
-        let pem = tokio::fs::read(path)
-            .await
-            .context("cannot read OIDC CA certificate")?;
-        let certificates =
-            reqwest::Certificate::from_pem_bundle(&pem).context("invalid OIDC CA certificate")?;
-        anyhow::ensure!(
-            !certificates.is_empty(),
-            "invalid OIDC CA certificate: no PEM certificates"
-        );
-        for certificate in certificates {
-            builder = builder.add_root_certificate(certificate);
-        }
-    }
-    let client = builder
-        .build()
-        .context("cannot configure OIDC HTTPS client")?;
+    let client = crate::oidc_transport::OidcClient::new(app).await?;
     let response = client
-        .get(format!(
+        .send(client.get(&format!(
             "{}/.well-known/openid-configuration",
             issuer.trim_end_matches('/')
-        ))
-        .send()
-        .await?
-        .error_for_status()?;
+        )))
+        .await?;
     let document: Value = bounded_json(response).await?;
     crate::ensure!(
         document["issuer"].as_str() == Some(issuer),
@@ -80,7 +57,7 @@ pub(crate) fn endpoint<'a>(document: &'a Value, name: &str) -> anyhow::Result<&'
     );
     Ok(endpoint)
 }
-// Unauthenticated and does a discovery fetch, so it draws on the login budget like `exchange`.
+// Unauthenticated and does a discovery fetch, so it draws on the global login budget like `exchange`.
 pub async fn configuration(State(app): State<App>) -> Result<Json<Value>> {
     crate::login::budget(&app).await?;
     let (_, doc) = discovery(&app).await?;
@@ -100,17 +77,13 @@ pub async fn exchange(
 }
 pub(crate) async fn verify(
     app: &App,
-    client: &reqwest::Client,
+    client: &crate::oidc_transport::OidcClient,
     doc: &Value,
     id_token: &str,
     nonce: Option<&str>,
 ) -> anyhow::Result<firemage_orm::users::Model> {
     anyhow::ensure!(id_token.len() <= 32768, "OIDC token too large");
-    let response = client
-        .get(endpoint(doc, "jwks_uri")?)
-        .send()
-        .await?
-        .error_for_status()?;
+    let response = client.send(client.get(endpoint(doc, "jwks_uri")?)).await?;
     let keys: jsonwebtoken::jwk::JwkSet = bounded_json(response).await?;
     let header = jsonwebtoken::decode_header(id_token).map_err(anyhow::Error::from)?;
     crate::ensure!(
@@ -130,6 +103,7 @@ pub(crate) async fn verify(
         .as_deref()
         .context("OIDC client ID is not configured")?;
     let mut validation = jsonwebtoken::Validation::new(header.alg);
+    validation.validate_nbf = true;
     validation.set_audience(&[client_id]);
     validation.set_issuer(&[app
         .runtime
@@ -173,6 +147,8 @@ pub(crate) async fn verify(
         !user.disabled,
         "OIDC identity is not linked to an active user"
     );
+    client.ensure_authorized().await?;
+    crate::oidc_replay::ensure_first_use(&app.runtime.db, id_token, claims.iat).await?;
     Ok(user)
 }
 

@@ -1,12 +1,12 @@
 //! Two-half pcap ring: the active file rotates over `<path>.1` at half the cap.
 use super::writer::{GLOBAL_HEADER_LEN, global_header, record_len, write_record};
 use crate::{
-    limits::{PCAP_SNAPLEN_FULL, PCAP_SNAPLEN_TRUNCATED, READ_BUFFER},
+    limits::{PCAP_SNAPLEN_FULL, PCAP_SNAPLEN_TRUNCATED, read_buffer},
     session::PcapConfig,
 };
 use std::{
-    fs::{self, File},
-    io::{self, BufWriter, Write},
+    fs::{self, File, OpenOptions},
+    io::{self, BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -30,7 +30,7 @@ pub fn previous_path(active: &Path) -> PathBuf {
 }
 
 impl Ring {
-    /// An existing active file is kept as the previous half so a restart loses nothing.
+    /// Resume compatible history, removing only an incomplete final record left by interruption.
     pub fn open(config: &PcapConfig) -> io::Result<Self> {
         let snaplen = if config.full_payload {
             PCAP_SNAPLEN_FULL
@@ -38,7 +38,8 @@ impl Ring {
             PCAP_SNAPLEN_TRUNCATED
         };
         let half = config.max_bytes / 2;
-        let min_half = GLOBAL_HEADER_LEN as u64 + record_len(READ_BUFFER, snaplen);
+        let min_half =
+            GLOBAL_HEADER_LEN as u64 + record_len(read_buffer(config.full_payload), snaplen);
         if half < min_half {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -47,21 +48,28 @@ impl Ring {
         }
         let active = config.path.clone();
         let previous = previous_path(&active);
-        if fs::metadata(&active)
-            .map(|m| m.len() > GLOBAL_HEADER_LEN as u64)
-            .unwrap_or(false)
-        {
-            fs::rename(&active, &previous)?;
-        }
-        let previous_bytes = fs::metadata(&previous).map(|m| m.len()).unwrap_or(0);
-        let file = start_file(&active, snaplen)?;
+        let previous_bytes = match fs::metadata(&previous) {
+            Ok(metadata) => metadata.len(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+            Err(error) => return Err(error),
+        };
+        let (file, active_bytes) = match OpenOptions::new().read(true).append(true).open(&active) {
+            Ok(mut file) => {
+                let bytes = validate_active(&mut file, snaplen)?;
+                (BufWriter::with_capacity(BUFFER, file), bytes)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                (start_file(&active, snaplen)?, GLOBAL_HEADER_LEN as u64)
+            }
+            Err(error) => return Err(error),
+        };
         Ok(Self {
             active,
             previous,
             half,
             snaplen,
             file,
-            active_bytes: GLOBAL_HEADER_LEN as u64,
+            active_bytes,
             previous_bytes,
         })
     }
@@ -107,4 +115,53 @@ fn start_file(path: &Path, snaplen: u32) -> io::Result<BufWriter<File>> {
     // The header lands on disk at once so the file is always a valid pcap.
     file.flush()?;
     Ok(file)
+}
+
+/// Validate before append; retain complete records and reject malformed history without mutation.
+fn validate_active(file: &mut File, snaplen: u32) -> io::Result<u64> {
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "pcap history is incompatible or invalid; retained files remain available",
+        )
+    };
+    let bytes = file.metadata()?.len();
+    let mut reader = BufReader::with_capacity(BUFFER, &mut *file);
+    let mut header = [0; GLOBAL_HEADER_LEN];
+    reader.read_exact(&mut header).map_err(|error| {
+        if error.kind() == io::ErrorKind::UnexpectedEof {
+            invalid()
+        } else {
+            error
+        }
+    })?;
+    if header != global_header(snaplen) {
+        return Err(invalid());
+    }
+    let mut position = GLOBAL_HEADER_LEN as u64;
+    while position < bytes {
+        if bytes - position < super::writer::RECORD_HEADER_LEN as u64 {
+            break;
+        }
+        let mut record = [0; super::writer::RECORD_HEADER_LEN];
+        reader.read_exact(&mut record)?;
+        let micros = u32::from_le_bytes(record[4..8].try_into().expect("timestamp"));
+        let included = u32::from_le_bytes(record[8..12].try_into().expect("included length"));
+        let original = u32::from_le_bytes(record[12..16].try_into().expect("original length"));
+        if included > snaplen || included > original || micros >= 1_000_000 {
+            return Err(invalid());
+        }
+        let end = position + record.len() as u64 + u64::from(included);
+        if end > bytes {
+            break;
+        }
+        reader.seek_relative(i64::from(included))?;
+        position = end;
+    }
+    drop(reader);
+    if position < bytes {
+        // A killed buffered writer can leave a header or payload fragment after the valid prefix.
+        file.set_len(position)?;
+    }
+    Ok(position)
 }

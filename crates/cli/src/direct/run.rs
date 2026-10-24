@@ -1,10 +1,12 @@
-use crate::backend::{Backend, DirectBackend};
-use firemage_engine::Scope;
+use crate::{backend::Backend, tail::LogTail};
+use firemage_doctor::Scope;
 use firemage_manifest::Output;
 use firemage_wire::{LogStream, Run, RunOverrides, Vm, VmAction, VmSpec, VmState};
-use std::{io::Write, path::PathBuf, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
-const ACTIVE: &[&str] = &["starting", "running", "paused", "ready", "unknown"];
+const ACTIVE: &[&str] = &[
+    "starting", "running", "stopping", "paused", "ready", "unknown",
+];
 
 /// Result of one foreground run; `exit` ends the process with the mirrored code.
 pub struct RunOutcome {
@@ -50,41 +52,6 @@ impl RunOutcome {
     }
 }
 
-/// Serial console echo: polls the latest log window and writes new bytes to stdout.
-struct SerialTail {
-    offset: u64,
-}
-impl SerialTail {
-    async fn pump(&mut self, direct: &DirectBackend, id: &str) {
-        let Ok(page) = direct
-            .runtime()
-            .read_log(
-                &direct.owner,
-                id,
-                None,
-                Some(LogStream::Serial),
-                Some(self.offset),
-            )
-            .await
-        else {
-            return;
-        };
-        if page.reset {
-            self.offset = 0;
-            return;
-        }
-        self.offset = page.offset;
-        use base64::Engine;
-        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&page.base64)
-            && !bytes.is_empty()
-        {
-            let mut out = std::io::stdout().lock();
-            let _ = out.write_all(&bytes);
-            let _ = out.flush();
-        }
-    }
-}
-
 /// Starts one VM and stays in the foreground until it stops or Ctrl-C. Preflight fails
 /// first; other VMs must be idle. Ctrl-C stops the VM cleanly and yields exit code 130.
 pub async fn run_vm(
@@ -117,14 +84,10 @@ pub async fn run_vm(
         );
     }
     let is_job = spec.kind().is_job();
-    // A Persistent serial log is appended across boots; start after what is already there.
-    let mut tail = SerialTail { offset: 0 };
-    if !is_job
-        && let Ok(page) = runtime
-            .read_log(owner, id, None, Some(LogStream::Serial), None)
-            .await
-    {
-        tail.offset = page.offset;
+    // The serial echo is best effort: a read error never ends the run.
+    let mut tail = LogTail::new(Some(LogStream::Serial), None);
+    if !is_job {
+        tail.skip_existing(backend, id).await;
     }
     // The handler is armed before the start so a signal during a long pull or seed build
     // is deferred until the start settles, never killing the process mid-write.
@@ -146,7 +109,19 @@ pub async fn run_vm(
             start.await?
         }
     };
-    started?;
+    let started = match started {
+        Ok(vm) => vm,
+        Err(error) => {
+            runtime.shutdown_egress().await;
+            runtime.shutdown_services().await;
+            runtime.shutdown_mount_workers().await?;
+            return Err(error);
+        }
+    };
+    let run_id = crate::job_follow::started_run(&started)?;
+    if run_id.is_some() {
+        tail = LogTail::new(Some(LogStream::Serial), run_id.as_deref());
+    }
     direct.record("vm.start", id).await?;
     let mut ticks = 0u32;
     loop {
@@ -157,54 +132,60 @@ pub async fn run_vm(
             }
         }
         if !quiet {
-            tail.pump(direct, id).await;
+            let _ = tail.pump(backend, id).await;
         }
         if interrupted {
             eprintln!("stopping {} ...", spec.name);
             // The refresh and stop run outside the select so a second signal cannot cut them.
-            runtime.action(owner, id, VmAction::Stop).await?;
+            runtime
+                .action(owner, id, crate::job_follow::stop_action(run_id.as_deref()))
+                .await?;
             direct.record("vm.stop", id).await?;
             break;
         }
         ticks += 1;
         if ticks.is_multiple_of(5) {
             direct.engine.refresh_all().await;
-            let current = firemage_queries::vm(&runtime.db, owner, id).await?;
-            if matches!(current.state.as_str(), "stopped" | "failed") {
+            let mut current =
+                runtime.view_current(firemage_queries::vm(&runtime.db, owner, id).await?)?;
+            crate::job_follow::observe(backend, &mut current, run_id.as_deref()).await?;
+            if matches!(current.state, VmState::Stopped | VmState::Failed) {
                 break;
             }
         }
     }
     if !quiet {
-        tail.pump(direct, id).await;
+        let _ = tail.pump(backend, id).await;
     }
-    finish(backend, id, is_job, outputs, interrupted).await
+    runtime.shutdown_egress().await;
+    runtime.shutdown_services().await;
+    runtime.shutdown_mount_workers().await?;
+    finish(backend, id, run_id.as_deref(), outputs, interrupted).await
 }
 
 async fn finish(
     backend: &Backend,
     id: &str,
-    is_job: bool,
+    run_id: Option<&str>,
     outputs: &[Output],
     interrupted: bool,
 ) -> anyhow::Result<RunOutcome> {
     let direct = backend.direct().expect("direct backend");
     let runtime = direct.runtime();
-    let vm = firemage_runtime::view(firemage_queries::vm(&runtime.db, &direct.owner, id).await?)?;
-    let run = if is_job {
-        runtime
-            .runs(&direct.owner, id)
-            .await?
-            .runs
-            .into_iter()
-            .next()
-    } else {
-        None
-    };
+    let mut vm =
+        runtime.view_current(firemage_queries::vm(&runtime.db, &direct.owner, id).await?)?;
+    let run = crate::job_follow::observe(backend, &mut vm, run_id).await?;
     if vm.state == VmState::Failed {
         eprintln!("VM failed: {}", vm.error.clone().unwrap_or_default());
         if let Ok(page) = runtime
-            .read_log(&direct.owner, id, None, Some(LogStream::Firecracker), None)
+            .read_log(
+                &direct.owner,
+                id,
+                run_id,
+                Some(LogStream::Firecracker),
+                None,
+                None,
+            )
             .await
             && !page.stderr.is_empty()
         {

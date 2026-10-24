@@ -3,15 +3,18 @@ use firemage_wire::{NetworkAttachment, NetworkPolicy, NetworkSpec};
 fn network(policy: NetworkPolicy) -> (NetworkSpec, NetworkAttachment) {
     (
         NetworkSpec {
+            subnet6: None,
+            gateway6: None,
             name: "jobs".into(),
-            subnet: "172.30.0.0/24".parse().unwrap(),
-            gateway: "172.30.0.1".parse().unwrap(),
+            subnet: Some("172.30.0.0/24".parse().unwrap()),
+            gateway: Some("172.30.0.1".parse().unwrap()),
             policy,
         },
         NetworkAttachment {
+            address6: None,
             network: "jobs".into(),
-            address: "172.30.0.2".parse().unwrap(),
-            mac: "02:00:00:00:00:02".into(),
+            address: Some("172.30.0.2".parse().unwrap()),
+            mac: Some("02:00:00:00:00:02".into()),
         },
     )
 }
@@ -25,7 +28,8 @@ fn isolated_and_host_only_rules_drop_unapproved_ingress() {
     assert!(isolated.contains("policy drop;"));
     assert!(!isolated.contains("accept"));
     spec.policy = NetworkPolicy::HostOnly {
-        address: "192.0.2.10".parse().unwrap(),
+        address6: None,
+        address: Some("192.0.2.10".parse().unwrap()),
     };
     let host = firemage_network::rules("fm0123456789", "fm0123456789", &spec, &attachment).unwrap();
     assert!(host.contains("policy drop;"));
@@ -39,22 +43,22 @@ fn isolated_and_host_only_rules_drop_unapproved_ingress() {
 fn policy_rejects_unusable_addresses_and_rule_injection() {
     let (mut spec, mut attachment) = network(NetworkPolicy::Isolated);
     for address in ["172.30.0.0", "172.30.0.1", "172.30.0.255", "172.31.0.2"] {
-        attachment.address = address.parse().unwrap();
+        attachment.address = Some(address.parse().unwrap());
         assert!(
             firemage_network::rules("fm0123456789", "fm0123456789", &spec, &attachment).is_err()
         );
     }
-    attachment.address = "172.30.0.2".parse().unwrap();
+    attachment.address = Some("172.30.0.2".parse().unwrap());
     for identifier in ["tap; accept", "tap\"", "tap\n}"] {
         assert!(firemage_network::rules(identifier, "safe", &spec, &attachment).is_err());
         assert!(firemage_network::rules("safe", identifier, &spec, &attachment).is_err());
     }
     for gateway in ["172.30.0.0", "172.30.0.255", "172.31.0.1"] {
-        spec.gateway = gateway.parse().unwrap();
+        spec.gateway = Some(gateway.parse().unwrap());
         assert!(spec.validate().is_err());
     }
-    spec.gateway = "172.30.0.1".parse().unwrap();
-    spec.subnet = "172.30.0.0/31".parse().unwrap();
+    spec.gateway = Some("172.30.0.1".parse().unwrap());
+    spec.subnet = Some("172.30.0.0/31".parse().unwrap());
     assert!(spec.validate().is_err());
 }
 
@@ -179,7 +183,8 @@ fn monitored_rule_comments_are_the_last_clause() {
         NetworkPolicy::FiremageOnly,
         NetworkPolicy::Unrestricted,
         NetworkPolicy::HostOnly {
-            address: "198.19.0.9".parse().unwrap(),
+            address6: None,
+            address: Some("198.19.0.9".parse().unwrap()),
         },
     ] {
         let (spec, attachment) = network(policy);

@@ -7,6 +7,10 @@ pub struct FileAssetLimits {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct FileAsset {
+    #[serde(default)]
+    pub source_kind: crate::AssetSourceKind,
+    #[serde(default)]
+    pub resolved_commit: Option<String>,
     pub id: String,
     pub alias: String,
     pub filename: String,
@@ -49,14 +53,26 @@ impl FileAssetReplace {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileAssetImport {
+    #[serde(default)]
+    pub auth: crate::AssetSourceAuth,
     pub alias: String,
     pub filename: String,
     pub url: String,
     #[serde(default)]
     pub sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<crate::OutboundConnection>,
 }
 impl FileAssetImport {
     pub fn validate(&self) -> anyhow::Result<()> {
+        self.auth.validate()?;
+        anyhow::ensure!(
+            self.auth.ssh.is_none(),
+            "SSH authentication requires a Git SSH source"
+        );
+        if let Some(connection) = &self.connection {
+            connection.validate()?;
+        }
         FileAssetUpload {
             alias: self.alias.clone(),
             filename: self.filename.clone(),
@@ -84,6 +100,14 @@ impl FileAssetImport {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssetAttachment {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment_id: Option<String>,
+    #[serde(default)]
+    pub refresh: crate::AssetRefreshPolicy,
+    #[serde(default)]
+    pub install: crate::AssetInstallPolicy,
+    #[serde(default)]
+    pub directory_mode: crate::AssetDirectoryMode,
     pub asset_id: String,
     pub destination: String,
     #[serde(default)]
@@ -96,19 +120,19 @@ pub struct AssetAttachment {
 fn default_mode() -> u32 {
     0o644
 }
+/// Whether `id` is a lowercase UUID, the shape of every catalog ID.
+pub fn is_asset_id(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(i, b)| {
+            if [8, 13, 18, 23].contains(&i) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit() && !b.is_ascii_uppercase()
+            }
+        })
+}
 pub fn ensure_asset_id(id: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        id.len() == 36
-            && id
-                .bytes()
-                .enumerate()
-                .all(|(i, b)| if [8, 13, 18, 23].contains(&i) {
-                    b == b'-'
-                } else {
-                    b.is_ascii_hexdigit() && !b.is_ascii_uppercase()
-                }),
-        "asset ID must be a lowercase UUID"
-    );
+    anyhow::ensure!(is_asset_id(id), "asset ID must be a lowercase UUID");
     Ok(())
 }
 pub fn ensure_asset_alias(alias: &str) -> anyhow::Result<()> {
@@ -134,6 +158,14 @@ impl FileAssetUpload {
 }
 impl AssetAttachment {
     pub fn validate(&self) -> anyhow::Result<()> {
+        if let Some(id) = &self.attachment_id {
+            ensure_asset_id(id)?;
+        }
+        anyhow::ensure!(
+            self.install != crate::AssetInstallPolicy::Once
+                || self.refresh != crate::AssetRefreshPolicy::OnStart,
+            "attachment refresh cannot be on_start when install is once"
+        );
         ensure_asset_id(&self.asset_id)?;
         crate::BootFile {
             path: "asset".into(),

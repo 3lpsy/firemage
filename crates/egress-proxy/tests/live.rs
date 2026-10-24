@@ -29,9 +29,16 @@ async fn port() -> u16 {
 }
 fn update(id: &str, guest: u8, policy: EgressPolicy) -> Replacement {
     Replacement {
+        unix_grants: Vec::new(),
         id: id.into(),
-        guest: Ipv4Addr::new(127, 0, 0, guest),
-        gateway: Ipv4Addr::LOCALHOST,
+        identity: firemage_wire::NetworkIdentity::new(vec![
+            firemage_wire::GuestGateway::new(
+                Ipv4Addr::new(127, 0, 0, guest).into(),
+                Ipv4Addr::LOCALHOST.into(),
+            )
+            .unwrap(),
+        ])
+        .unwrap(),
         policy: Some(policy),
         secrets: Arc::new(Secrets),
     }
@@ -74,12 +81,20 @@ async fn origin() -> u16 {
 }
 fn http(port: u16, origin: u16) -> EgressPolicy {
     EgressPolicy {
-        inherit_upstream: false,
-        upstream: None,
+        socks_listener: None,
+        socks: Vec::new(),
+        sources: Vec::new(),
         http: Some(HttpProxy {
             port,
             upstream_ca_pem: None,
             rules: vec![HttpRule {
+                resolved: None,
+                connection: None,
+                client_identity: None,
+                clients: Vec::new(),
+                rewrite_host: None,
+                websocket: None,
+                upstream: Some(firemage_egress_policy::UpstreamRoute::Direct),
                 host: "127.0.0.1".into(),
                 port: Some(origin),
                 scheme: SchemeMatch::Http,
@@ -147,11 +162,19 @@ async fn replacement_closes_active_tunnels_before_returning() {
         }
     });
     let allowed = EgressPolicy {
+        socks_listener: None,
+        socks: Vec::new(),
+        sources: Vec::new(),
         tunnels: vec![TcpTunnel {
+            origin: None,
+            connection: None,
+            upstream: Some(firemage_egress_policy::UpstreamRoute::Direct),
             name: "echo".into(),
             listen_port: listen,
-            target_host: "127.0.0.1".into(),
-            target_port: origin,
+            destination: firemage_egress_policy::TunnelDestination::Tcp {
+                host: "127.0.0.1".into(),
+                port: origin,
+            },
             allowed_ips: vec!["127.0.0.0/8".parse().unwrap()],
         }],
         ..Default::default()

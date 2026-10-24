@@ -68,97 +68,76 @@ pub fn rules_monitored(
             && table.bytes().all(|b| b.is_ascii_alphanumeric()),
         "invalid generated network identifiers"
     );
-    anyhow::ensure!(
-        spec.subnet.contains(&attachment.address)
-            && attachment.address != spec.gateway
-            && attachment.address != spec.subnet.network()
-            && attachment.address != spec.subnet.broadcast(),
-        "VM address must be usable in subnet and differ from gateway"
-    );
-    let parts: Vec<_> = attachment.mac.split(':').collect();
-    anyhow::ensure!(
-        parts.len() == 6
-            && parts
-                .iter()
-                .all(|p| p.len() == 2 && u8::from_str_radix(p, 16).is_ok()),
-        "invalid MAC address"
-    );
+    let identity = spec.identity(attachment)?;
+    let mac = attachment.mac()?;
     // Monitored rules count and carry a label; nft wants the comment after the verdict.
     let verdict = |verdict: &str, label: &str| match monitor {
         Some(_) => format!(" counter {verdict} comment \"{label}\";"),
         None => format!(" {verdict};"),
     };
     let accept = |body: String, label: &str| format!("{body}{}", verdict("accept", label));
-    // Filter at TAP ingress, before host input, forwarding or bridge decisions.
-    let allowed = match spec.policy {
-        NetworkPolicy::Isolated => String::new(),
-        NetworkPolicy::FiremageOnly => {
-            if ports.is_empty() {
-                String::new()
-            } else {
-                accept(
+    let mut allowed = String::new();
+    let mut inbound = String::new();
+    let mut arp = String::new();
+    for pair in identity.pairs() {
+        let (guest, gateway) = (pair.guest(), pair.gateway());
+        let family = if pair.is_ipv6() { "ip6" } else { "ip" };
+        if !pair.is_ipv6() && !matches!(spec.policy, NetworkPolicy::Isolated) {
+            arp += &accept(
+                format!("ether type arp arp saddr ip {guest} arp daddr ip {gateway}"),
+                "arp-out",
+            );
+            inbound += &accept(
+                format!("ether type arp arp saddr ip {gateway} arp daddr ip {guest}"),
+                "arp-in",
+            );
+        }
+        match spec.policy {
+            NetworkPolicy::Isolated => {}
+            NetworkPolicy::FiremageOnly if !ports.is_empty() => {
+                allowed += &accept(
                     format!(
-                        "ip saddr {} ip daddr {} tcp dport {{ {port_set} }}",
-                        attachment.address, spec.gateway
+                        "{family} saddr {guest} {family} daddr {gateway} tcp dport {{ {port_set} }}"
                     ),
                     "proxy",
-                )
-            }
-        }
-        NetworkPolicy::HostOnly { address } => accept(
-            format!("ip saddr {} ip daddr {address}", attachment.address),
-            "host-only",
-        ),
-        NetworkPolicy::Unrestricted => {
-            accept(format!("ip saddr {}", attachment.address), "unrestricted")
-        }
-    };
-    let arp = if matches!(spec.policy, NetworkPolicy::Isolated) {
-        String::new()
-    } else {
-        accept(
-            format!(
-                "ether type arp arp saddr ip {} arp daddr ip {}",
-                attachment.address, spec.gateway
-            ),
-            "arp-out",
-        )
-    };
-    let arp_in = accept(
-        format!(
-            "ether type arp arp saddr ip {} arp daddr ip {}",
-            spec.gateway, attachment.address
-        ),
-        "arp-in",
-    );
-    let inbound = match spec.policy {
-        NetworkPolicy::Isolated => String::new(),
-        NetworkPolicy::FiremageOnly => {
-            let tcp = if ports.is_empty() {
-                String::new()
-            } else {
-                accept(
+                );
+                inbound += &accept(
                     format!(
-                        "ip saddr {} ip daddr {} tcp sport {{ {port_set} }}",
-                        spec.gateway, attachment.address
+                        "{family} saddr {gateway} {family} daddr {guest} tcp sport {{ {port_set} }}"
                     ),
                     "proxy-in",
-                )
-            };
-            format!("{arp_in} {tcp}")
+                );
+            }
+            NetworkPolicy::HostOnly { .. } => {
+                for address in spec
+                    .policy
+                    .host_addresses()
+                    .into_iter()
+                    .filter(|ip| ip.is_ipv6() == pair.is_ipv6())
+                {
+                    allowed += &accept(
+                        format!("{family} saddr {guest} {family} daddr {address}"),
+                        "host-only",
+                    );
+                    inbound += &accept(
+                        format!("{family} saddr {address} {family} daddr {guest}"),
+                        "host-in",
+                    );
+                }
+            }
+            NetworkPolicy::Unrestricted => {
+                allowed += &accept(format!("{family} saddr {guest}"), "unrestricted");
+                inbound += &accept(format!("{family} daddr {guest}"), "any-in");
+            }
+            NetworkPolicy::FiremageOnly => {}
         }
-        NetworkPolicy::HostOnly { address } => format!(
-            "{arp_in} {}",
-            accept(
-                format!("ip saddr {address} ip daddr {}", attachment.address),
-                "host-in"
-            )
-        ),
-        NetworkPolicy::Unrestricted => format!(
-            "{arp_in} {}",
-            accept(format!("ip daddr {}", attachment.address), "any-in")
-        ),
+    }
+    let ipv6_security = if identity.for_ipv6(true).is_some() {
+        crate::icmp_guard::CONTROLS
+    } else {
+        ""
     };
+    let (ipv6_out, ipv6_in) = crate::icmp_guard::early(&identity, &spec.policy);
     // `limit` is a match: over-limit packets miss the log rule and drop by chain policy.
     let log = |label: &str| match monitor {
         Some(MonitorRules {
@@ -172,33 +151,43 @@ pub fn rules_monitored(
     };
     let spoof_log = match monitor {
         Some(MonitorRules { group: Some(_), .. }) => {
-            format!("ether saddr != {} {}", attachment.mac, log("spoof-log"))
+            format!("ether saddr != {mac} {}", log("spoof-log"))
         }
         _ => String::new(),
     };
-    let spoof = format!(
-        "ether saddr != {}{}",
-        attachment.mac,
-        verdict("drop", "spoof")
-    );
+    let spoof = format!("ether saddr != {mac}{}", verdict("drop", "spoof"));
     let denied = match monitor {
         Some(_) => format!("counter comment \"denied\"; {}", log("denied-log")),
         None => String::new(),
+    };
+    let denied6 = if identity.for_ipv6(true).is_some() {
+        format!(
+            "chain denied6 {{ {}{} }}",
+            log("denied-log"),
+            verdict("drop", "denied")
+        )
+    } else {
+        String::new()
     };
     Ok(format!(
         r#"table netdev {table} {{
     chain ingress {{
         type filter hook ingress device "{tap}" priority -500; policy drop;
         {spoof_log}
+        {ipv6_security}
         {spoof}
+        {ipv6_out}
         {arp} {allowed}
         {denied}
     }}
     chain egress {{
         type filter hook egress device "{tap}" priority -500; policy drop;
+        {ipv6_security}
+        {ipv6_in}
         {inbound}
         {denied}
     }}
+    {denied6}
 }}
 "#
     ))

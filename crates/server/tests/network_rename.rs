@@ -38,7 +38,12 @@ async fn request(
 }
 
 fn network(name: &str) -> Value {
-    json!({"name":name,"subnet":"10.99.1.0/24","gateway":"10.99.1.1","policy":{"mode":"isolated"}})
+    network_in(name, 1)
+}
+
+// Networks may not overlap, so each created network takes its own /24.
+fn network_in(name: &str, octet: u8) -> Value {
+    json!({"name":name,"subnet":format!("10.99.{octet}.0/24"),"gateway":format!("10.99.{octet}.1"),"policy":{"mode":"isolated"}})
 }
 
 #[tokio::test]
@@ -78,9 +83,15 @@ async fn rename_keeps_uuid_and_live_vm_configuration_while_protecting_in_use_net
             .0,
         StatusCode::UNAUTHORIZED
     );
-    for (token, name) in [("owner", "original"), ("other", "foreign")] {
-        let (status, response) =
-            request(&router, "POST", "/v1/networks", Some(token), network(name)).await;
+    for (token, name, octet) in [("owner", "original", 1), ("other", "foreign", 2)] {
+        let (status, response) = request(
+            &router,
+            "POST",
+            "/v1/networks",
+            Some(token),
+            network_in(name, octet),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK, "{response}");
     }
     let list = request(&router, "GET", "/v1/networks", Some("owner"), Value::Null)
@@ -174,7 +185,7 @@ async fn rename_keeps_uuid_and_live_vm_configuration_while_protecting_in_use_net
             "POST",
             "/v1/networks",
             Some("owner"),
-            network("occupied")
+            network_in("occupied", 3)
         )
         .await
         .0,

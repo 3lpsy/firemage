@@ -3,13 +3,19 @@ use crate::{
     limits::SOCKET_TIMEOUT_MS,
     sockopt::{self, set_recv_buffer, set_recv_timeout},
 };
-use netlink_packet_core::{NetlinkMessage, NetlinkPayload};
 use netlink_packet_netfilter::{
-    NetfilterMessage, NetfilterProtoFamily,
+    NetfilterProtoFamily,
     nflog::{ConfigCmd, ConfigMode, ConfigNla, config_request},
 };
-use netlink_sys::{Socket as Netlink, protocols::NETLINK_NETFILTER};
-use std::{fmt, io, os::fd::AsRawFd, time::Duration};
+use nix::sys::socket::{
+    self, AddressFamily, MsgFlags, NetlinkAddr, SockFlag, SockProtocol, SockType,
+};
+use std::{
+    fmt, io,
+    os::fd::{AsRawFd, OwnedFd},
+    sync::atomic::{AtomicU32, Ordering},
+    time::Duration,
+};
 
 const RECV_BUFFER: i32 = 1 << 20;
 const COPY_RANGE: u32 = 128;
@@ -37,19 +43,23 @@ impl fmt::Display for OpenError {
 impl std::error::Error for OpenError {}
 
 pub struct Socket {
-    inner: Netlink,
+    inner: OwnedFd,
     group: u16,
+    sequence: AtomicU32,
 }
 
 impl Socket {
     /// Opens the socket and binds the group in packet copy mode (128 bytes per packet).
     pub fn open(group: u16) -> Result<Socket, OpenError> {
-        let mut inner = Netlink::new(NETLINK_NETFILTER).map_err(classify_io)?;
-        inner.bind_auto().map_err(classify_io)?;
+        let inner = open_netlink().map_err(classify_io)?;
         let fd = inner.as_raw_fd();
         let _ = set_recv_buffer(fd, RECV_BUFFER);
         set_recv_timeout(fd, Duration::from_millis(SOCKET_TIMEOUT_MS)).map_err(classify_io)?;
-        let socket = Socket { inner, group };
+        let socket = Socket {
+            inner,
+            group,
+            sequence: AtomicU32::new(1),
+        };
         // PF_BIND is a legacy no-op on current kernels; only a refused capability matters.
         match socket.config("pf-bind", 0, vec![ConfigNla::Cmd(ConfigCmd::PfBind)]) {
             Ok(()) | Err(OpenError::Other(_)) => {}
@@ -73,34 +83,52 @@ impl Socket {
     }
 
     pub fn unbind(&self) -> Result<(), OpenError> {
-        self.config(
+        self.unbind_and_drain(|_| {}).map(|_| ())
+    }
+
+    pub(super) fn unbind_and_drain(&self, packets: impl FnMut(&[u8])) -> Result<u64, OpenError> {
+        self.config_with_packets(
             "unbind",
             self.group,
             vec![ConfigNla::Cmd(ConfigCmd::Unbind)],
+            packets,
         )
     }
 
-    /// Sends one config request and waits for its ack.
     fn config(&self, step: &str, group: u16, nlas: Vec<ConfigNla>) -> Result<(), OpenError> {
-        let request = config_request(NetfilterProtoFamily::Unspec, group, nlas);
+        self.config_with_packets(step, group, nlas, |_| {})
+            .map(|_| ())
+    }
+
+    /// Config replies can be interleaved with packets; only the matching ACK completes a request.
+    fn config_with_packets(
+        &self,
+        step: &str,
+        group: u16,
+        nlas: Vec<ConfigNla>,
+        packets: impl FnMut(&[u8]),
+    ) -> Result<u64, OpenError> {
+        let sequence = self.sequence.fetch_add(1, Ordering::Relaxed);
+        let mut request = config_request(NetfilterProtoFamily::Unspec, group, nlas);
+        request.header.sequence_number = sequence;
         let mut buf = vec![0u8; request.buffer_len()];
         request.serialize(&mut buf);
-        self.inner
-            .send(&buf, 0)
-            .map_err(|err| step_error(step, classify_io(err)))?;
-        let mut reply = vec![0u8; 4096];
-        let n = self
-            .recv(&mut reply)
-            .map_err(|err| step_error(step, classify_io(err)))?;
-        let message = NetlinkMessage::<NetfilterMessage>::deserialize(&reply[..n])
-            .map_err(|err| OpenError::Other(anyhow::anyhow!("{step}: bad ack: {err}")))?;
-        match message.payload {
-            NetlinkPayload::Error(err) if err.code.is_some() => {
-                Err(step_error(step, classify_io(err.to_io())))
-            }
-            _ => Ok(()),
-        }
+        socket::send(self.inner.as_raw_fd(), &buf, MsgFlags::empty())
+            .map_err(|err| step_error(step, classify_io(err.into())))?;
+        super::ack::receive(sequence, |buffer| self.recv(buffer), packets)
+            .map_err(|err| step_error(step, classify_io(err)))
     }
+}
+
+pub(super) fn open_netlink() -> io::Result<OwnedFd> {
+    let socket = socket::socket(
+        AddressFamily::Netlink,
+        SockType::Datagram,
+        SockFlag::SOCK_CLOEXEC,
+        SockProtocol::NetlinkNetFilter,
+    )?;
+    socket::bind(socket.as_raw_fd(), &NetlinkAddr::new(0, 0))?;
+    Ok(socket)
 }
 
 fn step_error(step: &str, err: OpenError) -> OpenError {

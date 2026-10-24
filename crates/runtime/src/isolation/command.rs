@@ -15,11 +15,7 @@ pub(crate) struct JailSettings {
 pub(crate) fn jailer_argv(id: &str, spec: &VmSpec, settings: &JailSettings) -> Vec<String> {
     let memory_max =
         (u64::from(spec.memory_mib) + u64::from(spec.security.memory_overhead_mib)) * 1024 * 1024;
-    let cpu_max = spec
-        .security
-        .cpu_percent
-        .unwrap_or(u32::from(spec.vcpus) * 100)
-        * 1000;
+    let cpu_max = super::cpu::cpu_quota(spec);
     [
         settings.jailer.to_string_lossy().into_owned(),
         "--id".into(),
@@ -56,14 +52,17 @@ pub(crate) fn jailer_argv(id: &str, spec: &VmSpec, settings: &JailSettings) -> V
     ]
     .into()
 }
-/// Smallest fsize limit that still covers writable disks and a memory snapshot.
+/// Smallest fsize limit that still covers writable disks, a memory snapshot and the serial
+/// log cap plus a rotation margin (the VMM's stdout counts against the same limit).
 pub(crate) fn file_limit(
     spec: &VmSpec,
     disk_sizes: impl IntoIterator<Item = u64>,
+    serial_max_bytes: u64,
 ) -> anyhow::Result<u64> {
-    let minimum = disk_sizes
-        .into_iter()
-        .fold((u64::from(spec.memory_mib) + 64) * 1024 * 1024, u64::max);
+    let margin = 64 * 1024 * 1024;
+    let floor = ((u64::from(spec.memory_mib) * 1024 * 1024) + margin)
+        .max(serial_max_bytes.saturating_add(margin));
+    let minimum = disk_sizes.into_iter().fold(floor, u64::max);
     let limit = spec
         .security
         .file_size_mib
@@ -71,7 +70,7 @@ pub(crate) fn file_limit(
         .unwrap_or(minimum);
     anyhow::ensure!(
         limit >= minimum,
-        "file_size_mib must cover writable disk sizes and guest memory plus 64 MiB for snapshots"
+        "file_size_mib must cover writable disk sizes, guest memory plus 64 MiB for snapshots, and serial_max_bytes plus 64 MiB"
     );
     Ok(limit)
 }
@@ -123,7 +122,7 @@ impl Runtime {
                 .jail_uid_reserved(&row.id)?
                 .map_or_else(|| "<reserved on first start>".into(), |uid| uid.to_string()),
             parent_cgroup: self.parent_cgroup().into(),
-            file_limit: file_limit(spec, sizes)?,
+            file_limit: file_limit(spec, sizes, self.config.serial_max_bytes())?,
         };
         Ok(jailer_argv(&row.id, spec, &settings))
     }
@@ -134,12 +133,14 @@ impl Runtime {
             .unwrap_or("firemage")
     }
 }
-/// Root disk plus writable data drives, whose sizes bound the jail file limit.
+/// Root disk plus writable data drives and volumes, whose sizes bound the jail file limit.
 pub(crate) fn writable_disks(spec: &VmSpec) -> impl Iterator<Item = String> + '_ {
-    std::iter::once("rootfs.ext4".to_owned()).chain(
-        spec.drives
-            .iter()
-            .filter(|d| !d.read_only)
-            .map(|d| format!("drive-{}.img", d.id)),
-    )
+    std::iter::once("rootfs.ext4".to_owned())
+        .chain(
+            spec.drives
+                .iter()
+                .filter(|d| !d.read_only)
+                .map(|d| format!("drive-{}.img", d.id)),
+        )
+        .chain(spec.volumes.iter().map(firemage_wire::Volume::file_name))
 }

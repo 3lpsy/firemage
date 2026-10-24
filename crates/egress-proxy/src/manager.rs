@@ -1,39 +1,53 @@
 use crate::{
     ca::Authority,
-    counting::Counted,
-    http, resolve,
-    sink::{EgressSink, NoopSink, ProxyEvent, ProxyKind},
+    sink::{EgressSink, NoopSink},
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use firemage_egress_policy::EgressPolicy;
 use firemage_request_signing::SecretResolver;
-use firemage_wire::Verdict;
 use std::{
     collections::HashMap,
-    net::{Ipv4Addr, SocketAddrV4},
+    net::{Ipv4Addr, SocketAddr},
     path::Path,
     sync::Arc,
 };
 use tokio::{
-    net::{TcpListener, TcpStream},
-    sync::{Mutex, OwnedSemaphorePermit, RwLock, Semaphore},
+    net::TcpListener,
+    sync::{Mutex, RwLock, Semaphore},
 };
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
+mod broker;
+mod broker_preflight;
+mod connection;
+pub use broker::{BrokerConnection, BrokerGroup, BrokerHandler, BrokerRoute};
+mod limits;
+mod listen;
+mod peer_sink;
+mod registration;
 mod replacement;
+mod sockets;
+use registration::ensure_unix_grants;
 pub use replacement::Replacement;
 
-type ListenerKey = SocketAddrV4;
+type ListenerKey = SocketAddr;
 #[derive(Clone)]
 pub struct EgressManager {
     inner: Arc<Inner>,
 }
 struct Inner {
-    ca: Arc<Authority>,
-    state: Arc<RwLock<State>>,
+    shared: Arc<Shared>,
     mutation: Mutex<()>,
     shutdown: CancellationToken,
+}
+/// What every listener task and connection of one manager uses.
+struct Shared {
+    socks_udp: Arc<crate::socks::UdpResources>,
+    client_identities: std::sync::OnceLock<Arc<dyn crate::ClientIdentityConnector>>,
+    ca: Arc<Authority>,
+    state: RwLock<State>,
     sink: Arc<dyn EgressSink>,
+    body_budget: Arc<Semaphore>,
 }
 #[derive(Default)]
 struct State {
@@ -46,13 +60,50 @@ struct Listener {
 }
 #[derive(Clone)]
 struct Registration {
-    guest: Ipv4Addr,
-    gateway: Ipv4Addr,
+    socks_budget: crate::socks::Budget,
+    identity: firemage_wire::NetworkIdentity,
     policy: EgressPolicy,
+    egress_enabled: bool,
+    brokers: Vec<BrokerRoute>,
     secrets: Arc<dyn SecretResolver>,
+    unix_grants: Vec<firemage_unix_tunnel::ResolvedGrant>,
     cancel: CancellationToken,
     connections: Arc<Semaphore>,
     tasks: TaskTracker,
+}
+
+#[cfg(test)]
+#[path = "manager/tests.rs"]
+mod tests;
+
+impl Registration {
+    fn ports(&self) -> Vec<u16> {
+        self.policy
+            .ports()
+            .into_iter()
+            .chain(self.brokers.iter().map(|route| route.port))
+            .collect()
+    }
+    fn is_listener(&self, key: ListenerKey) -> bool {
+        self.identity
+            .pairs()
+            .iter()
+            .any(|pair| pair.gateway() == key.ip())
+            && self.ports().contains(&key.port())
+    }
+}
+
+impl Inner {
+    fn spawn_listener(&self, key: ListenerKey, listener: TcpListener) -> Listener {
+        let cancel = self.shutdown.child_token();
+        let task = tokio::spawn(listen::listen(
+            listener,
+            key,
+            self.shared.clone(),
+            cancel.clone(),
+        ));
+        Listener { cancel, task }
+    }
 }
 
 impl Drop for Inner {
@@ -70,103 +121,145 @@ impl EgressManager {
         directory: impl AsRef<Path>,
         sink: Arc<dyn EgressSink>,
     ) -> Result<Self> {
+        limits::raise_open_files();
         Ok(Self {
             inner: Arc::new(Inner {
-                ca: Arc::new(Authority::load(directory.as_ref())?),
-                state: Arc::default(),
+                shared: Arc::new(Shared {
+                    socks_udp: Arc::new(crate::socks::UdpResources::new()?),
+                    client_identities: Default::default(),
+                    ca: Arc::new(Authority::load(directory.as_ref())?),
+                    state: RwLock::default(),
+                    sink,
+                    body_budget: Arc::new(Semaphore::new(crate::forwarding::BUFFERED_BODY_BUDGET)),
+                }),
                 mutation: Mutex::new(()),
                 shutdown: CancellationToken::new(),
-                sink,
             }),
         })
     }
-    pub fn ca_certificate_pem(&self) -> String {
-        self.inner.ca.pem()
+    pub fn with_socks_udp_grants(self, grants: Arc<dyn crate::SocksUdpGrants>) -> Result<Self> {
+        self.inner
+            .shared
+            .socks_udp
+            .grants
+            .set(grants)
+            .map_err(|_| anyhow::anyhow!("SOCKS UDP grant adapter already configured"))?;
+        Ok(self)
     }
-    pub fn ca_fingerprint(&self) -> String {
-        self.inner.ca.fingerprint()
-    }
-    pub async fn is_registered(&self, id: &str) -> bool {
-        self.inner.state.read().await.registrations.contains_key(id)
-    }
-
-    pub async fn register(
+    pub fn socks_udp_capability(
         &self,
         id: &str,
-        guest: Ipv4Addr,
-        gateway: Ipv4Addr,
-        policy: EgressPolicy,
-        secrets: Arc<dyn SecretResolver>,
-    ) -> Result<()> {
-        policy.validate()?;
-        ensure!(
-            !id.is_empty()
-                && guest != gateway
-                && !guest.is_unspecified()
-                && !gateway.is_unspecified(),
-            "invalid VM egress identity"
-        );
-        let _mutation = self.inner.mutation.lock().await;
-        let mut state = self.inner.state.write().await;
-        ensure!(
-            !state.registrations.contains_key(id),
-            "VM egress already registered"
-        );
-        ensure!(
-            !state.registrations.values().any(|v| v.guest == guest),
-            "guest IP already registered"
-        );
-        let mut pending = Vec::new();
-        for port in policy.ports() {
-            let key = SocketAddrV4::new(gateway, port);
-            if !state.listeners.contains_key(&key) {
-                pending.push((key, TcpListener::bind(key).await?));
-            }
+        proxy: &firemage_egress_policy::UpstreamProxy,
+    ) -> firemage_wire::UdpCapability {
+        self.inner.shared.socks_udp.checks.get(id, proxy)
+    }
+    pub fn socks_udp_startup_hold_secs(&self) -> u64 {
+        self.inner
+            .shared
+            .socks_udp
+            .gateways
+            .startup_hold_remaining()
+            .as_secs()
+    }
+    pub fn with_client_identities(
+        self,
+        connector: Arc<dyn crate::ClientIdentityConnector>,
+    ) -> Result<Self> {
+        self.inner
+            .shared
+            .client_identities
+            .set(connector)
+            .map_err(|_| anyhow::anyhow!("client credential connector is already configured"))?;
+        Ok(self)
+    }
+    pub fn ca_certificate_pem(&self) -> String {
+        self.inner.shared.ca.pem()
+    }
+    pub fn ca_fingerprint(&self) -> String {
+        self.inner.shared.ca.fingerprint()
+    }
+    /// Snapshot the applied policy for owner-authorized runtime generation reporting.
+    pub async fn applied_policy(&self, id: &str) -> Option<EgressPolicy> {
+        self.inner
+            .shared
+            .state
+            .read()
+            .await
+            .registrations
+            .get(id)
+            .filter(|registration| registration.egress_enabled)
+            .map(|registration| registration.policy.clone())
+    }
+
+    pub async fn socks_counts(&self, id: &str) -> (usize, usize) {
+        let state = self.inner.shared.state.read().await;
+        let Some(entry) = state.registrations.get(id) else {
+            return (0, 0);
+        };
+        let Some(listener) = &entry.policy.socks_listener else {
+            return (0, 0);
+        };
+        (
+            usize::from(listener.limits.connections)
+                .saturating_sub(entry.socks_budget.connections.available_permits()),
+            usize::from(listener.limits.associations)
+                .saturating_sub(entry.socks_budget.associations.available_permits()),
+        )
+    }
+    pub async fn is_registered(&self, id: &str) -> bool {
+        self.inner
+            .shared
+            .state
+            .read()
+            .await
+            .registrations
+            .contains_key(id)
+    }
+
+    pub async fn is_egress_registered(&self, id: &str) -> bool {
+        self.inner
+            .shared
+            .state
+            .read()
+            .await
+            .registrations
+            .get(id)
+            .is_some_and(|entry| entry.egress_enabled)
+    }
+
+    pub async fn shutdown(&self) {
+        self.inner.shutdown.cancel();
+        let ids: Vec<_> = self
+            .inner
+            .shared
+            .state
+            .read()
+            .await
+            .registrations
+            .keys()
+            .cloned()
+            .collect();
+        for id in ids {
+            self.unregister(&id).await;
         }
-        state.registrations.insert(
-            id.to_owned(),
-            Registration {
-                guest,
-                gateway,
-                policy,
-                secrets,
-                cancel: self.inner.shutdown.child_token(),
-                connections: Arc::new(Semaphore::new(128)),
-                tasks: TaskTracker::new(),
-            },
-        );
-        for (key, listener) in pending {
-            let cancel = self.inner.shutdown.child_token();
-            let task = tokio::spawn(listen(
-                listener,
-                key,
-                self.inner.state.clone(),
-                self.inner.ca.clone(),
-                self.inner.sink.clone(),
-                cancel.clone(),
-            ));
-            state.listeners.insert(key, Listener { cancel, task });
-        }
-        Ok(())
     }
 
     pub async fn unregister(&self, id: &str) {
         let _mutation = self.inner.mutation.lock().await;
-        let mut state = self.inner.state.write().await;
+        let mut state = self.inner.shared.state.write().await;
         let previous = state.registrations.remove(id);
         if let Some(entry) = &previous {
+            for broker in &entry.brokers {
+                broker.cancel.cancel();
+                broker.tasks.close();
+            }
             entry.cancel.cancel();
             entry.tasks.close();
         }
         let unused: Vec<_> = state
             .listeners
             .keys()
-            .filter(|key| {
-                !state
-                    .registrations
-                    .values()
-                    .any(|v| v.gateway == *key.ip() && v.policy.ports().contains(&key.port()))
-            })
+            .filter(|key| !state.registrations.values().any(|v| v.is_listener(**key)))
             .copied()
             .collect();
         let mut tasks = Vec::new();
@@ -179,119 +272,13 @@ impl EgressManager {
         drop(state);
         if let Some(entry) = previous {
             entry.tasks.wait().await;
+            for broker in entry.brokers {
+                broker.tasks.wait().await;
+            }
         }
         for task in tasks {
             let _ = task.await;
         }
-    }
-}
-
-async fn listen(
-    listener: TcpListener,
-    key: ListenerKey,
-    state: Arc<RwLock<State>>,
-    ca: Arc<Authority>,
-    sink: Arc<dyn EgressSink>,
-    cancel: CancellationToken,
-) {
-    loop {
-        let accepted = tokio::select! { _ = cancel.cancelled() => break, accepted = listener.accept() => accepted };
-        let Ok((stream, peer)) = accepted else { break };
-        let state = state.read().await;
-        let entry = state
-            .registrations
-            .iter()
-            .find(|(_, v)| {
-                std::net::IpAddr::V4(v.guest) == peer.ip()
-                    && v.gateway == *key.ip()
-                    && v.policy.ports().contains(&key.port())
-            })
-            .map(|(id, v)| (id.clone(), v.clone()));
-        if let Some((vm, entry)) = entry
-            && let Ok(permit) = entry.connections.clone().try_acquire_owned()
-        {
-            entry.tasks.clone().spawn(connection(
-                stream,
-                key.port(),
-                vm,
-                entry,
-                ca.clone(),
-                sink.clone(),
-                permit,
-            ));
-        }
-    }
-}
-
-async fn connection(
-    stream: TcpStream,
-    port: u16,
-    vm: String,
-    entry: Registration,
-    ca: Arc<Authority>,
-    sink: Arc<dyn EgressSink>,
-    permit: OwnedSemaphorePermit,
-) {
-    if let Some(policy) = entry.policy.http.filter(|p| p.port == port) {
-        http::serve(
-            stream,
-            Arc::new(http::Context {
-                policy: Arc::new(policy),
-                _permit: permit,
-                ca,
-                cancel: entry.cancel,
-                tasks: entry.tasks,
-                secrets: entry.secrets,
-                upstream: entry.policy.upstream,
-                vm,
-                sink,
-            }),
-        )
-        .await;
-    } else if let Some(tunnel) = entry.policy.tunnels.iter().find(|t| t.listen_port == port) {
-        let started = std::time::Instant::now();
-        let kind = ProxyKind::Tunnel {
-            name: tunnel.name.clone(),
-            target: (tunnel.target_host.clone(), tunnel.target_port),
-        };
-        let (mut stream, guest) = Counted::new(stream);
-        let work = async {
-            let target = resolve::target(
-                &tunnel.target_host,
-                tunnel.target_port,
-                &tunnel.allowed_ips,
-                false,
-                entry.policy.upstream.is_some(),
-            )
-            .await?;
-            let upstream = tokio::time::timeout(
-                std::time::Duration::from_secs(10),
-                crate::transport::connect(
-                    &target,
-                    entry.policy.upstream.as_ref(),
-                    entry.secrets.as_ref(),
-                ),
-            )
-            .await??;
-            // Counts survive an aborted copy, which returns no totals of its own.
-            let (mut upstream, _) = Counted::new(upstream);
-            tokio::io::copy_bidirectional(&mut stream, &mut upstream).await?;
-            Ok::<_, anyhow::Error>(())
-        };
-        let result =
-            tokio::select! {_ = entry.cancel.cancelled() => Ok(()), result = work => result};
-        let mut event = ProxyEvent::new(&vm, kind, Verdict::Allowed);
-        event.host = Some(tunnel.target_host.clone());
-        event.port = Some(tunnel.target_port);
-        event.rule = Some(tunnel.name.clone());
-        event.bytes_out = guest.read.load(std::sync::atomic::Ordering::Relaxed);
-        event.bytes_in = guest.written.load(std::sync::atomic::Ordering::Relaxed);
-        event.duration_ms = started.elapsed().as_millis() as u64;
-        if let Err(error) = result {
-            event.verdict = Verdict::Failed;
-            event.reason = Some(short_reason(&error));
-        }
-        sink.emit(event);
     }
 }
 

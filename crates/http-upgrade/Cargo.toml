@@ -1,0 +1,10 @@
+[package]
+name = "firemage-http-upgrade"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+anyhow.workspace = true
+hyper = { version = "1", features = ["http1"] }
+base64 = "0.22"
+sha1 = "0.10"

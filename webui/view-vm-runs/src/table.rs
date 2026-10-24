@@ -1,6 +1,6 @@
 use crate::{overrides::Overrides, selection};
 use dioxus::prelude::*;
-use firemage_webui_component_controls::{Icon, Status, size};
+use firemage_webui_component_controls::{Icon, Pager, Status, size, use_pagination};
 use firemage_webui_provider_api::{text, timestamp};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -16,6 +16,13 @@ pub fn Runs(
     admin: bool,
     ondelete: EventHandler<String>,
 ) -> Element {
+    let pagination = use_pagination(id.clone());
+    let count = runs.len();
+    let visible = pagination.slice(&runs);
+    let deletable = deletable
+        .into_iter()
+        .filter(|id| visible.iter().any(|run| run["id"].as_str() == Some(id)))
+        .collect::<Vec<_>>();
     let all_chosen = selection::is_all_selected(&selected(), &deletable);
     let toggle_all = deletable.clone();
     rsx! {
@@ -23,15 +30,15 @@ pub fn Runs(
             thead { tr {
                 if admin {
                     th { class: "check",
-                        input { r#type: "checkbox", "aria-label": "Select all finished runs", checked: all_chosen, disabled: deletable.is_empty(),
+                        input { r#type: "checkbox", "aria-label": "Select finished runs on this page", checked: all_chosen, disabled: deletable.is_empty(),
                             onchange: move |_| { let next = selection::toggle_all(&selected(), &toggle_all); selected.set(next); } }
                     }
                 }
-                th { "RUN" } th { "STATE" } th { "STARTED" } th { "FINISHED" } th { "EXIT" } th { "DISK" } th { "NETWORK" } th { "OVERRIDES" }
+                th { "RUN" } th { "STATE" } th { "STARTED" } th { "FINISHED" } th { "EXIT" } th { "DISK USAGE" } th { "NETWORK" } th { "OVERRIDES" }
                 th { "aria-label": "Actions" }
             } }
             tbody {
-                for run in runs {
+                for run in visible.iter().cloned() {
                     {
                         let run_id = text(&run, "id");
                         let href = format!("#{}", firemage_webui_routes::vm_tab_path(&id, firemage_webui_routes::VmTab::Serial, Some(&run_id)));
@@ -53,7 +60,7 @@ pub fn Runs(
                                 td { "{timestamp(&run[\"started_at\"])}" }
                                 td { if run["finished_at"].is_null() { "—" } else { "{timestamp(&run[\"finished_at\"])}" } }
                                 td { class: "mono", if let Some(code) = run["exit_code"].as_i64() { "{code}" } else { "—" } }
-                                td { "{size(run[\"disk_bytes\"].as_u64().unwrap_or(0))}" }
+                                td { onclick: move |event| event.stop_propagation(), crate::disk_usage::DiskUsage { run: run.clone() } }
                                 td { class: "mono", "{run[\"network_rows\"].as_u64().unwrap_or(0)} / {size(run[\"network_bytes\"].as_u64().unwrap_or(0))}" }
                                 td { onclick: move |event| event.stop_propagation(),
                                     if run["overrides"].is_object() {
@@ -74,5 +81,6 @@ pub fn Runs(
                 }
             }
         }
+        Pager { pagination, total: count, label: "VM run pages" }
     }
 }

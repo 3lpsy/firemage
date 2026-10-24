@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Boot the pinned guest through the real Firecracker Unix API before retention."""
+from progress import case
 import http.client
 import json
 import os
@@ -27,6 +28,7 @@ def interrupted(number, _frame):
     raise SystemExit(128 + number)
 
 
+@case("test-firecracker.py")
 def main():
     signal.signal(signal.SIGTERM, interrupted)
     fixtures = Path(os.environ.get('FIREMAGE_TEST_FIXTURES', '/opt/firemage/fixtures'))

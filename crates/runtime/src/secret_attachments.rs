@@ -45,5 +45,5 @@ impl Runtime {
 }
 
 #[cfg(test)]
-#[path = "secret_attachment_tests.rs"]
+#[path = "tests/secret_attachment_tests.rs"]
 mod tests;

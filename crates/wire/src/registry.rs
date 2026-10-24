@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+pub const MAX_OCI_DISK_MIB: u64 = 65536;
+
 /// Registry credentials stay in the owner's vault; VM documents carry references only.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -74,18 +76,37 @@ impl RegistryAccess {
 
 impl crate::Asset {
     pub fn validate(&self) -> anyhow::Result<()> {
+        if let Some(connection) = self.connection() {
+            connection.validate()?;
+        }
         if let Self::Kernel { name } = self {
             crate::ensure_kernel_name(name)?;
+        }
+        if let Self::Remote { url, sha256, .. } = self {
+            anyhow::ensure!(
+                sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()),
+                "remote asset requires a 64-character hexadecimal SHA-256 digest"
+            );
+            let parsed = url::Url::parse(url).map_err(|_| anyhow::anyhow!("invalid asset URL"))?;
+            anyhow::ensure!(
+                url.len() <= 4096
+                    && parsed.scheme() == "https"
+                    && parsed.host_str().is_some()
+                    && parsed.username().is_empty()
+                    && parsed.password().is_none(),
+                "asset URL must be HTTPS without credentials"
+            );
         }
         if let Self::Oci {
             image,
             size_mib,
             registry,
+            ..
         } = self
         {
             anyhow::ensure!(
-                (16..=32768).contains(size_mib),
-                "OCI disk size must be 16-32768 MiB"
+                (16..=MAX_OCI_DISK_MIB).contains(size_mib),
+                "OCI disk size must be 16-65536 MiB"
             );
             let (name, digest) = image
                 .split_once('@')
@@ -136,5 +157,5 @@ impl crate::Asset {
 }
 
 #[cfg(test)]
-#[path = "registry/tests.rs"]
+#[path = "tests/registry_tests.rs"]
 mod tests;

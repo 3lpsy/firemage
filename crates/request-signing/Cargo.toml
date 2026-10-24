@@ -6,9 +6,10 @@ license.workspace = true
 
 [features]
 default = ["runtime"]
-runtime = ["dep:aws-sigv4", "dep:aws-credential-types", "dep:async-trait", "dep:hmac", "dep:sha2", "dep:hex", "dep:url"]
+runtime = ["dep:firemage-redact", "dep:aws-sigv4", "dep:aws-credential-types", "dep:async-trait", "dep:hmac", "dep:sha2", "dep:hex", "dep:url"]
 
 [dependencies]
+firemage-redact = { path = "../redact", optional = true }
 anyhow.workspace = true
 serde.workspace = true
 http = "1"

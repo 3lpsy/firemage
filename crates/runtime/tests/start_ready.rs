@@ -9,6 +9,9 @@ use serde_json::json;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
+// Keep concurrent Start calls from changing tracing callsite interest during log capture.
+static START_TESTS: Mutex<()> = Mutex::const_new(());
+
 #[derive(Clone)]
 struct Fake {
     configured: bool,
@@ -32,6 +35,7 @@ async fn handle(State(fake): State<Fake>, request: Request) -> impl IntoResponse
 
 #[tokio::test]
 async fn start_prepares_manually_launched_vm_and_preserves_already_configured_vm() {
+    let _guard = START_TESTS.lock().await;
     for configured in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("api.sock");
@@ -63,7 +67,22 @@ async fn start_prepares_manually_launched_vm_and_preserves_already_configured_vm
         let row = firemage_queries::insert_vm(&db,&user.id,"manual",json!({"name":"manual","kernel":{"kind":"kernel","name":"kernel"},"security":{"mode":"trusted"}}).to_string(),socket.to_str().unwrap().into()).await.unwrap();
         std::fs::create_dir_all(runtime.directory(&row.id)).unwrap();
         std::fs::write(runtime.directory(&row.id).join("rootfs.ext4"), b"root disk").unwrap();
-        let row = firemage_queries::set_vm_state(&db, row, "ready", None, None)
+        // The in-process API represents a launched VMM with a persisted process identity.
+        let pid = std::process::id() as i32;
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        let start = stat
+            .rsplit_once(") ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .nth(19)
+            .unwrap();
+        let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+        firemage_queries::set_process(&db, &row.id, pid, format!("{}:{start}", boot.trim()))
+            .await
+            .unwrap();
+        let row = firemage_queries::vm(&db, &user.id, &row.id).await.unwrap();
+        let row = firemage_queries::set_vm_state(&db, row, "ready", None, Some(pid))
             .await
             .unwrap();
         let vm = runtime
@@ -82,4 +101,74 @@ async fn start_prepares_manually_launched_vm_and_preserves_already_configured_vm
         }
         server.abort();
     }
+}
+
+#[tokio::test]
+async fn failed_start_of_prepared_vm_stops_its_process_and_records_failure() {
+    let _guard = START_TESTS.lock().await;
+    let directory = tempfile::tempdir().unwrap();
+    let kernels = directory.path().join("kernels");
+    std::fs::create_dir(&kernels).unwrap();
+    std::fs::write(kernels.join("kernel"), b"kernel").unwrap();
+    let db = firemage_queries::connect("sqlite::memory:").await.unwrap();
+    let user = firemage_queries::add_user(&db, "operator".into(), None, true, None)
+        .await
+        .unwrap();
+    let runtime = Runtime::new(
+        db.clone(),
+        firemage_config::Server {
+            data_dir: Some(directory.path().into()),
+            kernel_dir: Some(kernels),
+            firecracker: Some("/usr/bin/python3".into()),
+            firecracker_args: Some(vec![
+                format!(
+                    "{}/tests/fixtures/oneshot_vmm.py",
+                    env!("CARGO_MANIFEST_DIR")
+                ),
+                "--reject-start".into(),
+            ]),
+            allow_trusted_vms: Some(true),
+            ..Default::default()
+        },
+    );
+    let spec = serde_json::from_value(json!({"name":"prepared", "security":{"mode":"trusted"},
+        "kernel":{"kind":"kernel","name":"kernel"}}))
+    .unwrap();
+    let vm = runtime.define(&user.id, spec).await.unwrap();
+    std::fs::create_dir_all(runtime.directory(&vm.id)).unwrap();
+    std::fs::write(runtime.directory(&vm.id).join("rootfs.ext4"), b"disk").unwrap();
+    assert_eq!(
+        runtime
+            .action(&user.id, &vm.id, VmAction::Prepare)
+            .await
+            .unwrap()
+            .state,
+        VmState::Ready
+    );
+    let prepared = firemage_queries::vm(&db, &user.id, &vm.id).await.unwrap();
+    let pid = prepared.pid.unwrap();
+    // CORE-066: the failure reaches the log at warn with the VM id and the cause.
+    let (guard, captured) = firemage_logging::capture(tracing::Level::INFO);
+    let error = runtime
+        .action(&user.id, &vm.id, VmAction::start())
+        .await
+        .unwrap_err();
+    drop(guard);
+    let text = captured.text();
+    let warning = text
+        .lines()
+        .find(|line| line.contains("vm action failed"))
+        .unwrap_or_else(|| panic!("no failure line: {text}"));
+    for expected in [" WARN ", vm.id.as_str(), "fixture rejected start"] {
+        assert!(warning.contains(expected), "{expected}: {text}");
+    }
+    assert!(text.contains("to=\"failed\""), "{text}");
+    assert!(
+        error.to_string().contains("fixture rejected start"),
+        "{error}"
+    );
+    let failed = firemage_queries::vm(&db, &user.id, &vm.id).await.unwrap();
+    assert_eq!(failed.state, "failed");
+    assert!(failed.pid.is_none());
+    assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
 }

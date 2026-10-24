@@ -1,12 +1,25 @@
-use crate::{Output, PolicyEntry};
-use firemage_wire::{NetworkSpec, RunOverrides, UpstreamProxyInput, VmConfigDocument};
+use crate::{Entry, RelPath};
+use firemage_wire::{NetworkSpec, UpstreamProxyInput};
 use serde::{Deserialize, Serialize};
 
 /// Everything a `direct` data directory is built from. Section names mirror the CLI
-/// resources; secrets carry environment variable names, never values.
+/// resources; secrets name where their value comes from, never the value.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Manifest {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub identities: Vec<firemage_wire::ManifestIdentity>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub server_trust: Vec<firemage_wire::ManifestServerTrust>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub identity_bindings: Vec<firemage_wire::ManifestIdentityBindings>,
+
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub service_maps: Vec<Entry<firemage_wire::ServiceMapDefinition>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mounts: Vec<Entry<firemage_wire::MountDefinition>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub credential_providers: Vec<Entry<firemage_wire::CredentialProviderInput>>,
     pub version: u32,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub kernels: Vec<KernelEntry>,
@@ -17,11 +30,11 @@ pub struct Manifest {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub upstream_proxies: Vec<Entry<UpstreamProxyInput>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub egress: Vec<Entry<PolicyEntry>>,
+    pub egress: Vec<Entry<crate::PolicySource>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub secrets: Vec<SecretEntry>,
+    pub secrets: Vec<Entry<crate::SecretEntry>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub vms: Vec<VmEntry>,
+    pub vms: Vec<crate::VmEntry>,
 }
 impl Manifest {
     pub fn new() -> Self {
@@ -32,84 +45,12 @@ impl Manifest {
     }
 }
 
-/// A relative path inside the manifest directory: no `..`, no absolute, no NUL.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct RelPath(String);
-impl RelPath {
-    pub fn new(value: impl Into<String>) -> anyhow::Result<Self> {
-        let value: String = value.into();
-        let path = std::path::Path::new(&value);
-        anyhow::ensure!(
-            !value.is_empty()
-                && value.len() <= 4096
-                && !value.contains('\0')
-                && path.is_relative()
-                && path
-                    .components()
-                    .all(|part| matches!(part, std::path::Component::Normal(_))),
-            "manifest paths must be relative, inside the manifest directory and without traversal: {value:?}"
-        );
-        Ok(Self(value))
-    }
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-    /// Canonical location under `base`; the file must exist and stay inside the directory.
-    pub fn resolve(&self, base: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
-        let base = std::fs::canonicalize(base)?;
-        let path = std::fs::canonicalize(base.join(&self.0))
-            .map_err(|error| anyhow::anyhow!("{}: {error}", self.0))?;
-        anyhow::ensure!(
-            path.starts_with(&base) && path.is_file(),
-            "{} must be a regular file inside the manifest directory",
-            self.0
-        );
-        Ok(path)
-    }
-}
-impl TryFrom<String> for RelPath {
-    type Error = anyhow::Error;
-    fn try_from(value: String) -> anyhow::Result<Self> {
-        Self::new(value)
-    }
-}
-impl From<RelPath> for String {
-    fn from(value: RelPath) -> String {
-        value.0
-    }
-}
-
-/// An inline definition or a reference to a TOML file holding one.
-#[derive(Debug, Clone, Serialize)]
-#[serde(untagged)]
-pub enum Entry<T> {
-    File { file: RelPath },
-    Inline(T),
-}
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Entry<T> {
-    // A table whose only key is `file` is a reference; anything else must parse as `T`, and
-    // its own error is reported instead of an opaque untagged-enum failure.
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = toml::Value::deserialize(deserializer)?;
-        if let toml::Value::Table(table) = &value
-            && table.len() == 1
-            && let Some(toml::Value::String(file)) = table.get("file")
-        {
-            return RelPath::new(file.clone())
-                .map(|file| Entry::File { file })
-                .map_err(serde::de::Error::custom);
-        }
-        T::deserialize(value)
-            .map(Entry::Inline)
-            .map_err(serde::de::Error::custom)
-    }
-}
-
 /// A kernel uploaded from `file` or imported from `url`; exactly one of the two.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KernelEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<firemage_wire::OutboundConnection>,
     pub name: String,
     pub alias: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -123,7 +64,14 @@ pub struct KernelEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssetEntry {
+    #[serde(default, skip_serializing_if = "is_default_asset_auth")]
+    pub auth: firemage_wire::AssetSourceAuth,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<firemage_wire::GitSourceOptions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<firemage_wire::OutboundConnection>,
     pub alias: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub filename: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<RelPath>,
@@ -133,29 +81,8 @@ pub struct AssetEntry {
     pub sha256: Option<String>,
 }
 
-/// A vault secret whose value is read from `env` when the manifest is applied.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SecretEntry {
-    pub name: String,
-    pub env: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct VmEntry {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub file: Option<RelPath>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub config: Option<VmConfigDocument>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub outputs: Vec<Output>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub overrides: Option<RunOverrides>,
-    /// A shell script next to the manifest, interpolated like the manifest and used as the
-    /// run's userdata override; exclusive with `overrides.userdata`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub userdata_file: Option<RelPath>,
+fn is_default_asset_auth(auth: &firemage_wire::AssetSourceAuth) -> bool {
+    *auth == firemage_wire::AssetSourceAuth::default()
 }
 
 /// Environment variable names: `[A-Za-z_][A-Za-z0-9_]{0,127}`.

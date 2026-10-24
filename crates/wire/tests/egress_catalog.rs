@@ -3,7 +3,7 @@ use serde_json::json;
 
 #[test]
 fn catalog_updates_use_flat_payloads_and_reject_unknown_fields() {
-    let policy = json!({"alias":"review","policy":{"inherit_upstream":false},"upstream_proxy_id":null,"revision":1});
+    let policy = json!({"alias":"review","policy":{"http":{"rules":[{"host":"example.com","upstream":{"mode":"direct"}}]}},"revision":1});
     let decoded: EgressPolicyUpdate = serde_json::from_value(policy.clone()).unwrap();
     assert_eq!(decoded.input.alias, "review");
     decoded.input.validate().unwrap();

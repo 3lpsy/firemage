@@ -2,32 +2,90 @@ use firemage_client::Client;
 use firemage_wire::{VmAction, VmSpec, VmState};
 use serde_json::Value;
 
-/// Polls until the VM stops; with `exit_code` a Job's latest run is printed and the process
-/// exits with the guest exit code (255 when the guest never recorded one).
+/// With --exit-code, follows the Job run current at entry, even if a later run starts.
 pub async fn wait(
     client: &Client,
     id: &str,
     timeout: u64,
     exit_code: bool,
 ) -> anyhow::Result<Value> {
+    finish_wait(
+        wait_result(client, id, timeout, exit_code, None).await?,
+        exit_code,
+    )
+}
+
+pub(super) async fn wait_started(
+    client: &Client,
+    vm: &firemage_wire::Vm,
+    timeout: u64,
+    exit_code: bool,
+) -> anyhow::Result<Value> {
+    finish_wait(
+        wait_result(client, &vm.id, timeout, exit_code, Some(vm)).await?,
+        exit_code,
+    )
+}
+
+fn finish_wait(
+    (vm, run): (firemage_wire::Vm, Option<firemage_wire::Run>),
+    exit_code: bool,
+) -> anyhow::Result<Value> {
+    if exit_code && let Some(run) = run {
+        crate::print(&run)?;
+        std::process::exit(crate::direct::RunOutcome::code(Some(&run), vm.state, false));
+    }
+    Ok(serde_json::to_value(vm)?)
+}
+
+pub(super) async fn wait_result(
+    client: &Client,
+    id: &str,
+    timeout: u64,
+    exit_code: bool,
+    started: Option<&firemage_wire::Vm>,
+) -> anyhow::Result<(firemage_wire::Vm, Option<firemage_wire::Run>)> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout);
+    let initial = match started {
+        Some(vm) => vm.clone(),
+        None => {
+            client
+                .get::<firemage_wire::Vm>(&format!("/v1/vms/{id}"))
+                .await?
+        }
+    };
+    let run_id = if started.is_some() {
+        crate::job_follow::started_run(&initial)?
+    } else if exit_code && initial.spec.kind().is_job() {
+        let runs: firemage_wire::RunList = client.get(&format!("/v1/vms/{id}/runs")).await?;
+        Some(
+            runs.runs
+                .into_iter()
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("no runs yet"))?
+                .id,
+        )
+    } else {
+        None
+    };
     loop {
-        let vm: firemage_wire::Vm = client
+        let mut vm: firemage_wire::Vm = client
             .post(&format!("/v1/vms/{id}/actions"), &VmAction::Refresh)
             .await?;
+        let run = crate::job_follow::observe(
+            &crate::backend::Backend::Remote(client.clone()),
+            &mut vm,
+            run_id.as_deref(),
+        )
+        .await?;
+        if vm.state == VmState::Failed && !exit_code {
+            anyhow::bail!("VM failed: {}", vm.error.unwrap_or_default());
+        }
+        if matches!(vm.state, VmState::Stopped | VmState::Failed) && run.is_some() {
+            return Ok((vm, run));
+        }
         if vm.state == VmState::Stopped {
-            if exit_code && vm.spec.kind().is_job() {
-                let runs: firemage_wire::RunList =
-                    client.get(&format!("/v1/vms/{id}/runs")).await?;
-                let run = runs
-                    .runs
-                    .into_iter()
-                    .next()
-                    .ok_or_else(|| anyhow::anyhow!("no runs yet"))?;
-                crate::print(&run)?;
-                std::process::exit(run.exit_code.unwrap_or(255));
-            }
-            return Ok(serde_json::to_value(vm)?);
+            return Ok((vm, None));
         }
         anyhow::ensure!(
             vm.state != VmState::Failed,
@@ -77,3 +135,7 @@ pub fn spec(file: &std::path::Path, inputs: Vec<String>) -> anyhow::Result<VmSpe
     spec.validate()?;
     Ok(spec)
 }
+
+#[cfg(test)]
+#[path = "tests/wait_tests.rs"]
+mod tests;

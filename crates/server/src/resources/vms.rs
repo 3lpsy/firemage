@@ -2,7 +2,7 @@ use crate::{App, error::Result, identity::Identity};
 use axum::{
     Json,
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
 };
 use firemage_wire::{RawRequest, RawResponse, Vm, VmAction, VmSpec};
 use serde::Deserialize;
@@ -20,7 +20,7 @@ pub async fn list_vms(identity: Identity, State(app): State<App>) -> Result<Json
         )
         .await?
         .into_iter()
-        .map(firemage_runtime::view)
+        .map(|row| app.runtime.view_current(row))
         .collect::<anyhow::Result<_>>()?,
     ))
 }
@@ -39,9 +39,10 @@ pub async fn get_vm(
     State(app): State<App>,
     Path(id): Path<String>,
 ) -> Result<Json<Vm>> {
-    Ok(Json(firemage_runtime::view(
-        owned_vm(&app, &identity, &id).await?,
-    )?))
+    Ok(Json(
+        app.runtime
+            .view_current(owned_vm(&app, &identity, &id).await?)?,
+    ))
 }
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -66,12 +67,22 @@ pub async fn action(
     identity: Identity,
     State(app): State<App>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     Json(action): Json<VmAction>,
 ) -> Result<Json<Vm>> {
     identity.ensure_admin()?;
     let owner = owned_vm(&app, &identity, &id).await?.owner_id;
     let label = action.label();
-    let vm = app.runtime.action(&owner, &id, action).await?;
+    // Rebuild saves the spec, so it honors If-Match like a VM update.
+    let vm = match action {
+        VmAction::Rebuild { rootfs } => {
+            let revision = crate::if_match::expected_revision(&headers, "VM's spec_revision")?;
+            app.runtime
+                .rebuild_vm(&owner, &id, rootfs, revision.as_deref())
+                .await?
+        }
+        action => app.runtime.action(&owner, &id, action).await?,
+    };
     app.record(&identity, &format!("vm.{label}"), &id).await?;
     Ok(Json(vm))
 }
@@ -120,11 +131,16 @@ pub async fn update_vm(
     identity: Identity,
     State(app): State<App>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     Json(spec): Json<VmSpec>,
 ) -> Result<Json<Vm>> {
     identity.ensure_admin()?;
     let owner = owned_vm(&app, &identity, &id).await?.owner_id;
-    let vm = app.runtime.update(&owner, &id, spec).await?;
+    let revision = crate::if_match::expected_revision(&headers, "VM's spec_revision")?;
+    let vm = app
+        .runtime
+        .update_if_match(&owner, &id, spec, revision.as_deref())
+        .await?;
     app.record(&identity, "vm.update", &id).await?;
     Ok(Json(vm))
 }

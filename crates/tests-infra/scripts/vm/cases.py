@@ -184,6 +184,8 @@ printf 'host-only-ok\\n' > /firemage/output/result
         assert harness.output(vm, "allowed") == b"host-endpoint-ok\n"
         assert harness.output(vm, "result") == b"host-only-ok\n"
         print("PASS host-only: allowed host endpoint reachable, second live host endpoint blocked", flush=True)
+        from .network_live import verify
+        verify(harness, name, allowed, f"198.19.{suffix}", gateway)
     finally:
         for server in servers:
             server.shutdown()
@@ -192,3 +194,8 @@ printf 'host-only-ok\\n' > /firemage/output/result
             thread.join(timeout=5)
         with contextlib.suppress(subprocess.SubprocessError):
             subprocess.run(["ip", "link", "delete", interface], check=True, timeout=10)
+
+
+def service_maps(harness):
+    from .service_maps import service_maps as verify
+    verify(harness)

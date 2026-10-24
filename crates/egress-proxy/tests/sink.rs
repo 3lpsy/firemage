@@ -79,22 +79,54 @@ async fn manager(
     recorder: Arc<Recorder>,
     guest: u8,
     policy: EgressPolicy,
-) -> (EgressManager, tempfile::TempDir) {
+) -> (EgressManager, tempfile::TempDir, u16) {
     let directory = tempfile::tempdir().unwrap();
     let manager = EgressManager::new_with_sink(directory.path(), recorder)
         .await
         .unwrap();
-    manager
-        .register(
-            "vm-one",
-            Ipv4Addr::new(127, 0, 0, guest),
-            Ipv4Addr::LOCALHOST,
-            policy,
-            Arc::new(Secrets),
-        )
-        .await
-        .unwrap();
-    (manager, directory)
+    let port = register(&manager, "vm-one", guest, policy).await.unwrap();
+    (manager, directory, port)
+}
+
+async fn register(
+    manager: &EgressManager,
+    id: &str,
+    guest: u8,
+    mut policy: EgressPolicy,
+) -> anyhow::Result<u16> {
+    assert_eq!(policy.ports().len(), 1);
+    for attempt in 0..8 {
+        let listener = policy.ports()[0];
+        match manager
+            .register(
+                id,
+                Ipv4Addr::new(127, 0, 0, guest),
+                Ipv4Addr::LOCALHOST,
+                policy.clone(),
+                Arc::new(Secrets),
+            )
+            .await
+        {
+            Ok(()) => return Ok(listener),
+            Err(error)
+                if attempt < 7
+                    && error.chain().any(|cause| {
+                        cause
+                            .downcast_ref::<std::io::Error>()
+                            .is_some_and(|error| error.kind() == std::io::ErrorKind::AddrInUse)
+                    }) =>
+            {
+                // A parallel fixture may claim the ephemeral port before manager registration binds it.
+                if let Some(http) = &mut policy.http {
+                    http.port = port();
+                } else {
+                    policy.tunnels[0].listen_port = port();
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("the final registration attempt returns its result")
 }
 
 #[tokio::test]
@@ -102,6 +134,13 @@ async fn http_events_carry_redacted_headers_status_bytes_and_reasons() {
     let origin = origin().await;
     let proxy = port();
     let mut rule = HttpRule {
+        resolved: None,
+        connection: None,
+        client_identity: None,
+        clients: Vec::new(),
+        rewrite_host: None,
+        websocket: None,
+        upstream: Some(firemage_egress_policy::UpstreamRoute::Direct),
         host: "localhost".into(),
         port: Some(origin),
         scheme: SchemeMatch::Http,
@@ -121,10 +160,13 @@ async fn http_events_carry_redacted_headers_status_bytes_and_reasons() {
         },
     );
     let recorder = Arc::new(Recorder::default());
-    let (_manager, _dir) = manager(
+    let (_manager, _dir, proxy) = manager(
         recorder.clone(),
         2,
         EgressPolicy {
+            socks_listener: None,
+            socks: Vec::new(),
+            sources: Vec::new(),
             http: Some(HttpProxy {
                 port: proxy,
                 rules: vec![rule],
@@ -180,6 +222,10 @@ async fn http_events_carry_redacted_headers_status_bytes_and_reasons() {
         (ProxyKind::Http, Verdict::Allowed)
     );
     assert_eq!(allowed.status, Some(200));
+    assert_eq!(
+        allowed.detail.as_ref().unwrap()["upstream"]["mode"],
+        "direct"
+    );
     assert_eq!(allowed.path.as_deref(), Some("/allowed/items?token&limit"));
     assert_eq!(allowed.bytes_in, 5);
     assert!(
@@ -217,6 +263,13 @@ async fn upstream_refusal_is_failed_connect_denial_has_reason_and_noop_manager_e
     let proxy = port();
     let dead = port();
     let rule = HttpRule {
+        resolved: None,
+        connection: None,
+        client_identity: None,
+        clients: Vec::new(),
+        rewrite_host: None,
+        websocket: None,
+        upstream: Some(firemage_egress_policy::UpstreamRoute::Direct),
         host: "localhost".into(),
         port: Some(dead),
         scheme: SchemeMatch::Http,
@@ -229,10 +282,13 @@ async fn upstream_refusal_is_failed_connect_denial_has_reason_and_noop_manager_e
         timeout_secs: None,
     };
     let recorder = Arc::new(Recorder::default());
-    let (_manager, _dir) = manager(
+    let (_manager, _dir, proxy) = manager(
         recorder.clone(),
         3,
         EgressPolicy {
+            socks_listener: None,
+            socks: Vec::new(),
+            sources: Vec::new(),
             http: Some(HttpProxy {
                 port: proxy,
                 rules: vec![rule],
@@ -269,23 +325,24 @@ async fn upstream_refusal_is_failed_connect_denial_has_reason_and_noop_manager_e
     let directory = tempfile::tempdir().unwrap();
     let silent = EgressManager::new(directory.path()).await.unwrap();
     let other = port();
-    silent
-        .register(
-            "vm-two",
-            Ipv4Addr::new(127, 0, 0, 4),
-            Ipv4Addr::LOCALHOST,
-            EgressPolicy {
-                http: Some(HttpProxy {
-                    port: other,
-                    rules: vec![],
-                    upstream_ca_pem: None,
-                }),
-                ..Default::default()
-            },
-            Arc::new(Secrets),
-        )
-        .await
-        .unwrap();
+    let other = register(
+        &silent,
+        "vm-two",
+        4,
+        EgressPolicy {
+            socks_listener: None,
+            socks: Vec::new(),
+            sources: Vec::new(),
+            http: Some(HttpProxy {
+                port: other,
+                rules: vec![],
+                upstream_ca_pem: None,
+            }),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
     let quiet = client(other, 4);
     assert_eq!(
         quiet
@@ -315,23 +372,35 @@ async fn tunnel_events_count_both_directions_and_survive_client_abort() {
             });
         }
     });
-    let listen = port();
+    let listen = target;
     let recorder = Arc::new(Recorder::default());
-    let (_manager, _dir) = manager(
+    let (_manager, _dir, listen) = manager(
         recorder.clone(),
         5,
         EgressPolicy {
+            socks_listener: None,
+            socks: Vec::new(),
+            sources: Vec::new(),
             tunnels: vec![TcpTunnel {
+                origin: None,
+                connection: None,
+                upstream: Some(firemage_egress_policy::UpstreamRoute::Direct),
                 name: "echo".into(),
                 listen_port: listen,
-                target_host: "127.0.0.1".into(),
-                target_port: target,
+                destination: firemage_egress_policy::TunnelDestination::Tcp {
+                    host: "127.0.0.1".into(),
+                    port: target,
+                },
                 allowed_ips: vec!["127.0.0.0/8".parse().unwrap()],
             }],
             ..Default::default()
         },
     )
     .await;
+    assert_ne!(
+        listen, target,
+        "occupied origin port must not be reused for the tunnel listener"
+    );
     let socket = TcpSocket::new_v4().unwrap();
     socket.bind("127.0.0.5:0".parse().unwrap()).unwrap();
     let mut stream = socket

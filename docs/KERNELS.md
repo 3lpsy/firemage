@@ -1,32 +1,40 @@
 # Kernels
 
-The kernel catalog holds the uncompressed x86_64 Linux images guests boot with; every VM selects one by name.
+The catalog stores uncompressed x86_64 Linux kernels. Every VM selects a kernel by catalog name, or by alias in a portable document.
 
-## Catalog
+## Upload and import
 
-A kernel has a name, the filename in the catalog directory, and one alias for display and for portable documents. Names are immutable: a second upload under an existing name fails, and `--replace` keeps the existing kernel and only aligns its alias. Uploads and imports are limited to 128 MiB, verify the digest when one is given, and never overwrite. Deleting a kernel referenced by any VM is refused. Mutations need an administrator; regular files dropped into the catalog directory are registered on the next refresh.
+For URL imports, set `SHA256` to the expected digest from a trusted source.
 
 ```sh
-firemage kernel import vmlinux-6.1 https://example.com/kernels/vmlinux-6.1 --sha256 <digest> --alias linux --replace
-firemage kernel upload ./vmlinux --name vmlinux-6.1 --alias linux
+firemage kernel import vmlinux-6.1 https://example.com/kernels/vmlinux-6.1 \
+  --sha256 "$SHA256" --alias linux
+firemage kernel upload ./vmlinux --name vmlinux-custom --alias custom
 firemage kernel list
+firemage kernel source vmlinux-6.1
 ```
 
-A VM references the name (`kernel = { kind = "kernel", name = "vmlinux-6.1" }`) or, in a portable document or manifest, the alias (`kernel_alias = "linux"`).
+Kernel mutations require an administrator. Uploads and imports have a 128 MiB limit, and a supplied SHA-256 digest must match. A referenced kernel cannot be deleted.
 
-## Where to get one
+Names are immutable. To change the bytes, use a new name. `kernel upload --replace` keeps existing bytes and updates only the alias. `kernel import --replace` downloads again and updates the retained source and alias only if the bytes match the existing kernel.
 
-- The Firecracker project publishes CI kernels at `https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/<version>/x86_64/vmlinux-<kernel>`, for example `v1.15/x86_64/vmlinux-6.1.155`; pass its digest to `kernel import`.
-- Build your own from the Firecracker guest kernel configuration in the Firecracker repository (`resources/guest_configs`), which enables the virtio devices below.
+Imports use HTTPS and an explicit host connection. The CLI selects Direct by default; `--proxy ALIAS` selects an owned proxy, and `--dns server|proxy` overrides its destination DNS default. With Server DNS, private destinations require `outbound_private_hosts`; Proxy DNS requires a host delegation instead. [Configuration](CONFIG.md#outbound-access) covers host permissions; [Egress](EGRESS.md#connections-and-dns) explains connection routing.
 
-## Gotchas
+`kernel source NAME` and `GET /v1/kernels/{name}/source` show the retained URL, digest pin, connection and effective DNS to the importing owner. URL query tokens are redacted. Uploaded and discovered local files have no remote source.
 
-- Boot arguments need the serial console and the root device: `console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw`. The serial log and the TTY stream read `ttyS0`; the [guest agent](GUEST_AGENT.md) uses vsock.
-- The kernel must have virtio block, net and vsock built in; Firemage adds the guest IP arguments for the [network](NETWORKS.md) attachment.
-- No initrd is used unless the VM supplies one; a root filesystem on `/dev/vda` is expected.
-- x86_64 only, uncompressed `vmlinux`, not a `bzImage`.
-- Direct mode keeps kernels under the data directory (`kernels/`); a server keeps them in `kernel_dir` (see [Config](CONFIG.md)).
+Regular files added to the catalog directory appear after refresh. Their initial aliases derive from filenames, for example `vmlinux-6.1` becomes `vmlinux-6-1`. Aliases use letters, digits and dashes. Raw VM specs use `kernel = { kind = "kernel", name = "vmlinux-6.1" }`; portable documents use `kernel_alias = "linux"`.
+
+## Kernel requirements
+
+Use the Firecracker guest kernel configuration in its `resources/guest_configs` directory, or a compatible prebuilt `vmlinux`. A compressed `bzImage` is not supported.
+
+- Build in virtio block, net and vsock support. Guests normally boot `/dev/vda` without an initrd.
+- Include `console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw` in boot arguments. The serial console uses `ttyS0`; the guest helper uses vsock.
+- IPv6 needs built-in `CONFIG_IPV6` and netlink route/neighbor support. The seeded network helper configures it before the workload.
+- Optional [memory reclamation](VM.md#memory-management) needs `CONFIG_VIRTIO_BALLOON=y` and `CONFIG_PAGE_REPORTING=y`.
+
+Direct mode stores kernels under `kernels/` in its data directory. Servers use `kernel_dir` from [Configuration](CONFIG.md).
 
 ## Related
 
-[Jobs](JOBS.md), [Persistent VMs](VMS.md), [Direct mode](DIRECT.md).
+[VMs](VM.md), [Guest agent](GUEST_AGENT.md), [Direct mode](DIRECT.md)

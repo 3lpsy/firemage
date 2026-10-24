@@ -1,6 +1,7 @@
 use crate::{
     authority,
     ca::Authority,
+    client::{self, Intercepted},
     denied::Denied,
     forwarding, redact,
     sink::{EgressSink, ProxyEvent, ProxyKind},
@@ -36,15 +37,17 @@ pub(crate) fn response(status: StatusCode, body: impl Into<Bytes>) -> Response<B
 }
 
 pub(crate) struct Context {
+    pub client_identities: Option<Arc<dyn crate::ClientIdentityConnector>>,
     pub _permit: tokio::sync::OwnedSemaphorePermit,
     pub policy: Arc<HttpProxy>,
     pub ca: Arc<Authority>,
     pub cancel: CancellationToken,
     pub tasks: tokio_util::task::TaskTracker,
     pub secrets: Arc<dyn SecretResolver>,
-    pub upstream: Option<firemage_egress_policy::UpstreamProxy>,
     pub vm: String,
     pub sink: Arc<dyn EgressSink>,
+    /// Shared bound on bytes buffered for signing.
+    pub body_budget: Arc<tokio::sync::Semaphore>,
 }
 
 pub(crate) async fn serve(stream: TcpStream, context: Arc<Context>) {
@@ -74,7 +77,12 @@ async fn handle(
             .ok_or_else(|| anyhow::anyhow!("CONNECT authority required"))?;
         anyhow::ensure!(value.port_u16().is_some(), "CONNECT requires explicit port");
         let target = authority::parse(value.as_str(), 443)?;
-        authority::ensure_host(&request, &target, 443)?;
+        // Older CONNECT clients use only the authority-form target, without Host.
+        if request.version() != hyper::Version::HTTP_10
+            || request.headers().contains_key(hyper::header::HOST)
+        {
+            authority::ensure_host(&request, &target, 443)?;
+        }
         anyhow::ensure!(
             !request.headers().contains_key("transfer-encoding")
                 && request
@@ -83,14 +91,23 @@ async fn handle(
                     .is_none_or(|v| v == "0"),
             "CONNECT body denied"
         );
+        let client = client::label(request.headers())?;
         anyhow::ensure!(
-            context.policy.is_connect_allowed(&target.0, target.1),
+            context
+                .policy
+                .is_connect_allowed(&target.0, target.1, client.as_deref()),
             "CONNECT destination denied"
         );
         let acceptor = context.ca.acceptor(&target.0)?;
-        Ok((target, acceptor))
+        Ok((
+            Intercepted {
+                authority: target,
+                client,
+            },
+            acceptor,
+        ))
     })();
-    let (target, acceptor) = match checked {
+    let (intercepted, acceptor) = match checked {
         Ok(checked) => checked,
         Err(error) => {
             let mut event = ProxyEvent::new(&context.vm, ProxyKind::Connect, Verdict::Denied);
@@ -114,11 +131,11 @@ async fn handle(
                 .get_ref()
                 .1
                 .server_name()
-                .is_some_and(|name| !name.eq_ignore_ascii_case(&target.0))
+                .is_some_and(|name| !name.eq_ignore_ascii_case(&intercepted.authority.0))
             {
                 anyhow::bail!("TLS SNI mismatch");
             }
-            serve_intercepted(tls, context, target).await;
+            serve_intercepted(tls, context, intercepted).await;
             Ok::<_, anyhow::Error>(())
         };
         tokio::select! { _ = cancel.cancelled() => {}, _ = work => {} }
@@ -129,27 +146,33 @@ async fn handle(
 async fn serve_intercepted<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     stream: I,
     context: Arc<Context>,
-    target: (String, u16),
+    intercepted: Intercepted,
 ) {
     let service = service_fn(move |request| {
         let context = context.clone();
-        let target = target.clone();
-        async move { Ok::<_, Infallible>(forward_or_deny(request, context, Some(target)).await) }
+        let intercepted = intercepted.clone();
+        async move { Ok::<_, Infallible>(forward_or_deny(request, context, Some(intercepted)).await) }
     });
     let _ = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(std::time::Duration::from_secs(10))
         .max_buf_size(32768)
         .serve_connection(TokioIo::new(stream), service)
+        .with_upgrades()
         .await;
 }
+
+/// VMs whose injected credential did not resolve; warned once until a request succeeds.
+static CREDENTIALS: std::sync::LazyLock<firemage_logging::Dedup<String>> =
+    std::sync::LazyLock::new(firemage_logging::Dedup::default);
 
 /// Denials answer 403, an upstream timeout 504, other upstream failures 403; the event tells them apart.
 async fn forward_or_deny(
     request: Request<Incoming>,
     context: Arc<Context>,
-    target: Option<(String, u16)>,
+    intercepted: Option<Intercepted>,
 ) -> Response<Body> {
+    let target = intercepted.as_ref().map(|i| &i.authority);
     let started = std::time::Instant::now();
     let mut event = ProxyEvent::new(&context.vm, ProxyKind::Http, Verdict::Allowed);
     event.method = Some(request.method().as_str().to_owned());
@@ -166,12 +189,25 @@ async fn forward_or_deny(
         .uri()
         .path_and_query()
         .map(|p| redact::path_with_query_names(p.as_str()));
+    if crate::websocket::is_attempt(request.headers()) {
+        event.detail = Some(serde_json::json!({"protocol":"websocket"}));
+    }
     let sink = context.sink.clone();
-    match forwarding::forward(request, context, target, &mut event).await {
+    match forwarding::forward(request, context, intercepted, &mut event).await {
         Ok(response) => {
+            if CREDENTIALS.is_cleared(&event.vm) {
+                tracing::info!(vm = %event.vm, "egress credentials available again");
+            }
+            if response.status() == StatusCode::SWITCHING_PROTOCOLS {
+                return response;
+            }
             event.status = Some(response.status().as_u16());
             let (parts, body) = response.into_parts();
-            let mut detail = serde_json::Map::new();
+            let mut detail = event
+                .detail
+                .take()
+                .and_then(|value| value.as_object().cloned())
+                .unwrap_or_default();
             for name in ["content-type", "content-length"] {
                 if let Some(value) = parts.headers.get(name).and_then(|v| v.to_str().ok()) {
                     detail.insert(name.into(), value.into());
@@ -192,6 +228,12 @@ async fn forward_or_deny(
                 Verdict::Failed
             };
             event.reason = Some(crate::manager::short_reason(&error));
+            tracing::debug!(vm = %event.vm, verdict = ?event.verdict, reason = event.reason.as_deref(), "egress request failed");
+            if error.is::<firemage_request_signing::CredentialUnavailable>()
+                && CREDENTIALS.is_new(&event.vm, "unavailable")
+            {
+                tracing::warn!(vm = %event.vm, "egress credential unavailable; injected requests are refused");
+            }
             event.duration_ms = started.elapsed().as_millis() as u64;
             sink.emit(event);
             if error.is::<UpstreamTimeout>() {

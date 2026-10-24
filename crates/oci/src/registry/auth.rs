@@ -21,6 +21,14 @@ pub(super) fn bearer(token: &str) -> anyhow::Result<HeaderValue> {
     Ok(value)
 }
 
+/// Docker Hub references resolve to any of these hosts, all served by `auth.docker.io`.
+pub(super) fn is_docker_hub(registry: &str) -> bool {
+    matches!(
+        registry,
+        "docker.io" | "index.docker.io" | "registry-1.docker.io" | "registry.hub.docker.com"
+    )
+}
+
 impl Registry {
     pub(super) async fn authenticate(&mut self, headers: &HeaderMap) -> anyhow::Result<()> {
         ensure!(
@@ -70,13 +78,15 @@ impl Registry {
                 .map(https_url)
                 .transpose()?
                 .is_some_and(|trusted| trusted == realm);
-            let docker_hub = self.reference.resolve_registry() == "registry-1.docker.io"
+            let docker_hub = is_docker_hub(self.reference.resolve_registry())
                 && realm.as_str() == "https://auth.docker.io/token";
             let same_origin = realm.origin() == self.origin.origin();
             ensure!(
                 same_origin || explicitly_trusted || docker_hub,
                 "registry token realm is on another origin; configure registry.token_realm to trust it"
             );
+            // Literal IPs never reach the resolver, so the download policy is checked here too.
+            self.options.ensure_destination(&realm)?;
             let mut request = self.client.get(realm).query(&[(
                 "scope",
                 format!("repository:{}:pull", self.reference.repository()),
@@ -88,8 +98,9 @@ impl Registry {
             if let RegistryCredentials::Basic { username, password } = &self.options.credentials {
                 request = request.basic_auth(username, Some(password));
             }
-            let response = request
-                .send()
+            let response = self
+                .options
+                .execute(&self.client, request.build()?)
                 .await
                 .map_err(|_| anyhow::anyhow!("registry authentication connection failed"))?;
             ensure!(

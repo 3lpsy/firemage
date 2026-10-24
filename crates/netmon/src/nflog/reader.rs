@@ -22,7 +22,15 @@ pub(crate) fn run(socket: Socket, ctx: Context) {
             Err(_) => {}
         }
     }
-    let _ = socket.unbind();
+    match socket.unbind_and_drain(|bytes| handle(&ctx, bytes)) {
+        Ok(dropped) => {
+            ctx.shared.dropped.fetch_add(dropped, Ordering::Relaxed);
+        }
+        Err(error) => {
+            ctx.shared.dropped.fetch_add(1, Ordering::Relaxed);
+            tracing::warn!(%error, "nflog shutdown drain failed");
+        }
+    }
 }
 
 fn handle(ctx: &Context, bytes: &[u8]) {
@@ -47,7 +55,7 @@ fn handle(ctx: &Context, bytes: &[u8]) {
                 item.at.unwrap_or(now),
             );
         }
-        table.take_events()
+        ctx.take_events(&mut table)
     };
     ctx.emit_all(events);
 }

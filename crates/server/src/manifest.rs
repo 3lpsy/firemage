@@ -65,7 +65,18 @@ pub async fn apply(
     let owner = identity.user.id.as_str();
     let start = input.start_names();
     firemage_manifest_apply::preflight(&app.runtime, owner, &input.document).await?;
+    let started = std::time::Instant::now();
     let result = firemage_manifest_apply::apply(&app.runtime, owner, &input.document, &start).await;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    match &result {
+        Ok(_) => tracing::info!(user = owner, elapsed_ms, "manifest applied"),
+        Err(error) => tracing::warn!(
+            user = owner,
+            section = error.failed.as_ref().map(|at| at.section.as_str()),
+            error = %format_args!("{:#}", error.source),
+            "manifest apply failed"
+        ),
+    }
     // The outcome is settled here; activity is best-effort because VMs may already run.
     let (applied, started) = match &result {
         Ok(applied) => (applied, start.as_slice()),
@@ -91,7 +102,19 @@ fn started_before<'a>(start: &'a [String], failed: Option<&FailedResource>) -> &
 /// Activity for what landed, with the labels the single-resource routes write. A failed
 /// insert is logged and never changes the response.
 async fn record(app: &App, identity: &Identity, applied: &ManifestApplied, started: &[String]) {
-    let sections: [(&[AppliedResource], &str, &str, bool); 6] = [
+    let sections: [(&[AppliedResource], &str, &str, bool); 8] = [
+        (
+            &applied.server_trust,
+            "credential.trust.create",
+            "credential.trust.update",
+            true,
+        ),
+        (
+            &applied.identity_bindings,
+            "credential.bindings.update",
+            "credential.bindings.update",
+            true,
+        ),
         (&applied.kernels, "kernel.import", "kernel.alias", false),
         (&applied.assets, "asset.import", "asset.replace", true),
         (&applied.networks, "network.create", "network.update", false),
@@ -115,7 +138,7 @@ async fn record(app: &App, identity: &Identity, applied: &ManifestApplied, start
             let label = match entry.action {
                 AppliedAction::Created => created,
                 AppliedAction::Updated => updated,
-                AppliedAction::Unchanged => continue,
+                AppliedAction::Unchanged | AppliedAction::Pending => continue,
             };
             let resource = match (&entry.id, by_id) {
                 (Some(id), true) => id.as_str(),

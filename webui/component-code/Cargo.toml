@@ -1,0 +1,11 @@
+[package]
+name = "firemage-webui-component-code"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dioxus = { workspace = true }
+web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlTextAreaElement"] }
+wasm-bindgen.workspace = true
+firemage-webui-component-controls = { path = "../component-controls" }

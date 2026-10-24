@@ -1,7 +1,16 @@
 //! Validated TOML editing with optimistic revisions and restart information.
+mod draft;
+mod editor;
+mod effective;
+mod outbound;
+mod secret;
+mod updater;
+mod value;
 use dioxus::prelude::*;
+use firemage_webui_component_code::{CodeEditor, CodeView, Syntax};
 use firemage_webui_component_controls::*;
-use firemage_webui_provider_api::{get, pretty, request, text};
+use firemage_webui_component_layout::{DraftLeaveConfirm, use_draft_guard};
+use firemage_webui_provider_api::{get, request, text};
 use firemage_webui_provider_auth::use_auth;
 use serde_json::{Value, json};
 #[component]
@@ -14,7 +23,9 @@ pub fn Config() -> Element {
     let mut success = use_signal(|| false);
     let mut busy = use_signal(|| false);
     let mut reload_confirm = use_signal(|| false);
-    let mut show_effective = use_signal(|| false);
+    let mut tab = use_signal(|| "editor");
+    let dirty = use_memo(move || draft() != text(&current(), "toml"));
+    let guard = use_draft_guard(dirty, EventHandler::new(|_| {}));
     use_future(move || async move {
         match get("/v1/config").await {
             Ok(v) => {
@@ -88,6 +99,7 @@ pub fn Config() -> Element {
         });
     };
     rsx! {
+        DraftLeaveConfirm { guard, name: "Configuration" }
         div { class: "heading",
             div {
                 div { class: "eyebrow", "ADMINISTRATION" }
@@ -109,7 +121,7 @@ pub fn Config() -> Element {
                     "Reload"
                 }
                 button {
-                    disabled: busy() || !writable,
+                    disabled: busy() || !writable || editor::is_numeric_draft_invalid(&draft(), &current()),
                     onclick: {
                         let mut save = save;
                         move |_| save(true)
@@ -134,33 +146,31 @@ pub fn Config() -> Element {
         div { class: "config-layout",
             section {
                 div { class: "tabs",
+                    button { class: if tab() == "editor" { "active" } else { "" }, onclick: move |_| tab.set("editor"), "Editor" }
                     button {
-                        class: if !show_effective() { "active" } else { "" },
+                        class: if tab() == "toml" { "active" } else { "" },
                         onclick: move | _ |
-                                                        show_effective.set(false),
+                                                        tab.set("toml"),
                         "Server TOML"
                     }
                     button {
-                        class: if show_effective() { "active" } else { "" },
-                        onclick: move |_| show_effective.set(true),
+                        class: if tab() == "effective" { "active" } else { "" },
+                        onclick: move |_| tab.set("effective"),
                         "Effective settings"
                     }
                 }
-                if show_effective() {
-                    h3 { "Active settings" }
-                    pre { class: "console config-effective", r#"{pretty(&current()["effective"])}"# }
-                    h3 { "After restart" }
-                    pre { class: "console config-effective",
-                        r#"{pretty(&current()["effective_after_restart"])}"#
-                    }
+                if tab() == "editor" {
+                    editor::Editor { config: current(), draft, disabled: !writable || busy() }
+                } else if tab() == "effective" {
+                    effective::Effective { config: current() }
                 } else {
-                    Editor {
+                    CodeEditor {
                         label: "Configuration TOML",
                         id: "server-toml",
                         value: draft,
+                        syntax: Syntax::Toml,
                         rows: 25,
-                        disabled: !
-                                                        writable,
+                        disabled: !writable || busy(),
                     }
                     p { class: "small muted",
                         "Secrets are redacted. Keep their placeholders to preserve the stored values."
@@ -170,7 +180,7 @@ pub fn Config() -> Element {
             aside { class: "config-notes",
                 h3 { "Deployment settings"
                     Info { title: "Host-only configuration",
-                        "Host paths, executables, isolation policy, and authentication provider settings must be changed by the server operator in host TOML, environment variables, or CLI options. The API rejects edits to these fields. Runtime settings such as session lifetime remain editable here."
+                        "Host paths, executables and isolation policy must be changed by the server operator in host TOML, environment variables, or CLI options. The API rejects edits to these fields. Runtime settings such as session lifetime remain editable here."
                     }
                 }
                 details {
@@ -222,7 +232,7 @@ pub fn Config() -> Element {
                     "The TOML is valid. Saving uses the current revision to prevent overwriting another administrator's changes."
                 }
                 h3 { "Proposed TOML" }
-                pre { class: "console", {text(&value, "toml")} }
+                CodeView { id: "config-review-toml", source: text(&value, "toml"), syntax: Syntax::Toml }
                 h3 { "Restart required" }
                 if value["restart_required"].as_array().is_none_or(Vec::is_empty) {
                     p { "No restart-required changes reported." }

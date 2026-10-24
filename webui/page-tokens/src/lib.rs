@@ -8,6 +8,7 @@ use serde_json::json;
 pub fn Tokens() -> Element {
     let auth = use_auth();
     let mut refresh = use_signal(|| 0);
+    let pagination = use_pagination(String::new());
     let mut creating = use_signal(|| false);
     let mut token = use_signal(String::new);
     let mut deleting = use_signal(String::new);
@@ -52,7 +53,7 @@ pub fn Tokens() -> Element {
                             }
                         }
                         tbody {
-                            for row in value.as_array().into_iter().flatten() {
+                            for row in pagination.slice(value.as_array().map_or(&[][..], Vec::as_slice)) {
                                 tr {
                                     td {
                                         strong { r#"{row["name"].as_str().unwrap_or_default()}"# }
@@ -74,6 +75,7 @@ pub fn Tokens() -> Element {
                         }
                     }
                 }
+                Pager { pagination, total: value.as_array().map_or(0, Vec::len) }
             },
             Some(Err(e)) => rsx! {
                 Notice { message: e.clone() }
@@ -181,7 +183,7 @@ fn TokenEditor(onclose: EventHandler<()>, oncreated: EventHandler<String>) -> El
                         id: "token-name",
                         value: name,
                         required: true,
-                        placeholder: "CI runner",
+                        placeholder: "ci-runner",
                     }
                     label { class: "field", r#for: "token-expiry",
                         span { "Expires after" }
@@ -190,7 +192,7 @@ fn TokenEditor(onclose: EventHandler<()>, oncreated: EventHandler<String>) -> El
                             value: "{days}",
                             onchange: move |e| days.set(e.value()),
                             for value in ["1", "7", "30", "90", "365"] {
-                                option { value, "{value} days" }
+                                option { value, selected: days() == value, "{value} days" }
                             }
                         }
                     }

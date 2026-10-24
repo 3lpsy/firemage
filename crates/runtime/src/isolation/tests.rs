@@ -2,6 +2,50 @@ use crate::Runtime;
 use firemage_wire::VmSpec;
 use serde_json::json;
 
+/// Stray identity files are not reservations. Root also exercises allocation
+/// under protected ancestors, since the production check correctly rejects `/tmp`.
+#[tokio::test]
+async fn stray_identity_files_are_ignored_when_allocating() {
+    use std::os::unix::fs::PermissionsExt;
+    let is_root = unsafe { libc::geteuid() } == 0;
+    let dir = if is_root {
+        tempfile::Builder::new()
+            .prefix("firemage-isolation-test-")
+            .tempdir_in("/var/lib")
+            .unwrap()
+    } else {
+        tempfile::tempdir().unwrap()
+    };
+    let identities = dir.path().join("jailer-identities");
+    std::fs::create_dir_all(&identities).unwrap();
+    std::fs::set_permissions(&identities, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let reserved = uuid::Uuid::new_v4().to_string();
+    std::fs::write(identities.join(&reserved), "2000000000\n").unwrap();
+    std::fs::write(identities.join("foo.tmp"), "2000000001").unwrap();
+    std::fs::write(identities.join(format!("{}.tmp", uuid::Uuid::new_v4())), "").unwrap();
+    std::fs::write(identities.join(".lock"), "").unwrap();
+    let used = super::identity::reserved_uids(&identities).unwrap();
+    assert_eq!(used, std::collections::HashSet::from([2_000_000_000]));
+    if !is_root {
+        return;
+    }
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let db = firemage_queries::connect("sqlite::memory:").await.unwrap();
+    let runtime = Runtime::new(
+        db,
+        firemage_config::Server {
+            data_dir: Some(dir.path().into()),
+            jailer_uid_base: Some(2_000_000_000),
+            jailer_uid_count: Some(2),
+            ..Default::default()
+        },
+    );
+    assert_eq!(runtime.jail_uid(&reserved).unwrap(), 2_000_000_000);
+    let fresh = uuid::Uuid::new_v4().to_string();
+    assert_eq!(runtime.jail_uid(&fresh).unwrap(), 2_000_000_001);
+    assert!(runtime.jail_uid(&uuid::Uuid::new_v4().to_string()).is_err());
+}
+
 #[tokio::test]
 async fn file_limit_covers_disks_and_snapshot_memory() {
     let dir = tempfile::tempdir().unwrap();
@@ -39,6 +83,14 @@ async fn file_limit_covers_disks_and_snapshot_memory() {
         runtime.jail_file_limit(&row, &spec).await.unwrap(),
         320 * 1024 * 1024
     );
+    // A serial cap above guest memory raises the floor by the cap plus the rotation margin.
+    let mib = 1024 * 1024;
+    assert_eq!(
+        super::file_limit(&spec, [16 * mib], 512 * mib).unwrap(),
+        576 * mib
+    );
+    spec.security.file_size_mib = Some(512);
+    assert!(super::file_limit(&spec, [16 * mib], 512 * mib).is_err());
 }
 
 #[test]
@@ -60,6 +112,7 @@ fn managed_snapshots_reject_foreign_paths_traversal_and_symlinks() {
         "../snapshot.state",
         "nested/snapshot.state",
         "../other-vm/snapshots/snapshot.state",
+        "snapshot.tmp",
     ] {
         assert!(resolve_path(base, path).is_err(), "{path}");
     }
@@ -181,4 +234,66 @@ async fn restore_requires_original_assets_without_recreating_boot_inputs() {
             .contains("original prepared seed.ext4")
     );
     assert!(!assets.join("seed.ext4").exists());
+}
+
+#[test]
+fn read_only_jail_resources_are_not_owned_by_the_jail_user() {
+    use super::assets::resource_owner;
+    assert_eq!(
+        resource_owner(2_000_000_000, false),
+        (0, 2_000_000_000, 0o440)
+    );
+    assert_eq!(
+        resource_owner(2_000_000_000, true),
+        (2_000_000_000, 2_000_000_000, 0o600)
+    );
+}
+
+// Every overlapping entry is listed; ranges touching either end of the jailer range do not overlap.
+#[test]
+fn reserved_range_overlaps_list_every_entry() {
+    use super::range::overlaps;
+    let files = [
+        (
+            "/etc/passwd",
+            "root:x:0:0::/root:/bin/sh\nalice:x:100005:100005::/home/alice:/bin/sh\n".to_owned(),
+        ),
+        ("/etc/group", "ops:x:100010:\nwheel:x:10:\n".to_owned()),
+        (
+            "/etc/subuid",
+            "bob:99000:1000\ncarol:100999:10\nerin:101000:5\n".to_owned(),
+        ),
+        ("/etc/subgid", "\n".to_owned()),
+    ];
+    assert_eq!(
+        overlaps(100000, 1000, &files).unwrap(),
+        [
+            "/etc/passwd: alice (100005)",
+            "/etc/group: ops (100010)",
+            "/etc/subuid: carol 100999+10",
+        ]
+    );
+    let malformed = [("/etc/subgid", "dave:1\n".to_owned())];
+    let error = overlaps(100000, 1000, &malformed).unwrap_err().to_string();
+    assert!(
+        error.contains("invalid subordinate identity file"),
+        "{error}"
+    );
+}
+
+// A VMM-written snapshot file larger than the guest could produce is refused and not kept.
+#[tokio::test]
+async fn snapshot_copies_out_of_the_jail_are_bounded() {
+    use super::copy::{copy_private, snapshot_limits};
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("memory");
+    std::fs::write(&source, vec![0u8; 4096]).unwrap();
+    let destination = directory.path().join("copy");
+    assert!(copy_private(&source, &destination, 4095).await.is_err());
+    assert!(!destination.exists());
+    copy_private(&source, &destination, 4096).await.unwrap();
+    assert_eq!(std::fs::metadata(&destination).unwrap().len(), 4096);
+    let spec: firemage_wire::VmSpec =
+        serde_json::from_value(serde_json::json!({"name":"vm","memory_mib":128})).unwrap();
+    assert_eq!(snapshot_limits(&spec).1, 128 * 1024 * 1024);
 }

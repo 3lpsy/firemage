@@ -76,6 +76,13 @@ async fn slow_origin(delay: Duration) -> u16 {
 }
 fn rule(port: u16, timeout_secs: Option<u32>) -> HttpRule {
     HttpRule {
+        resolved: None,
+        connection: None,
+        client_identity: None,
+        clients: Vec::new(),
+        rewrite_host: None,
+        websocket: None,
+        upstream: Some(firemage_egress_policy::UpstreamRoute::Direct),
         host: "localhost".into(),
         port: Some(port),
         scheme: SchemeMatch::Http,
@@ -99,6 +106,9 @@ async fn manager(
         .await
         .unwrap();
     let policy = EgressPolicy {
+        socks_listener: None,
+        socks: Vec::new(),
+        sources: Vec::new(),
         http: Some(HttpProxy {
             port: proxy,
             rules: vec![rule],

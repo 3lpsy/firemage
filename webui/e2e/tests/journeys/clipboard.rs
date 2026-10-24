@@ -34,3 +34,110 @@ pub async fn copy(h: &Harness, label: &str, expected: &str) -> Result<()> {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 }
+
+pub async fn terminal_copy(h: &Harness, terminal: &str, output: &str) -> Result<()> {
+    h.driver
+        .execute(&format!("{terminal}.select(6, 0, 5)"), vec![])
+        .await?;
+    let selection = h
+        .driver
+        .execute(&format!("return {terminal}.getSelection()"), vec![])
+        .await?
+        .convert::<String>()?;
+    anyhow::ensure!(!selection.is_empty(), "terminal fixture has no selection");
+    copy(h, "Copy selection", &selection).await?;
+    anyhow::ensure!(
+        h.element(By::Css("button[aria-label='Copy selection']"))
+            .await?
+            .attr("title")
+            .await?
+            .as_deref()
+            == Some("Copy selection"),
+        "copy tooltip did not follow selection"
+    );
+    for insert in [false, true] {
+        h.driver
+            .execute(
+                &format!(
+                    r#"
+            window.__terminalCopyWrites = [];
+            navigator.clipboard.writeText = async text => window.__terminalCopyWrites.push(text);
+            {terminal}.focus();
+        "#
+                ),
+                vec![],
+            )
+            .await?;
+        let keys = h.driver.action_chain().key_down(Key::Control);
+        if insert {
+            keys.send_keys(Key::Insert)
+                .key_up(Key::Control)
+                .perform()
+                .await?;
+        } else {
+            keys.key_down(Key::Shift)
+                .send_keys("c")
+                .key_up(Key::Shift)
+                .key_up(Key::Control)
+                .perform()
+                .await?;
+        }
+        h.text("Copied").await?;
+        let writes = h
+            .driver
+            .execute("return window.__terminalCopyWrites", vec![])
+            .await?
+            .convert::<Vec<String>>()?;
+        anyhow::ensure!(
+            writes == [selection.clone()],
+            "terminal shortcut wrote {writes:?}"
+        );
+    }
+    h.driver.execute(&format!("navigator.clipboard.writeText = async () => {{ throw new Error('Permission denied'); }}; {terminal}.focus()"), vec![]).await?;
+    h.driver
+        .action_chain()
+        .key_down(Key::Control)
+        .key_down(Key::Shift)
+        .send_keys("c")
+        .key_up(Key::Shift)
+        .key_up(Key::Control)
+        .perform()
+        .await?;
+    h.element(By::XPath(
+        "//span[contains(@class,'clipboard-feedback') and text()='Permission denied']",
+    ))
+    .await?;
+    h.driver
+        .execute(&format!("{terminal}.clearSelection()"), vec![])
+        .await?;
+    copy(h, "Copy output", output).await?;
+    h.driver
+        .execute(
+            &format!(
+                r#"
+        window.__terminalCopyWrites = [];
+        navigator.clipboard.writeText = async text => window.__terminalCopyWrites.push(text);
+        {terminal}.focus();
+    "#
+            ),
+            vec![],
+        )
+        .await?;
+    h.driver
+        .action_chain()
+        .key_down(Key::Control)
+        .send_keys(Key::Insert)
+        .key_up(Key::Control)
+        .perform()
+        .await?;
+    let writes = h
+        .driver
+        .execute("return window.__terminalCopyWrites", vec![])
+        .await?
+        .convert::<Vec<String>>()?;
+    anyhow::ensure!(
+        writes.is_empty(),
+        "empty selection triggered keyboard copying"
+    );
+    Ok(())
+}

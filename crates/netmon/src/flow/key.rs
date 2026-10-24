@@ -20,9 +20,16 @@ pub struct FlowKey {
 impl FlowKey {
     /// Orients by the guest address; `from_guest_hint` (capture direction) decides when neither side is the guest.
     pub fn normalize(packet: &Packet, guest: IpAddr, from_guest_hint: bool) -> (FlowKey, bool) {
-        let from_guest = if packet.src == guest {
+        Self::normalize_many(packet, &[guest], from_guest_hint)
+    }
+    pub fn normalize_many(
+        packet: &Packet,
+        guests: &[IpAddr],
+        from_guest_hint: bool,
+    ) -> (FlowKey, bool) {
+        let from_guest = if guests.contains(&packet.src) {
             true
-        } else if packet.dst == guest {
+        } else if guests.contains(&packet.dst) {
             false
         } else {
             from_guest_hint

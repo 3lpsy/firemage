@@ -43,6 +43,10 @@ pub fn HttpRules(mut draft: Signal<Draft>) -> Element {
         for index in 0..draft.read().rules.len() {
             fieldset { class: "egress-rule", key: "http-{index}",
                 legend { "HTTP rule {index + 1}" }
+                div { class: "heading compact egress-rule-heading",
+                    h4 { "Match requests" }
+                    crate::rule_actions::RuleActions { draft, index }
+                }
                 div { class: "heading compact",
                     div { class: "radio-group",
                         for (action, label) in [("allow", "Allow"), ("deny", "Deny")] {
@@ -66,45 +70,32 @@ pub fn HttpRules(mut draft: Signal<Draft>) -> Element {
                             }
                         }
                     }
-                    button { r#type: "button", class: "danger subtle", "aria-label": "Remove HTTP rule {index + 1}",
-                        onclick: move |_| { draft.write().rules.remove(index); }, "Remove"
-                    }
                 }
-                div { class: "form-grid egress-rule-grid",
-                    RuleField { draft, index, name: "host", label: "Host, * wildcards", placeholder: "*.example.com" }
-                    RuleField { draft, index, name: "port", label: "Port, scheme default when empty", kind: "number", placeholder: "443" }
-                    RuleField { draft, index, name: "methods", label: "Methods, comma separated", placeholder: "All methods, wildcards like P*" }
-                    RuleField { draft, index, name: "path_prefix", label: "Path prefix", placeholder: "/" }
+                div { class: if is_deny(&draft.read().rules[index]) { "egress-rule-layout deny" } else { "egress-rule-layout" },
+                    div { class: "egress-match-fields",
+                        div { class: "form-grid egress-rule-grid",
+                            RuleField { draft, index, name: "host", label: "Host, * wildcards", placeholder: "*.example.com" }
+                            RuleField { draft, index, name: "port", label: "Port", kind: "number", placeholder: "Scheme default" }
+                            RuleField { draft, index, name: "path_prefix", label: "Path prefix", placeholder: "/" }
+                            RuleField { draft, index, name: "methods", label: "Methods", placeholder: "All methods, wildcards like P*" }
+                        }
+                    }
+                    if !is_deny(&draft.read().rules[index]) {
+                        div { class: "egress-connection-fields",
+                            h4 { class: "egress-field-group", "Connection" }
+                            crate::upstream::Upstream { draft, index }
+                            RuleField { draft, index, name: "timeout_secs", label: "Request timeout (seconds)", kind: "number", placeholder: "120" }
+                            div { class: "egress-cidr-field",
+                                RuleField { draft, index, name: "allowed_ips", label: "Allowed destination CIDRs", placeholder: "Optional" }
+                            }
+                            crate::websocket::WebSocket { draft, index }
+                            crate::client_identity::ClientIdentity { draft, index }
+                        }
+                    }
                 }
                 if !is_deny(&draft.read().rules[index]) {
-                    RuleField { draft, index, name: "allowed_ips", label: "Allowed destination CIDRs (optional)", placeholder: "Public IPs only when empty, unless an upstream proxy resolves the name" }
-                    RuleField { draft, index, name: "timeout_secs", label: "Upstream timeout (s), 120 when empty", kind: "number", placeholder: "120" }
                     crate::injection::Injection { draft, index }
                 }
-            }
-        }
-    }
-}
-
-#[component]
-pub fn Tunnels(mut draft: Signal<Draft>) -> Element {
-    rsx! {
-        for index in 0..draft.read().tunnels.len() {
-            fieldset { class: "egress-rule", key: "tunnel-{index}",
-                legend { "TCP tunnel {index + 1}" }
-                div { class: "heading compact",
-                    span { class: "small muted", "Fixed upstream destination" }
-                    button { r#type: "button", class: "danger subtle", "aria-label": "Remove TCP tunnel {index + 1}",
-                        onclick: move |_| { draft.write().tunnels.remove(index); }, "Remove"
-                    }
-                }
-                div { class: "form-grid egress-rule-grid",
-                    RuleField { draft, index, tunnel: true, name: "name", label: "Tunnel name", placeholder: "database" }
-                    RuleField { draft, index, tunnel: true, name: "listen_port", label: "Guest-facing port", kind: "number" }
-                    RuleField { draft, index, tunnel: true, name: "target_host", label: "Destination host", placeholder: "db.example.com" }
-                    RuleField { draft, index, tunnel: true, name: "target_port", label: "Destination port", kind: "number" }
-                }
-                RuleField { draft, index, tunnel: true, name: "allowed_ips", label: "Destination CIDRs (optional)", placeholder: "Restrict resolved addresses" }
             }
         }
     }

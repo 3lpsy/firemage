@@ -25,6 +25,7 @@ pub async fn snapshots(h: &Harness) -> Result<()> {
             .await?,
         "capture enabled without paused VM"
     );
+    super::responsive_forms::check(h, "snapshot-save-unavailable").await?;
     h.modal_button("Cancel").await?;
 
     let vm: serde_json::Value = h
@@ -83,6 +84,7 @@ pub async fn snapshots(h: &Harness) -> Result<()> {
         .element(By::Css("[role='dialog'] input[type='checkbox']"))
         .await?;
     super::switches::keyboard_toggle(&trust).await?;
+    super::responsive_forms::check(h, "snapshot-upload").await?;
     h.screenshot("upload-trust-switch").await?;
     super::switches::keyboard_toggle(&trust).await?;
     h.modal_button("Upload snapshot").await?;
@@ -163,6 +165,7 @@ pub async fn snapshots(h: &Harness) -> Result<()> {
         .await?
         .click()
         .await?;
+    super::responsive_forms::check(h, "snapshot-restore-confirmation").await?;
     let confirmation = h.element(By::Css("[role='dialog']")).await?.text().await?;
     anyhow::ensure!(
         confirmation.contains(&target_choice)
@@ -216,8 +219,25 @@ pub async fn snapshots(h: &Harness) -> Result<()> {
     .await?;
     h.fill("snapshot-search", "nothing-matches").await?;
     h.absent(By::Css(".snapshot-table tbody tr")).await?;
+    h.text("0 snapshots · 0 B").await?;
     h.fill("snapshot-search", "original-vm").await?;
     h.element(By::Css(".snapshot-table tbody tr")).await?;
+    // The filter select keys on trust or source VM; totals follow the listed rows.
+    h.select_value("snapshot-filter", "trusted").await?;
+    h.absent(By::Css(".snapshot-table tbody tr")).await?;
+    h.select_value("snapshot-filter", "vm:original-vm").await?;
+    h.element(By::Css(".snapshot-table tbody tr")).await?;
+    let totals = h
+        .element(By::Css(".snapshot-toolbar .count"))
+        .await?
+        .text()
+        .await?;
+    anyhow::ensure!(
+        totals.starts_with("1 snapshot · "),
+        "snapshot totals read {totals:?}"
+    );
+    h.screenshot("snapshot-filter").await?;
+    h.select_value("snapshot-filter", "").await?;
     h.button("Delete").await?;
     h.modal_button("Delete snapshot").await?;
     h.text("No snapshots yet").await?;

@@ -13,6 +13,7 @@ async fn failed_preparation_preserves_existing_disk_and_success_copies_source() 
     assert!(firemage_assets::materialize(&missing, &disk).await.is_err());
     assert_eq!(std::fs::read(&disk).unwrap(), b"existing");
     let unverified = Asset::Remote {
+        connection: None,
         url: "https://example.test/disk".into(),
         sha256: "not-a-digest".into(),
     };

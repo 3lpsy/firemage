@@ -29,6 +29,8 @@ fn cli_overrides_environment_then_toml() {
             .env("FIREMAGE_PRECEDENCE_TEST", "1")
             .env("FIREMAGE_LISTEN", "127.0.0.1:9001")
             .env("FIREMAGE_ASSET_MAX_BYTES", "2048")
+            .env("FIREMAGE_NETWORK_ROUTE_TABLE", "61900")
+            .env("FIREMAGE_NETWORK_RULE_PRIORITY", "90")
             .env("FIREMAGE_URL", "https://env.example.test")
             .env("FIREMAGE_AUTHTOKEN", "session-env-test")
             .output()
@@ -47,6 +49,8 @@ fn cli_overrides_environment_then_toml() {
         listen = "127.0.0.1:9000"
         session_ttl = 600
         asset_max_bytes = 1024
+        network_route_table = 61901
+        network_rule_priority = 80
         [client]
         url = "https://file.example.test"
         auth_token_path = "/tmp/test-token"
@@ -59,16 +63,28 @@ fn cli_overrides_environment_then_toml() {
     assert_eq!(server.listen.as_deref(), Some("127.0.0.1:9001"));
     assert_eq!(server.session_ttl().unwrap(), 600);
     assert_eq!(server.asset_max_bytes(), 2048);
+    assert_eq!(server.network_route_table(), 61900);
+    assert_eq!(server.network_rule_priority(), 90);
     assert_eq!(client.url.as_deref(), Some("https://env.example.test"));
     assert_eq!(
         client.auth_token_path.unwrap(),
         std::path::Path::new("/tmp/test-token")
     );
-    assert_eq!(client.authtoken.as_deref(), Some("session-env-test"));
+    assert_eq!(
+        client
+            .authtoken
+            .as_ref()
+            .map(|token| token.expose().as_str()),
+        Some("session-env-test")
+    );
     let cli = Options::try_parse_from([
         "firemage",
         "--listen",
         "127.0.0.1:9002",
+        "--network-route-table",
+        "61902",
+        "--network-rule-priority",
+        "70",
         "--asset-max-bytes",
         "4096",
         "--url",
@@ -78,13 +94,21 @@ fn cli_overrides_environment_then_toml() {
     ])
     .unwrap();
     assert_eq!(cli.server.asset_max_bytes(), 4096);
+    assert_eq!(cli.server.network_route_table(), 61902);
+    assert_eq!(cli.server.network_rule_priority(), 70);
     assert_eq!(
         cli.server.merge(file.server).listen.as_deref(),
         Some("127.0.0.1:9002")
     );
     let client = cli.client.merge(file.client);
     assert_eq!(client.url.as_deref(), Some("https://cli.example.test"));
-    assert_eq!(client.authtoken.as_deref(), Some("session-cli-test"));
+    assert_eq!(
+        client
+            .authtoken
+            .as_ref()
+            .map(|token| token.expose().as_str()),
+        Some("session-cli-test")
+    );
     let serialized = toml::to_string(&client).unwrap();
     assert!(!serialized.contains("session-cli-test"));
     assert!(!serialized.contains("authtoken"));
@@ -111,10 +135,33 @@ fn credential_replacement_is_private_and_does_not_follow_symlinks() {
     );
     firemage_config::write_private(&token, b"second-secret").unwrap();
     assert_eq!(std::fs::read(&token).unwrap(), b"second-secret");
+    // A planted `<path>.tmp` symlink is never the write's temp file, so it is neither followed
+    // nor an obstacle.
     symlink(&other, token.with_extension("tmp")).unwrap();
-    assert!(firemage_config::write_private(&token, b"third-secret").is_err());
+    firemage_config::write_private(&token, b"third-secret").unwrap();
     assert_eq!(std::fs::read_to_string(&other).unwrap(), "keep");
-    assert_eq!(std::fs::read(&token).unwrap(), b"second-secret");
+    assert_eq!(std::fs::read(&token).unwrap(), b"third-secret");
+}
+
+#[test]
+fn private_write_survives_a_stale_temp_file_and_replaces_the_target() {
+    let directory = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let target = directory.path().join("record");
+    std::fs::write(target.with_extension("tmp"), b"crashed mid-write").unwrap();
+    std::fs::write(&target, b"old").unwrap();
+    firemage_config::write_private(&target, b"exact bytes\n").unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"exact bytes\n");
+    assert_eq!(
+        std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    // No temp file of our own is left behind; the stale one stays untouched.
+    let names: Vec<_> = std::fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert!(names.contains(&"record.tmp".to_owned()), "{names:?}");
 }
 
 #[test]

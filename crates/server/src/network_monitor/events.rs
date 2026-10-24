@@ -59,33 +59,36 @@ pub async fn export(
     let mut filter = filter;
     filter.limit = Some(EXPORT_PAGE);
     // The first page is fetched here so a bad scope answers with a status, not a broken stream.
-    let first = app.runtime.network_events(&owner, &id, &filter).await?;
+    let first = app.runtime.network_event_page(&owner, &id, &filter).await?;
     let runtime = app.runtime.clone();
-    let stream = futures_util::stream::unfold(
+    let stream = futures_util::stream::try_unfold(
         (Some(first), 0u64, filter, owner, id.clone()),
         move |(page, sent, mut filter, owner, id)| {
             let runtime = runtime.clone();
             async move {
-                let page = page?;
+                let Some(page) = page else {
+                    return Ok::<_, std::io::Error>(None);
+                };
                 let mut text = String::new();
                 for event in &page.events {
-                    if let Ok(line) = serde_json::to_string(event) {
-                        text.push_str(&line);
-                        text.push('\n');
-                    }
+                    let line = serde_json::to_string(event).map_err(std::io::Error::other)?;
+                    text.push_str(&line);
+                    text.push('\n');
                 }
                 let sent = sent + page.events.len() as u64;
                 let next = match page.next_before {
                     Some(before) if sent < EXPORT_MAX_ROWS => {
                         filter.before = Some(before);
-                        runtime.network_events(&owner, &id, &filter).await.ok()
+                        Some(
+                            runtime
+                                .network_event_page(&owner, &id, &filter)
+                                .await
+                                .map_err(std::io::Error::other)?,
+                        )
                     }
                     _ => None,
                 };
-                Some((
-                    Ok::<_, std::io::Error>(text),
-                    (next, sent, filter, owner, id),
-                ))
+                Ok(Some((text, (next, sent, filter, owner, id))))
             }
         },
     );

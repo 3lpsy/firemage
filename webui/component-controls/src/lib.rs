@@ -1,14 +1,32 @@
 //! Form controls, dialogs, notices, and compact resource summaries.
 use dioxus::prelude::*;
+mod alias_hint;
 mod clipboard;
 mod focus;
 mod icon;
+mod menu;
+mod outbound;
+mod pagination;
+mod resource_select;
 mod secret_field_label;
-mod shell_editor;
-pub use clipboard::{CopyButton, CopySource};
+mod section;
+mod terminal_keys;
+mod vm_preferences;
+mod vm_shutdown;
+mod vm_updates;
+pub use alias_hint::{ALIAS_HINT, AliasHint};
+pub use clipboard::{CopyButton, CopySource, terminal_copy_binder};
 pub use icon::Icon;
+pub use menu::{Menu, MenuItem};
+pub use outbound::{OutboundConnectionField, OutboundProxyChoice};
+pub use pagination::{PageState, Pager, Pagination, use_pagination};
+pub use resource_select::ResourceSelect;
 pub use secret_field_label::SecretFieldLabel;
-pub use shell_editor::{ShellCode, ShellEditor};
+pub use section::{IconButton, RowDisclosure, SectionHeading};
+pub use terminal_keys::{TerminalKeys, terminal_interaction_binder};
+pub use vm_preferences::VmPreferences;
+pub use vm_shutdown::{is_vm_shutting_down, vm_status};
+pub use vm_updates::{VmUpdateHint, is_vm_stable, is_vm_stopped, is_vm_update_allowed};
 /// Human byte size with one decimal above 1 KiB: `1.5 KiB`, `3.0 GiB`.
 pub fn size(bytes: u64) -> String {
     if bytes >= 1024 * 1024 * 1024 {
@@ -70,7 +88,11 @@ pub fn Editor(
     }
 }
 #[component]
-pub fn Notice(message: String, #[props(default)] success: bool) -> Element {
+pub fn Notice(
+    message: String,
+    #[props(default)] success: bool,
+    #[props(default = true)] autoscroll: bool,
+) -> Element {
     if message.is_empty() {
         return rsx! {};
     }
@@ -80,7 +102,7 @@ pub fn Notice(message: String, #[props(default)] success: bool) -> Element {
             class: if success { "notice success" } else { "notice error" },
             role: if success { "status" } else { "alert" },
             onmounted: move |event| async move {
-                if !success { let _ = event.scroll_to(dioxus::html::ScrollBehavior::Instant).await; }
+                if !success && autoscroll { let _ = event.scroll_to(dioxus::html::ScrollBehavior::Instant).await; }
             },
             "{message}"
         }
@@ -114,7 +136,10 @@ pub fn Modal(title: String, onclose: EventHandler<()>, children: Element) -> Ele
         }
     });
     rsx! {
-        div { class: "modal-backdrop", onclick: move |_| onclose.call(()),
+        div { class: "modal-backdrop", onclick: move |event| {
+            event.prevent_default();
+            onclose.call(());
+        },
             div {
                 class: "modal",
                 role: "dialog",
@@ -124,7 +149,10 @@ pub fn Modal(title: String, onclose: EventHandler<()>, children: Element) -> Ele
                 onmounted: move |event| async move {
                     let _ = event.set_focus(true).await;
                 },
-                onclick: move |e| e.stop_propagation(),
+                onclick: move |event| {
+                    if focus::is_outer_label_click(&event.data()) { event.prevent_default(); }
+                    event.stop_propagation();
+                },
                 onkeydown: move |e| {
                     if e.key() == Key::Escape {
                         e.stop_propagation();
@@ -170,10 +198,15 @@ pub fn Confirm(
 }
 #[component]
 pub fn Status(value: String) -> Element {
+    let label = if value == "shutting-down" {
+        "Shutting down"
+    } else {
+        &value
+    };
     rsx! {
         span { class: "status status-{value}",
             span { class: "status-dot" }
-            "{value}"
+            "{label}"
         }
     }
 }
@@ -201,3 +234,8 @@ pub fn Metric(label: String, value: String, #[props(default)] unit: String) -> E
         }
     }
 }
+
+pub use pagination::{CursorPager, CursorPagination, use_cursor_pagination};
+
+mod resource_outbound;
+pub use resource_outbound::{ConnectionDetails, ResourceConnectionField, ResourceSourceDetails};

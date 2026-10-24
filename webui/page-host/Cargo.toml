@@ -5,6 +5,8 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+firemage-webui-provider-auth = { path = "../provider-auth" }
+gloo-timers.workspace = true
 dioxus = { workspace = true }
 serde_json = { workspace = true }
 firemage-webui-provider-api = { path = "../provider-api" }

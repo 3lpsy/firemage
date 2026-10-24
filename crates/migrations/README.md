@@ -1,9 +1,8 @@
 Ordered SeaORM schema migrations for existing and new databases.
 
-- Tables: users, credentials, VMs, VM runs, networks, activity, secrets, kernel aliases, files, snapshots, upstream proxies, egress policies and VM policy bindings.
-- VM specs gain an explicit `kind` (`persistent` or `job`) from the legacy `workload.mode`, else managed OCI images become Jobs; `workload.mode` is removed.
-- Each new table has its own migration; shipped migrations remain unchanged.
-- Egress aliases are unique per owner; composite foreign keys enforce matching owners and protect referenced resources.
-- Legacy inline egress specifications migrate through the runtime before egress recovery.
-- Network VM references migrate from owned names to stable UUIDs; network names stay globally unique.
-- m019 adds `network_events` with its scope and time indexes; m020 adds `network_rows`/`network_bytes` to `vm_runs` (existing runs read as zero).
+- Core tables: users, credentials, VMs, VM runs, networks, activity, secrets, kernel aliases, files and snapshots.
+- Egress tables: upstream proxies, policies, policy-to-proxy references and VM policy bindings. Composite foreign keys protect ownership and references.
+- Mount and service tables: mounts, attachments, grants, credential providers, service maps and service events.
+- Monitoring tables: network events and cumulative capture totals. Later migrations add WebSocket identity, effective run monitoring and run totals without discarding history.
+- Hardware tables: enrolled devices, revisioned VM grants, exact USB ownership journals and metadata events. Legacy service names migrate to `usbmuxd`, and the combined `usb` backend becomes the device, endpoint and event access method, without replacing grants or IDs.
+- Shipped migrations stay unchanged. Data conversions preserve VM kinds, stable network references and per-rule proxy routes; runtime and queries handle legacy catalog and monitoring backfills.

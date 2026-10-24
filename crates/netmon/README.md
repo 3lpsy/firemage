@@ -42,15 +42,19 @@ The pcap ring and nflog are never sampled.
 
 Optional classic pcap (Ethernet, snaplen 128 or 65535) in two halves: the active file
 rotates over `<path>.1` at half the cap, so disk use never exceeds the cap.
-`MergedPcap` streams both halves as one file.
+`MergedPcap` streams both halves as one file. Reopening resumes a compatible, complete
+active file. Invalid or truncated history returns an error without replacing either half.
 
 ## Capabilities
 
 `CAP_NET_RAW` for AF_PACKET, `CAP_NET_ADMIN` for nflog. `nflog::probe()` is the preflight;
-`OpenError::GroupBusy` means try the next group.
+`OpenError::GroupBusy` means try the next group. `Session::start_reserved` takes a bound
+nflog socket so rule installation cannot lose the selected group to another capture.
 
 ## Tests
 
 Parsers, decoders, flow table, pcap ring, sampling and nflog message parsing run against
 crafted bytes without privileges. Socket tests probe first and print `skipped: requires
 CAP_NET_RAW` when they cannot open one. `tests/live.rs` is the ignored veth proof.
+
+- Captures track both guest families and actual proxy peers. Owned inet NFLOG prefixes preserve capture direction; partial TCP/UDP frames retain counts without inventing transport ports or an allowed verdict.

@@ -46,7 +46,10 @@ pub fn validate_manifest(manifest: &SnapshotManifest, limit: u64) -> anyhow::Res
     required.extend([
         "seed.ext4".into(),
         "oci-init-version".into(),
+        "guest-boot.json".into(),
+        "rootfs-generation".into(),
         "egress-bootstrap".into(),
+        "mounts-frozen".into(),
     ]);
     ensure!(
         manifest.files.keys().all(|name| required.contains(name)),
@@ -88,14 +91,13 @@ pub fn validate_manifest(manifest: &SnapshotManifest, limit: u64) -> anyhow::Res
         (Some(attachment), Some(network), Some(mac)) => {
             network.validate()?;
             ensure!(
-                attachment.network == network.name
-                    && network.subnet.contains(&attachment.address)
-                    && attachment.address != network.gateway,
+                attachment.network == network.name && network.identity(attachment).is_ok(),
                 "snapshot network does not match guest attachment"
             );
             let mut spec = manifest.spec.clone();
-            spec.network.as_mut().unwrap().mac = mac.clone();
+            spec.network.as_mut().unwrap().mac = Some(mac.clone());
             spec.validate()?;
+            spec.ensure_resolved_mmds()?;
         }
         _ => anyhow::bail!("snapshot network metadata is incomplete"),
     }

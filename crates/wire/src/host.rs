@@ -18,6 +18,24 @@ pub struct HostSummary {
     /// Preflight findings, only reported by `direct`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<HostFinding>,
+    /// Allocated directory usage; visible only to administrators.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<HostStorage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HostStorage {
+    pub measured_at: u64,
+    pub directories: Vec<DirectoryUsage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DirectoryUsage {
+    pub name: String,
+    pub path: String,
+    pub allocated_bytes: u64,
+    /// False means the total is partial, for example due to permissions or scan limits.
+    pub complete: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

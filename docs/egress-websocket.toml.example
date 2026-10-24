@@ -1,0 +1,19 @@
+alias = "realtime"
+
+[policy.http]
+port = 3128
+
+[[policy.http.rules]]
+host = "events.example.com"
+scheme = "https"
+methods = ["GET"]
+path_prefix = "/realtime"
+websocket = { idle_timeout_secs = 300 }
+connection = { route = { mode = "direct" } }
+
+[[policy.http.rules]]
+host = "events.example.com"
+scheme = "https"
+methods = ["GET"]
+path_prefix = "/health"
+connection = { route = { mode = "direct" } }

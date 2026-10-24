@@ -1,173 +1,180 @@
 use super::{
-    framing::{self, MAX_PENDING},
-    process::Shell,
+    framing, process,
+    registry::{Attachment, NamedRequest, Registry, run_ephemeral},
+    user::resolve_user,
 };
+use crate::listener::Permit;
 use firemage_guest_protocol::{
-    ClientMessage, ServerMessage, decode_data, encode_data, validate_open, validate_size,
+    ClientMessage, ServerMessage, validate_attach, validate_open, validate_session_name,
+    validate_session_version,
 };
 use std::{
     fs::File,
-    io::{self, Read},
+    io,
     os::fd::AsRawFd,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
-pub fn serve(mut socket: File) -> io::Result<()> {
-    framing::nonblocking(&socket)?;
-    let result = run(&mut socket);
-    if let Err(error) = &result {
-        let mut pending = Vec::new();
-        let _ = framing::enqueue(
-            &mut pending,
-            &ServerMessage::Error {
-                message: error.to_string(),
-            },
-        );
-        let _ = framing::flush(&mut socket, &mut pending);
-    }
-    result
+const HANDSHAKE: Duration = Duration::from_secs(10);
+
+/// The listener's per-connection handler for the web-shell port.
+pub fn handler(registry: Arc<Registry>) -> impl Fn(File, Permit) -> io::Result<()> + Send + Sync {
+    move |socket, permit| serve(&registry, socket, permit)
 }
 
-fn run(socket: &mut File) -> io::Result<()> {
+/// One host connection: the first frame decides between a session attachment, `List` and `Kill`.
+pub fn serve(registry: &Arc<Registry>, mut socket: File, permit: Permit) -> io::Result<()> {
+    registry.ensure_enabled()?;
+    framing::nonblocking(&socket)?;
     let mut incoming = Vec::new();
-    let mut outgoing = Vec::new();
-    let mut input = Vec::new();
-    let mut shell: Option<Shell> = None;
+    let first = opening(&mut socket, &mut incoming);
+    let attachment = Attachment::new(socket, incoming)?;
+    match first {
+        Ok(message) => dispatch(registry, message, attachment, permit),
+        Err(error) => Err(refuse(attachment, error)),
+    }
+}
+
+fn dispatch(
+    registry: &Arc<Registry>,
+    message: ClientMessage,
+    mut attachment: Attachment,
+    permit: Permit,
+) -> io::Result<()> {
+    match message {
+        ClientMessage::List { version } => {
+            if let Err(error) = validate_session_version(version) {
+                return Err(refuse(attachment, error));
+            }
+            let sessions = registry.list();
+            attachment.reply(&ServerMessage::Sessions { sessions })
+        }
+        ClientMessage::Kill { version, session } => {
+            let killed = validate_session_version(version)
+                .and_then(|()| validate_session_name(&session))
+                .and_then(|()| registry.kill(&session));
+            match killed {
+                Ok(()) => attachment.reply(&ServerMessage::Killed),
+                Err(error) => Err(refuse(attachment, error)),
+            }
+        }
+        ClientMessage::Open {
+            version,
+            command,
+            rows,
+            cols,
+        } => {
+            if let Err(error) = validate_open(version, &command, rows, cols) {
+                return Err(refuse(attachment, error));
+            }
+            attachment.size = (rows, cols);
+            ephemeral(registry, &command, None, attachment, permit)
+        }
+        ClientMessage::Attach {
+            version,
+            session,
+            command,
+            user,
+            rows,
+            cols,
+        } => {
+            let valid = validate_attach(version, &command, user.as_deref(), rows, cols)
+                .and_then(|()| session.as_deref().map_or(Ok(()), validate_session_name));
+            if let Err(error) = valid {
+                return Err(refuse(attachment, error));
+            }
+            attachment.size = (rows, cols);
+            let Some(name) = session else {
+                attachment.greeting = ServerMessage::Attached {
+                    session: None,
+                    created: true,
+                };
+                return ephemeral(registry, &command, user.as_deref(), attachment, permit);
+            };
+            let request = NamedRequest {
+                name,
+                command,
+                user,
+            };
+            registry
+                .attach(request, attachment)
+                .map_err(|(error, attachment)| match attachment {
+                    Some(attachment) => refuse(*attachment, error),
+                    None => error,
+                })
+        }
+        _ => {
+            let error = io::Error::other("expected Open, Attach, List or Kill as the first frame");
+            Err(refuse(attachment, error))
+        }
+    }
+}
+
+// The connection thread spawns and then owns an ephemeral session until it ends.
+fn ephemeral(
+    registry: &Arc<Registry>,
+    command: &[String],
+    user: Option<&str>,
+    attachment: Attachment,
+    permit: Permit,
+) -> io::Result<()> {
+    let started = registry.reserve_ephemeral().and_then(|slot| {
+        let user = user.map(resolve_user).transpose()?;
+        let group = registry
+            .limits
+            .mount_freezer
+            .then(crate::mounts::session_group)
+            .transpose()?;
+        let shell = process::start(
+            command,
+            user.as_ref(),
+            group.as_ref(),
+            &registry.overlay,
+            attachment.size,
+        )?;
+        Ok((slot, shell))
+    });
+    let (slot, shell) = match started {
+        Ok(started) => started,
+        Err(error) => return Err(refuse(attachment, error)),
+    };
+    drop(permit);
+    run_ephemeral(registry.clone(), slot, shell, attachment)
+}
+
+// Reads the first frame within the handshake timeout; later bytes stay in `incoming`.
+fn opening(socket: &mut File, incoming: &mut Vec<u8>) -> io::Result<ClientMessage> {
     let started = Instant::now();
-    let mut progress = started;
-    let mut exit: Option<(Option<i32>, Instant)> = None;
-    let mut finishing = false;
-    let mut pty_closed = false;
     loop {
-        if shell.is_none() && started.elapsed() > Duration::from_secs(10) {
+        if let Some(message) = framing::next_message(incoming)? {
+            return Ok(message);
+        }
+        let remaining = HANDSHAKE.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "guest handshake timed out",
             ));
         }
-        if !outgoing.is_empty() && progress.elapsed() > Duration::from_secs(10) {
+        let mut poll = libc::pollfd {
+            fd: socket.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        unsafe { libc::poll(&mut poll, 1, remaining.as_millis().min(100) as _) };
+        if !framing::receive(socket, incoming)? {
             return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "terminal client is too slow",
+                io::ErrorKind::UnexpectedEof,
+                "connection closed before the opening frame",
             ));
         }
-        let mut poll = [
-            libc::pollfd {
-                fd: socket.as_raw_fd(),
-                events: libc::POLLIN
-                    | if outgoing.is_empty() {
-                        0
-                    } else {
-                        libc::POLLOUT
-                    },
-                revents: 0,
-            },
-            libc::pollfd {
-                fd: shell
-                    .as_ref()
-                    .filter(|_| !pty_closed)
-                    .map_or(-1, |value| value.master.as_raw_fd()),
-                events: if finishing { 0 } else { libc::POLLIN }
-                    | if input.is_empty() { 0 } else { libc::POLLOUT },
-                revents: 0,
-            },
-        ];
-        if unsafe { libc::poll(poll.as_mut_ptr(), poll.len() as _, 100) } < 0 {
-            let error = io::Error::last_os_error();
-            if error.kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            return Err(error);
-        }
-        if poll[0].revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
-            return Ok(());
-        }
-        if poll[0].revents & (libc::POLLIN | libc::POLLHUP) != 0 {
-            if !framing::receive(socket, &mut incoming)? {
-                return Ok(());
-            }
-            while let Some(message) = framing::next_message(&mut incoming)? {
-                match message {
-                    ClientMessage::Open {
-                        version,
-                        command,
-                        rows,
-                        cols,
-                    } if shell.is_none() => {
-                        validate_open(version, &command, rows, cols)?;
-                        let value = Shell::start(&command, rows, cols)?;
-                        framing::nonblocking(&value.master)?;
-                        shell = Some(value);
-                        framing::enqueue(&mut outgoing, &ServerMessage::Ready)?;
-                    }
-                    ClientMessage::Input { data } if shell.is_some() && !finishing => {
-                        input.extend(decode_data(&data)?);
-                        if input.len() > MAX_PENDING {
-                            return Err(io::Error::other("too much pending terminal input"));
-                        }
-                    }
-                    ClientMessage::Resize { rows, cols } if shell.is_some() && !finishing => {
-                        validate_size(rows, cols)?;
-                        shell.as_ref().unwrap().resize(rows, cols)?;
-                    }
-                    ClientMessage::Close => return Ok(()),
-                    _ => {
-                        return Err(io::Error::other(
-                            "expected a single Open followed by Input, Resize, or Close",
-                        ));
-                    }
-                }
-            }
-        }
-        if let Some(shell) = shell.as_mut() {
-            if !finishing && poll[1].revents & (libc::POLLIN | libc::POLLHUP) != 0 {
-                let mut buffer = [0; 8192];
-                match shell.master.read(&mut buffer) {
-                    Ok(0) => pty_closed = true,
-                    Ok(count) => framing::enqueue(
-                        &mut outgoing,
-                        &ServerMessage::Output {
-                            data: encode_data(&buffer[..count]),
-                        },
-                    )?,
-                    Err(error) if error.raw_os_error() == Some(libc::EIO) => pty_closed = true,
-                    Err(error)
-                        if matches!(
-                            error.kind(),
-                            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                        ) => {}
-                    Err(error) => return Err(error),
-                }
-            }
-            if poll[1].revents & libc::POLLOUT != 0 {
-                framing::flush(&mut shell.master, &mut input)?;
-            }
-            if exit.is_none()
-                && let Some(code) = shell.exit_code()?
-            {
-                exit = Some((code, Instant::now()));
-            }
-            if !finishing
-                && exit
-                    .is_some_and(|(_, at)| pty_closed || at.elapsed() >= Duration::from_millis(200))
-            {
-                framing::enqueue(
-                    &mut outgoing,
-                    &ServerMessage::Exit {
-                        code: exit.unwrap().0,
-                    },
-                )?;
-                finishing = true;
-                input.clear();
-            }
-        }
-        let previous = outgoing.len();
-        framing::flush(socket, &mut outgoing)?;
-        if outgoing.len() < previous || outgoing.is_empty() {
-            progress = Instant::now();
-        }
-        if finishing && outgoing.is_empty() {
-            return Ok(());
-        }
     }
+}
+
+/// Sends `error` as the connection's only reply and returns it for the log.
+fn refuse(attachment: Attachment, error: io::Error) -> io::Error {
+    let message = error.to_string();
+    attachment.finish_blocking(Some(&ServerMessage::Error { message }));
+    error
 }

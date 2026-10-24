@@ -1,7 +1,7 @@
 use super::scoped;
 use crate::DatabaseConnection;
 use firemage_orm::network_events::{self, Column};
-use firemage_wire::{NetworkEventFilter, NetworkEventList};
+use firemage_wire::{NetworkEvent, NetworkEventFilter, NetworkEventList};
 use sea_orm::{
     ColumnTrait, Condition, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
     sea_query::{Expr, LikeExpr},
@@ -27,6 +27,14 @@ pub(super) fn filtered(
     let kinds = filter.kinds()?;
     if !kinds.is_empty() {
         select = select.filter(Column::Kind.is_in(kinds.iter().map(|k| k.as_str())));
+    }
+    if let Some(protocol) = filter.protocol {
+        select = select.filter(Column::Kind.eq("http"));
+        let marker = Expr::cust("COALESCE(json_extract(detail, '$.protocol'), 'http')");
+        select = select.filter(marker.eq(match protocol {
+            firemage_wire::NetworkProtocol::Http => "http",
+            firemage_wire::NetworkProtocol::WebSocket => "websocket",
+        }));
     }
     if let Some(verdict) = filter.verdict {
         select = select.filter(Column::Verdict.eq(verdict.as_str()));
@@ -66,7 +74,36 @@ pub async fn network_events(
     vm_id: &str,
     filter: &NetworkEventFilter,
 ) -> anyhow::Result<NetworkEventList> {
+    let resource = NetworkEventFilter {
+        run: filter.run.clone(),
+        kind: filter.kind.clone(),
+        ..Default::default()
+    };
+    let resource_total = filtered(owner, vm_id, &resource)?.count(db).await?;
     let total = filtered(owner, vm_id, filter)?.count(db).await?;
+    let page = network_event_page(db, owner, vm_id, filter).await?;
+    Ok(NetworkEventList {
+        events: page.events,
+        next_before: page.next_before,
+        total,
+        resource_total,
+    })
+}
+
+/// A cursor page without the scope counts used by the interactive list.
+#[derive(Debug, Default)]
+pub struct NetworkEventPage {
+    pub events: Vec<NetworkEvent>,
+    pub next_before: Option<i64>,
+}
+
+/// Export reads only the next bounded page; filtering and ordering match the list.
+pub async fn network_event_page(
+    db: &DatabaseConnection,
+    owner: &str,
+    vm_id: &str,
+    filter: &NetworkEventFilter,
+) -> anyhow::Result<NetworkEventPage> {
     let mut select = filtered(owner, vm_id, filter)?;
     if let Some(before) = filter.before {
         select = select.filter(Column::Id.lt(before));
@@ -83,10 +120,9 @@ pub async fn network_events(
     } else {
         None
     };
-    Ok(NetworkEventList {
+    Ok(NetworkEventPage {
         events: rows.into_iter().map(super::event_view).collect(),
         next_before,
-        total,
     })
 }
 

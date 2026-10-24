@@ -1,4 +1,4 @@
-use firemage_orm::{activity, credentials, file_assets, networks, users, vms};
+use firemage_orm::{activity, credentials, managed_identity_events, networks, users, vms};
 use sea_orm::{IntoActiveModel, QueryOrder, QuerySelect, Set, TransactionTrait, prelude::*};
 
 pub async fn update_user(
@@ -43,7 +43,7 @@ pub async fn update_user(
     tx.commit().await?;
     Ok(updated)
 }
-pub async fn user(db: &DatabaseConnection, id: &str) -> anyhow::Result<users::Model> {
+pub async fn user(db: &impl sea_orm::ConnectionTrait, id: &str) -> anyhow::Result<users::Model> {
     users::Entity::find_by_id(id)
         .one(db)
         .await?
@@ -66,29 +66,13 @@ pub async fn remove_user(db: &DatabaseConnection, id: &str) -> anyhow::Result<()
             "cannot remove the last enabled administrator"
         );
     }
-    anyhow::ensure!(
-        vms::Entity::find()
-            .filter(vms::Column::OwnerId.eq(id))
-            .count(&tx)
-            .await?
-            == 0
-            && networks::Entity::find()
-                .filter(networks::Column::OwnerId.eq(id))
-                .count(&tx)
-                .await?
-                == 0,
-        "remove the user's VMs and networks before deleting the user"
-    );
-    anyhow::ensure!(
-        file_assets::Entity::find()
-            .filter(file_assets::Column::OwnerId.eq(id))
-            .count(&tx)
-            .await?
-            == 0,
-        "remove the user's uploaded assets before deleting the user"
-    );
+    crate::user_references::ensure_user_unreferenced(&tx, id).await?;
     credentials::Entity::delete_many()
         .filter(credentials::Column::UserId.eq(id))
+        .exec(&tx)
+        .await?;
+    managed_identity_events::Entity::delete_many()
+        .filter(managed_identity_events::Column::OwnerId.eq(id))
         .exec(&tx)
         .await?;
     users::Entity::delete_by_id(id).exec(&tx).await?;
@@ -157,20 +141,56 @@ pub async fn update_vm_spec(
     name: String,
     spec: String,
 ) -> anyhow::Result<vms::Model> {
+    update_vm_spec_with_state(db, row, name, spec, false, false).await
+}
+pub async fn update_vm_spec_live(
+    db: &DatabaseConnection,
+    row: vms::Model,
+    name: String,
+    spec: String,
+) -> anyhow::Result<vms::Model> {
+    update_vm_spec_with_state(db, row, name, spec, true, false).await
+}
+/// An explicit monitoring command also replaces an active run's override when the default is unchanged.
+pub async fn update_vm_spec_monitoring_live(
+    db: &DatabaseConnection,
+    row: vms::Model,
+    name: String,
+    spec: String,
+) -> anyhow::Result<vms::Model> {
+    update_vm_spec_with_state(db, row, name, spec, true, true).await
+}
+async fn update_vm_spec_with_state(
+    db: &DatabaseConnection,
+    row: vms::Model,
+    name: String,
+    spec: String,
+    live: bool,
+    force_monitoring: bool,
+) -> anyhow::Result<vms::Model> {
     let tx = db.begin().await?;
-    let state = if row.state == "stopped" {
-        "stopped"
+    let previous = crate::run_monitoring::monitoring_from_spec(&row.spec)?;
+    let candidate = crate::run_monitoring::monitoring_from_spec(&spec)?;
+    let state = if live {
+        row.state.clone()
+    } else if matches!(row.state.as_str(), "stopped" | "failed") {
+        "stopped".into()
     } else {
-        "defined"
+        "defined".into()
     };
     let mut active = row.into_active_model();
     active.name = Set(name);
     active.spec = Set(spec);
     // Keep stopped provenance when a previous VMM left its socket node behind.
-    active.state = Set(state.into());
+    active.state = Set(state);
     active.error = Set(None);
     let row = active.update(&tx).await?;
     crate::egress_catalog::bind_vm_egress(&tx, &row).await?;
+    crate::mounts::bind_vm_mounts(&tx, &row).await?;
+    crate::svcmap::validate_vm_services(&tx, &row).await?;
+    if force_monitoring || previous != candidate {
+        crate::set_active_run_monitoring(&tx, &row.owner_id, &row.id, &candidate).await?;
+    }
     tx.commit().await?;
     Ok(row)
 }

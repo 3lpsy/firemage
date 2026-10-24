@@ -3,7 +3,7 @@ mod inventory;
 mod page;
 use dioxus::prelude::*;
 use firemage_webui_component_controls::*;
-use firemage_webui_provider_api::{get, text};
+use firemage_webui_provider_api::{encode, get};
 use firemage_webui_provider_auth::use_auth;
 use firemage_webui_view_vm_detail::VmDetail;
 #[component]
@@ -19,6 +19,8 @@ pub fn Vms() -> Element {
             rsx! { for id in [id] { page::VmPage { key: "{id}-{run:?}", id: id.clone(), tab, run: run.clone() } } }
         }
         firemage_webui_routes::VmPath::Inventory => rsx! { Inventory {} },
+        // The app shell renders the full-screen shell before this page.
+        firemage_webui_routes::VmPath::Shell { .. } => rsx! {},
     }
 }
 
@@ -31,48 +33,83 @@ fn Inventory() -> Element {
     let mut filter = use_signal(String::new);
     let mut state_filter = use_signal(String::new);
     let mut kind_filter = use_signal(String::new);
+    let pagination = use_pagination(format!("{}|{}|{}", filter(), state_filter(), kind_filter()));
     let rows = use_resource(move || {
         let _ = refresh();
-        async move { get("/v1/vms").await }
+        let page = *pagination.state.read();
+        let path = format!(
+            "/v1/vms/page?page={}&per_page={}&search={}&state={}&kind={}",
+            page.page,
+            page.size,
+            encode(&filter()),
+            encode(&state_filter()),
+            encode(&kind_filter())
+        );
+        async move { get(&path).await.map(|value| (path, value)) }
+    });
+    let mut chosen_cache = use_signal(|| None::<serde_json::Value>);
+    let chosen_resource = use_resource(move || {
+        let _ = refresh();
+        let id = selected();
+        async move {
+            if id.is_empty() {
+                Ok(None)
+            } else {
+                get(&format!("/v1/vms/{}", encode(&id))).await.map(Some)
+            }
+        }
     });
     use_future(move || async move {
         loop {
             gloo_timers::future::TimeoutFuture::new(5000).await;
-            refresh += 1;
+            if !rows.pending() && !chosen_resource.pending() {
+                refresh += 1;
+            }
         }
     });
-    let list = rows
+    let mut cached = use_signal(|| None::<(String, serde_json::Value)>);
+    use_effect(move || {
+        if let Some(Ok(value)) = rows.read().as_ref() {
+            cached.set(Some(value.clone()));
+        }
+    });
+    let page = *pagination.state.read();
+    let current_path = format!(
+        "/v1/vms/page?page={}&per_page={}&search={}&state={}&kind={}",
+        page.page,
+        page.size,
+        encode(&filter()),
+        encode(&state_filter()),
+        encode(&kind_filter())
+    );
+    let result = cached
         .read()
         .as_ref()
-        .and_then(|r| r.as_ref().ok())
-        .and_then(|v| v.as_array())
-        .cloned()
+        .filter(|(path, _)| path == &current_path)
+        .map(|(_, value)| value.clone())
         .unwrap_or_default();
-    let running = list.iter().filter(|v| v["state"] == "running").count();
-    let cpus: u64 = list
-        .iter()
-        .map(|v| v["spec"]["vcpus"].as_u64().unwrap_or(0))
-        .sum();
-    let memory: u64 = list
-        .iter()
-        .map(|v| v["spec"]["memory_mib"].as_u64().unwrap_or(0))
-        .sum();
-    let chosen = list
-        .iter()
-        .find(|v| v["id"].as_str() == Some(&selected()))
-        .cloned();
-    let visible: Vec<_> = list
-        .iter()
-        .filter(|v| {
-            text(&v["spec"], "name")
-                .to_lowercase()
-                .contains(&filter().to_lowercase())
-                && (state_filter().is_empty() || v["state"] == state_filter())
-                && (kind_filter().is_empty()
-                    || v["spec"]["kind"].as_str().unwrap_or("persistent") == kind_filter())
+    let list = result["items"].as_array().cloned().unwrap_or_default();
+    let total = result["total"].as_u64().unwrap_or_default() as usize;
+    let resource_total = result["resource_total"].as_u64().unwrap_or_default() as usize;
+    let (inventory_total, summary) = cached
+        .read()
+        .as_ref()
+        .map(|(_, value)| {
+            (
+                value["resource_total"].as_u64().unwrap_or_default(),
+                value["summary"].clone(),
+            )
         })
-        .cloned()
-        .collect();
+        .unwrap_or_default();
+    let running = summary["running"].as_u64().unwrap_or_default();
+    let cpus = summary["vcpus"].as_u64().unwrap_or_default();
+    let memory = summary["memory_mib"].as_u64().unwrap_or_default();
+    use_effect(move || {
+        if let Some(Ok(value)) = chosen_resource.read().as_ref() {
+            chosen_cache.set(value.clone());
+        }
+    });
+    let chosen = chosen_cache().filter(|value| value["id"].as_str() == Some(selected().as_str()));
     rsx! {
         div { class: "heading",
             div {
@@ -87,7 +124,7 @@ fn Inventory() -> Element {
             Metric {
                 label: "Running",
                 value: running.to_string(),
-                unit: format!("/ {}", list.len()),
+                unit: format!("/ {inventory_total}"),
             }
             Metric { label: "Configured vCPUs", value: cpus.to_string() }
             Metric {
@@ -122,17 +159,17 @@ fn Inventory() -> Element {
                         "aria-label": "Filter by type",
                         value: "{kind_filter}",
                         onchange: move |e| kind_filter.set(e.value()),
-                        option { value: "", "All types" }
-                        option { value: "persistent", "Persistent" }
-                        option { value: "job", "Job" }
+                        option { value: "", selected: kind_filter().is_empty(), "All types" }
+                        option { value: "persistent", selected: kind_filter() == "persistent", "Persistent" }
+                        option { value: "job", selected: kind_filter() == "job", "Job" }
                     }
                     select {
                         "aria-label": "Filter by state",
                         value: "{state_filter}",
                         onchange: move |e| state_filter.set(e.value()),
-                        option { value: "", "All states" }
-                        for state in ["defined", "ready", "running", "paused", "stopped", "failed"] {
-                            option { value: state, "{state}" }
+                        option { value: "", selected: state_filter().is_empty(), "All states" }
+                        for state in ["defined", "ready", "starting", "running", "stopping", "paused", "stopped", "failed", "unknown"] {
+                            option { value: state, selected: state_filter() == state, "{state}" }
                         }
                     }
                     button {
@@ -141,14 +178,18 @@ fn Inventory() -> Element {
                         Icon { name: "refresh" }
                     }
                 }
-                if list.is_empty() {
+                if result.is_null() { p { role: "status", "Loading virtual machines…" } } else if resource_total == 0 {
                     Empty {
                         title: "No virtual machines yet",
                         description: if auth.is_admin() { "Create a VM from an OCI image, a local disk, or verified remote assets." } else { "Your virtual machines will appear here." },
                     }
                 } else {
-                    inventory::VmTable { rows: visible, selected, has_detail: chosen.is_some() }
+                    inventory::VmTable { rows: list, selected, has_detail: chosen.is_some() }
+                    Pager { pagination, total, resource_total, busy: rows.pending(), label: "Virtual machine pages" }
                 }
+            }
+            if let Some(Err(error)) = chosen_resource.read().as_ref() {
+                Notice { message: error.clone() }
             }
             for vm in chosen.clone() {
                 VmDetail {

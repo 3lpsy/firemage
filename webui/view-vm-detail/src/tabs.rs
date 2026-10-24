@@ -13,7 +13,7 @@ pub fn Metadata(id: String, initial: Value, onchanged: EventHandler<()>) -> Elem
         h3 {
             "Instance metadata"
             Info { title: "Metadata service",
-                "Firecracker MMDS v2 serves JSON inside a guest with a network interface. Use an isolated network when the guest needs metadata but no external access. The guest must request an MMDS session token."
+                "Firecracker MMDS v2 serves JSON over IPv4 inside the guest. Use dual stack if the guest also needs IPv6, or an isolated network for metadata without external access. The guest must request an MMDS session token."
             }
         }
         Editor {

@@ -25,7 +25,7 @@ pub(crate) fn parse(value: &str, default_port: u16) -> Result<(String, u16)> {
         .trim_matches(['[', ']'])
         .to_ascii_lowercase();
     ensure!(!host.is_empty() && !host.ends_with('.'), "invalid host");
-    Ok((host, port))
+    Ok((firemage_network_types::canonical_host(&host), port))
 }
 
 pub(crate) fn ensure_host(

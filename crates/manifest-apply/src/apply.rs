@@ -20,11 +20,20 @@ pub async fn apply(
     document: &ManifestDocument,
     start: &[String],
 ) -> Result<ManifestApplied, ApplyError> {
-    let mut applied = ManifestApplied::default();
+    let mut applied = crate::apply_credential_bootstrap(runtime, owner, document).await?;
+    let proxies = firemage_queries::upstream_proxies(&runtime.db, Some(owner))
+        .await
+        .map_err(|error| {
+            crate::error::Failure::from(error).into_error("upstream_proxies", applied.clone())
+        })?
+        .into_iter()
+        .map(|row| (row.alias, row.id))
+        .collect();
+
     section!(
         applied,
         "kernels",
-        crate::catalog::kernels(runtime, document, &mut applied)
+        crate::catalog::kernels(runtime, owner, document, &mut applied)
     );
     section!(
         applied,
@@ -36,10 +45,10 @@ pub async fn apply(
         "networks",
         crate::network::networks(runtime, owner, document, &mut applied)
     );
-    let proxies = section!(
+    section!(
         applied,
-        "upstream_proxies",
-        crate::egress::proxies(runtime, owner, document, &mut applied)
+        "server_trust",
+        crate::credentials::trust(runtime, owner, document, &mut applied)
     );
     section!(
         applied,
@@ -48,8 +57,34 @@ pub async fn apply(
     );
     section!(
         applied,
+        "mounts",
+        crate::mounts::apply(runtime, owner, document, &mut applied)
+    );
+    section!(
+        applied,
+        "vms",
+        crate::service_bindings::prepare(
+            runtime,
+            owner,
+            document,
+            &mut applied,
+            crate::vms::SERVER_IMPORT
+        )
+    );
+    section!(
+        applied,
+        "service_maps",
+        crate::services::apply(runtime, owner, document, &mut applied)
+    );
+    section!(
+        applied,
         "vms",
         crate::vms::vms(runtime, owner, document, &mut applied)
+    );
+    section!(
+        applied,
+        "identity_bindings",
+        crate::credentials::bindings(runtime, owner, document, &mut applied)
     );
     section!(
         applied,

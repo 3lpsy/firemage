@@ -3,7 +3,7 @@ set -euo pipefail
 recipe="${1:?missing just recipe}"
 shift
 case "$recipe" in
-    cargo|build|release|build-dev|build-dev-release|ui-build|ui-check|test-webui|test-e2e|test-infra-command|check|test|test-crates|test-doc|test-cli|fmt|fmt-check|lint|verify|run) ;;
+    cargo|build|release|infra-runner-build|ui-build|ui-check|test-webui|test-e2e|test-infra-command|check|test|test-crates|test-doc|test-cli|fmt|fmt-check|lint|verify|run) ;;
     *) echo "Unsupported container recipe: $recipe" >&2; exit 1 ;;
 esac
 export FIREMAGE_CARGO_TARGET_DIR=/build-target
@@ -23,10 +23,10 @@ if [[ "$recipe" != fmt && "$recipe" != fmt-check ]]; then
     ) 9> "$CARGO_TARGET_DIR/.chef.lock"
 fi
 
-if [[ "$recipe" == build || "$recipe" == release || "$recipe" == build-dev || "$recipe" == build-dev-release ]]; then
+if [[ "$recipe" == build || "$recipe" == release ]]; then
     just "$recipe" "$@"
     profile=debug
-    [[ "$recipe" != release && "$recipe" != build-dev-release ]] || profile=release
+    [[ "$recipe" != release ]] || profile=release
     mkdir -p /workspace/dist
     temporary="$(mktemp /workspace/dist/.firemage.XXXXXX)"
     trap 'rm -f "$temporary"' EXIT
@@ -34,6 +34,10 @@ if [[ "$recipe" == build || "$recipe" == release || "$recipe" == build-dev || "$
     mv -f "$temporary" /workspace/dist/firemage
     install -m 0755 "$CARGO_TARGET_DIR/guest-build/${FIREMAGE_GUEST_TARGET:-x86_64-unknown-linux-gnu}/release/firemage-guest" \
         /workspace/dist/firemage-guest
+elif [[ "$recipe" == infra-runner-build ]]; then
+    mkdir -p /workspace/dist
+    just "$recipe" "$@"
+    install -m 0755 "$CARGO_TARGET_DIR/release/firemage-tests-infra" /workspace/dist/firemage-tests-infra
 else
     exec just "$recipe" "$@"
 fi

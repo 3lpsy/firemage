@@ -84,3 +84,41 @@ async fn failed_preparation_allows_correcting_only_unmaterialized_disks() {
         "guest data contents"
     );
 }
+
+/// A VM named before the 0.23 rule stays editable under its name; new names follow the rule.
+#[tokio::test]
+async fn a_legacy_vm_name_is_kept_on_edit_but_never_created() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = firemage_queries::connect("sqlite::memory:").await.unwrap();
+    let user = firemage_queries::add_user(&db, "operator".into(), None, true, None)
+        .await
+        .unwrap();
+    let config = firemage_config::Server {
+        data_dir: Some(directory.path().into()),
+        ..Default::default()
+    };
+    let runtime = Runtime::new(db.clone(), config);
+    let mut spec: VmSpec = serde_json::from_value(json!({"name": "build_runner"})).unwrap();
+    let error = runtime.define(&user.id, spec.clone()).await.unwrap_err();
+    assert!(error.to_string().starts_with("VM name must be"), "{error}");
+    // Seed the row as 0.22 stored it.
+    let stored = serde_json::to_string(&spec).unwrap();
+    let socket = directory.path().join("legacy.sock").display().to_string();
+    let row = firemage_queries::insert_vm(&db, &user.id, "build_runner", stored, socket)
+        .await
+        .unwrap();
+    spec.vcpus = 2;
+    runtime
+        .update(&user.id, &row.id, spec.clone())
+        .await
+        .unwrap();
+    spec.name = "build_runner2".into();
+    let error = runtime
+        .update(&user.id, &row.id, spec.clone())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().starts_with("VM name must be"), "{error}");
+    spec.name = "build-runner".into();
+    let renamed = runtime.update(&user.id, &row.id, spec).await.unwrap();
+    assert_eq!(renamed.spec.name, "build-runner");
+}

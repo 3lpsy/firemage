@@ -32,8 +32,11 @@ pub async fn vm_form(h: &Harness) -> Result<()> {
         "[initrd]\nkind = \"local\"\npath = {:?}\n\n[[drives]]\nid = \"data\"\nread_only = true\n[drives.asset]\nkind = \"local\"\npath = {:?}\n",
         h.asset("initrd"), h.asset("data.ext4"),
     )).await?;
+    super::responsive_forms::check(h, "vm-extra-drives").await?;
     apply(h).await?;
+    h.element(By::Id("vm-keep-latest")).await?;
     h.radio("vm-kind", "Persistent").await?;
+    h.absent(By::Id("vm-keep-latest")).await?;
     h.button("Workload").await?;
     h.fill(
         "vm-workload-command",
@@ -58,16 +61,14 @@ pub async fn vm_form(h: &Harness) -> Result<()> {
         .await?
         .click()
         .await?;
-    h.element(By::Css("button[aria-label='Create Egress policy']"))
-        .await?
-        .click()
-        .await?;
+    h.button("Create policy").await?;
     h.fill("policy-alias", "form-policy").await?;
     h.element(By::Id("egress-http-enabled"))
         .await?
         .click()
         .await?;
-    h.button("+ Add HTTP rule").await?;
+    h.click(By::Css("button[aria-label='Add HTTP rule']"))
+        .await?;
     h.fill("egress-rule-0-host", "model.example.com").await?;
     h.fill("egress-rule-0-path_prefix", "/v1/").await?;
     h.button("Create and select").await?;
@@ -81,10 +82,10 @@ pub async fn vm_form(h: &Harness) -> Result<()> {
     h.button("+ Add variable").await?;
     h.fill("environment-1-name", "MODEL_KEY").await?;
     h.radio("environment-1-mode", "Sensitive secret").await?;
-    SelectElement::new(&h.element(By::Id("environment-1-secret")).await?)
-        .await?
-        .select_by_value("form-secret")
+    // The secret options load after the mode switch; wait until the choice sticks.
+    h.select_value("environment-1-secret", "form-secret")
         .await?;
+    super::responsive_forms::check(h, "vm-environment").await?;
     h.screenshot("vm-form-environment-draft").await?;
     apply(h).await?;
     anyhow::ensure!(
@@ -106,15 +107,40 @@ pub async fn vm_form(h: &Harness) -> Result<()> {
     super::userdata::editor(h, "vm-userdata").await?;
     h.fill("vm-userdata", "echo setup").await?;
     h.button("Configure boot inputs").await?;
+    h.loaded().await?;
     h.button("+ Add boot file").await?;
     h.fill("boot-0-path", "instructions").await?;
     h.fill("boot-0-destination", "/etc/reviewer/instructions")
         .await?;
     h.fill("boot-0-content", "Review for bugs").await?;
+    super::responsive_forms::check(h, "vm-boot-inputs").await?;
     apply(h).await?;
     h.button("Security limits").await?;
     h.button("Configure host limits").await?;
     h.fill("security-pids_max", "200").await?;
+    super::responsive_forms::check(h, "vm-security").await?;
+    h.click(By::Css("button[aria-label='About Host CPU quota']"))
+        .await?;
+    h.element(By::Css(
+        "[role=dialog][aria-label='Host CPU quota'] .explanation",
+    ))
+    .await?
+    .click()
+    .await?;
+    h.driver
+        .action_chain()
+        .send_keys(Key::Escape)
+        .perform()
+        .await?;
+    h.absent(By::Css("[role=dialog][aria-label='Host CPU quota']"))
+        .await?;
+    h.element(By::Css("[role=dialog][aria-label='Configure host limits']"))
+        .await?;
+    h.wait_js(
+        "document.activeElement?.getAttribute('aria-label')",
+        "About Host CPU quota",
+    )
+    .await?;
     apply(h).await?;
     h.button("Metadata").await?;
     h.fill("vm-metadata", r#"{"job":"review"}"#).await?;
@@ -123,11 +149,11 @@ pub async fn vm_form(h: &Harness) -> Result<()> {
     super::switches::keyboard_toggle(&terminal).await?;
     h.screenshot("guest-serial-input-switch").await?;
     let shell = h.element(By::Id("vm-web-terminal")).await?;
-    h.element(By::Css("button[aria-label='About Web Terminal']"))
+    h.element(By::Css("button[aria-label='About Shell access']"))
         .await?
         .click()
         .await?;
-    h.text("Custom images must support the guest helper")
+    h.text("requires a compatible guest helper and kernel")
         .await?;
     h.driver
         .execute("document.querySelector('.modal-backdrop').click()", vec![])
@@ -140,12 +166,13 @@ pub async fn vm_form(h: &Harness) -> Result<()> {
     super::switches::keyboard_toggle(&shell).await?;
     h.fill("vm-shell-command", r#"["/bin/sh", "-i"]"#).await?;
     h.screenshot("web-terminal-settings").await?;
+    super::vm_editor_tabs::recovery(h, true).await?;
     h.button("Full TOML").await?;
     let draft = h.value("vm-toml").await?;
     anyhow::ensure!(
         draft.contains("kind = \"persistent\"")
             && draft.contains("form-secret")
-            && draft.contains("egress_policy"),
+            && draft.contains("egress_policies"),
         "full TOML lost section drafts"
     );
     h.button("Guided setup").await?;
@@ -153,6 +180,7 @@ pub async fn vm_form(h: &Harness) -> Result<()> {
         .await?
         .scroll_into_view()
         .await?;
+    super::responsive_forms::check(h, "vm-create").await?;
     h.screenshot("vm-form-create-complete").await?;
     h.button("Create VM").await?;
     h.absent(By::Css(".vm-editor-page")).await?;
@@ -165,7 +193,9 @@ pub async fn vm_form(h: &Harness) -> Result<()> {
     let id = vm["id"].as_str().context("VM id")?;
     let spec = &vm["spec"];
     check(spec)?;
-    let policy_id = spec["egress_policy"].as_str().context("shared policy")?;
+    let policy_id = spec["egress_policies"][0]
+        .as_str()
+        .context("shared policy")?;
     let policy = h.api(&format!("/v1/egress/policies/{policy_id}")).await?;
     anyhow::ensure!(
         policy["policy"]["http"]["rules"][0]["host"] == "model.example.com",
@@ -210,8 +240,12 @@ pub async fn vm_form(h: &Harness) -> Result<()> {
     h.screenshot("network-renamed-vm").await?;
     h.driver.goto(format!("{}#vms/{id}/edit", h.url)).await?;
     h.element(By::Css(".vm-editor-page")).await?;
-    let runtime = h.driver.find(By::Css("input[name='runtime-mode']")).await?;
-    anyhow::ensure!(!runtime.is_enabled().await?, "edit allowed runtime changes");
+    h.text("Runtime and isolation were fixed when this VM was created.")
+        .await?;
+    h.absent(By::Css("button[aria-label='Change runtime']"))
+        .await?;
+    h.absent(By::Css("input[name='runtime-mode']")).await?;
+    super::vm_editor_tabs::recovery(h, false).await?;
     h.button("Network").await?;
     h.element(By::Css(format!("#vm-network option[value='{network_id}']")))
         .await?;
@@ -231,6 +265,7 @@ pub async fn vm_form(h: &Harness) -> Result<()> {
         h.value("vm-metadata").await?.contains("review"),
         "edit lost metadata"
     );
+    super::responsive_forms::check(h, "vm-edit").await?;
     h.screenshot("vm-form-edit-complete").await?;
     h.button("Save configuration").await?;
     h.absent(By::Css(".vm-editor-page")).await?;
@@ -246,7 +281,57 @@ pub async fn vm_form(h: &Harness) -> Result<()> {
         updated["spec"] == expected,
         "editing capacity lost another section"
     );
+    h.driver.goto(format!("{}#vms/{id}/edit", h.url)).await?;
+    h.element(By::Id("vm-name")).await?;
+    let mut concurrent = updated["spec"].clone();
+    concurrent["name"] = json!("newer-name");
+    h.client
+        .put(format!("{}/v1/vms/{id}", h.url))
+        .bearer_auth(&h.token)
+        .json(&concurrent)
+        .send()
+        .await?
+        .error_for_status()?;
+    h.fill("vm-name", "stale-name").await?;
+    tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+    anyhow::ensure!(
+        h.value("vm-name").await? == "stale-name",
+        "VM polling replaced the open draft"
+    );
+    h.button("Save configuration").await?;
+    h.text("configuration changed").await?;
+    anyhow::ensure!(
+        h.api(&format!("/v1/vms/{id}")).await?["spec"] == concurrent,
+        "stale editor overwrote a newer configuration"
+    );
+    super::responsive_forms::check(h, "vm-edit-conflict").await?;
+    h.screenshot("vm-form-stale-edit").await?;
+    h.button("Cancel").await?;
+    h.modal_button("Discard changes").await?;
+    super::volumes::storage(h, id).await?;
+    super::live_updates::controls(h, id).await?;
     super::web_shell::connection(h, id).await?;
+    keep_latest(h).await
+}
+
+// A Job's run limit saves through the form, and blank clears it.
+async fn keep_latest(h: &Harness) -> Result<()> {
+    let vm: Value = h.client.post(format!("{}/v1/vms", h.url)).bearer_auth(&h.token)
+        .json(&json!({"name":"retained-job","kind":"job","kernel":{"kind":"kernel","name":"vmlinux"},"rootfs":{"kind":"oci","image":"alpine:3.22","size_mib":1024,"connection":{"route":{"mode":"direct"}}}}))
+        .send().await?.error_for_status()?.json().await?;
+    let id = vm["id"].as_str().context("VM id")?;
+    for (input, saved) in [("3", json!(3)), ("", Value::Null)] {
+        h.driver.goto(format!("{}#vms/{id}/edit", h.url)).await?;
+        h.fill("vm-keep-latest", input).await?;
+        h.button("Save configuration").await?;
+        h.absent(By::Css(".vm-editor-page")).await?;
+        let spec = &h.api(&format!("/v1/vms/{id}")).await?["spec"];
+        anyhow::ensure!(
+            spec["keep_latest"] == saved,
+            "Keep latest runs saved {}",
+            spec["keep_latest"]
+        );
+    }
     Ok(())
 }
 
@@ -283,8 +368,8 @@ async fn attach(h: &Harness) -> Result<()> {
     h.button("Attachments").await?;
     h.button("+ Attach asset").await?;
     h.element(By::Id("vm-asset-0")).await?.click().await?;
-    h.fill("vm-asset-search-0", "form-source").await?;
-    h.element(By::Id("vm-asset-search-0"))
+    h.fill("vm-asset-0-search", "form-source").await?;
+    h.element(By::Id("vm-asset-0-search"))
         .await?
         .send_keys(Key::Down + Key::Enter)
         .await?;
@@ -323,7 +408,7 @@ fn check(spec: &Value) -> Result<()> {
         spec["web_terminal"]["command"] == json!(["/bin/sh", "-i"]),
         "lost web terminal command"
     );
-    anyhow::ensure!(spec["egress_policy"].is_string(), "lost egress");
+    anyhow::ensure!(spec["egress_policies"][0].is_string(), "lost egress");
     anyhow::ensure!(
         spec["files"][0]["content"] == "Review for bugs" && spec["userdata"] == "echo setup",
         "lost boot inputs"

@@ -22,16 +22,18 @@ impl Runtime {
                 .as_deref()
                 .unwrap_or(Path::new("firecracker")),
         )?;
-        let base = self.config.data_dir().join("jailer");
-        tokio::fs::create_dir_all(&base).await?;
-        let base = super::ensure_trusted_path(&base)?;
-        let root = self.jail_root(row);
+        // The jailer copies Firecracker into a chroot with no dynamic loader.
         anyhow::ensure!(
             firecracker
                 .file_name()
                 .is_some_and(|name| name == "firecracker"),
             "jailed Firecracker executable must be named firecracker"
         );
+        firemage_firecracker::ensure_static(&firecracker)?;
+        let base = self.config.data_dir().join("jailer");
+        tokio::fs::create_dir_all(&base).await?;
+        let base = super::ensure_trusted_path(&base)?;
+        let root = self.jail_root(row);
         // A VMM still in the cgroup keeps its jail (and the socket inside it) so Stop can reach it.
         self.cleanup_cgroup(row).await?;
         anyhow::ensure!(

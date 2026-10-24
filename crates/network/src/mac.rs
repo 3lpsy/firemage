@@ -6,27 +6,27 @@ pub async fn current_tap_mac(id: &str) -> anyhow::Result<String> {
     validated_mac(mac.trim())
 }
 
-pub async fn set_tap_mac(id: &str, mac: &str) -> anyhow::Result<()> {
-    let (tap, _) = crate::identifiers(id)?;
-    let mac = validated_mac(mac)?;
-    let output = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        tokio::process::Command::new("ip")
-            .args(["link", "set", "dev", &tap, "address", &mac])
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await??;
-    anyhow::ensure!(
-        output.status.success(),
-        "cannot restore gateway MAC: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    anyhow::ensure!(
-        current_tap_mac(id).await? == mac,
-        "gateway MAC was not restored"
-    );
-    Ok(())
+pub async fn set_tap_mac(
+    context: &crate::RoutingContext,
+    id: &str,
+    mac: &str,
+) -> anyhow::Result<()> {
+    let (context, id, mac) = (context.clone(), id.to_owned(), validated_mac(mac)?);
+    tokio::spawn(async move {
+        let _guard = crate::services::network_lock().lock().await;
+        let mutation = crate::routing::Mutation::acquire().await?;
+        let snapshot = crate::routing::Snapshot::gather(&mutation).await?;
+        let link = crate::routing::ownership::ensure_link(&snapshot, &context, &id, None, true)?;
+        mutation
+            .ip(&["link", "set", "dev", &link.name, "address", &mac])
+            .await?;
+        anyhow::ensure!(
+            current_tap_mac(&id).await? == mac,
+            "gateway MAC was not restored"
+        );
+        Ok(())
+    })
+    .await?
 }
 
 fn validated_mac(mac: &str) -> anyhow::Result<String> {

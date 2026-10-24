@@ -8,6 +8,9 @@ pub struct Model {
     pub name: String,
     pub ciphertext: String,
     pub updated_at: i64,
+    pub source: Option<String>,
+    pub revision: i64,
+    pub incarnation: String,
 }
 impl std::fmt::Debug for Model {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

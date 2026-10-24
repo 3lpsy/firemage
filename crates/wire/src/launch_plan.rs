@@ -2,11 +2,21 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// One Firecracker API request that preparation applies, in order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FirecrackerCall {
     pub method: String,
     pub path: String,
     pub body: Value,
+}
+/// Bodies carry MMDS metadata and boot arguments; only the request line prints.
+impl std::fmt::Debug for FirecrackerCall {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FirecrackerCall")
+            .field("method", &self.method)
+            .field("path", &self.path)
+            .field("body", &firemage_redact::Redacted)
+            .finish()
+    }
 }
 impl FirecrackerCall {
     pub fn put(path: impl Into<String>, body: Value) -> Self {

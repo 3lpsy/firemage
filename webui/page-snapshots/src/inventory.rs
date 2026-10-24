@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use firemage_webui_component_controls::{Icon, size};
+use firemage_webui_component_controls::{Pager, RowDisclosure, size, use_pagination};
 use firemage_webui_provider_api::{text, timestamp};
 use serde_json::Value;
 
@@ -19,12 +19,16 @@ pub fn Inventory(
     snapshots: Vec<Value>,
     #[props(default)] selected: String,
     #[props(default)] vm_scope: bool,
+    #[props(default)] resource_total: Option<usize>,
+    #[props(default)] filter_key: String,
 ) -> Element {
+    let pagination = use_pagination(filter_key);
+    let count = snapshots.len();
     rsx! {
         table { class: "snapshot-table",
             thead { tr { th { "Alias" } if !vm_scope { th { "Source VM" } } th { "Saved" } th { "Size" } th { "aria-label": "Details" } } }
             tbody {
-                for snapshot in snapshots {
+                for snapshot in pagination.slice(&snapshots).iter().cloned() {
                     tr { key: "{text(&snapshot, \"id\")}", class: if text(&snapshot, "id") == selected { "vm-row selected" } else { "vm-row" },
                         onclick: { let target = if text(&snapshot, "id") == selected { String::new() } else { text(&snapshot, "id") }; move |_| navigate(&target) },
                         td { a { class: "table-link", href: format!("#snapshots/{}", text(&snapshot, "id")),
@@ -34,15 +38,15 @@ pub fn Inventory(
                         td { "{timestamp(&snapshot[\"created_at\"])}" }
                         td { "{size(snapshot[\"size_bytes\"].as_u64().unwrap_or(0))}" }
                         td { class: "vm-row-chevron",
-                            button { class: "icon-button", title: "Toggle snapshot details", "aria-label": format!("Toggle {} details", text(&snapshot, "alias")),
-                                "aria-expanded": (text(&snapshot, "id") == selected).to_string(),
-                                onclick: { let target = if text(&snapshot, "id") == selected { String::new() } else { text(&snapshot, "id") }; move |event| { event.stop_propagation(); navigate(&target); } },
-                                Icon { name: "chevron-right", size: 16 }
+                            RowDisclosure { open: text(&snapshot, "id") == selected,
+                                label: format!("Toggle {} details", text(&snapshot, "alias")),
+                                onclick: { let target = if text(&snapshot, "id") == selected { String::new() } else { text(&snapshot, "id") }; move |_| navigate(&target) },
                             }
                         }
                     }
                 }
             }
         }
+        Pager { pagination, total: count, resource_total, label: "Snapshot pages" }
     }
 }

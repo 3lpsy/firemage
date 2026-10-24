@@ -1,0 +1,25 @@
+.asset-page{display:flex;flex-direction:column;min-width:0}
+.asset-page.fill{height:calc(100vh - 125px);min-height:420px}
+.asset-title{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 20px;margin-bottom:10px}
+.asset-title>div:first-child{display:flex;align-items:center;gap:12px;min-width:0}
+.asset-title h1{margin:0;font-size:24px;letter-spacing:-.6px;overflow-wrap:anywhere}
+.asset-title .actions button,.asset-title .actions .button{min-height:32px;padding:6px 11px}
+.back-link{display:inline-flex;align-items:center;gap:3px;font-size:12px;color:var(--muted);text-decoration:none}
+.back-link:hover{color:var(--text)}
+.asset-title .sep{width:1px;height:20px;background:var(--line)}
+.asset-page .vm-meta .mono{color:var(--text)}
+.asset-dirty{margin-left:auto;color:var(--yellow)}
+.asset-over{color:var(--red)}
+.asset-conflict{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;white-space:normal;margin:0 0 10px;padding:8px 10px 8px 14px}
+.asset-conflict .mono{color:#ffd9de;font-size:11px}
+.asset-conflict .actions{margin-left:auto}
+.asset-conflict button{min-height:28px;padding:4px 10px}
+.asset-not-text{display:flex;align-items:center;gap:16px;padding:22px 20px;border:1px solid var(--line);border-radius:7px;background:#0c0a11}
+.asset-not-text .empty-mark{margin:0}
+.asset-not-text strong{font-size:14px;font-weight:600}
+.asset-not-text p{margin:4px 0 0}
+.asset-usage{margin-top:10px}
+.asset-usage>summary{cursor:pointer;color:var(--purple);font-size:12px}
+.asset-usage>summary span{color:var(--muted);margin-left:10px}
+.asset-usage-table th,.asset-usage-table td{padding:7px 4px;white-space:nowrap}
+.asset-usage-table td.mono{font-size:11px}

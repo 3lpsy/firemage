@@ -1,16 +1,75 @@
+#[path = "refresh/process_state.rs"]
+mod process_state;
+#[path = "refresh/shutdown.rs"]
+mod shutdown;
 use crate::Runtime;
 use firemage_wire::VmSpec;
 
 impl Runtime {
     pub async fn refresh(
         &self,
-        mut row: firemage_orm::vms::Model,
+        row: firemage_orm::vms::Model,
     ) -> anyhow::Result<firemage_orm::vms::Model> {
-        if row.state == "failed"
-            || (row.state == "defined" && !std::path::Path::new(&row.socket).exists())
-        {
-            return Ok(row);
+        self.refresh_inner(row, true, false).await
+    }
+
+    /// Periodic observation may reuse admission of the unchanged live process; actions cannot.
+    pub async fn refresh_observed(
+        &self,
+        row: firemage_orm::vms::Model,
+    ) -> anyhow::Result<firemage_orm::vms::Model> {
+        self.refresh_inner(row, true, true).await
+    }
+
+    pub(crate) async fn refresh_for_edit(
+        &self,
+        row: firemage_orm::vms::Model,
+    ) -> anyhow::Result<firemage_orm::vms::Model> {
+        self.refresh_inner(row, false, false).await
+    }
+
+    /// True when `row` has no VMM; callers refresh it first and hold the VM lock.
+    pub(crate) async fn is_vm_stopped(&self, row: &firemage_orm::vms::Model) -> bool {
+        matches!(row.state.as_str(), "defined" | "stopped" | "failed")
+            && !self.children.lock().await.contains_key(&row.id)
+    }
+
+    async fn refresh_inner(
+        &self,
+        mut row: firemage_orm::vms::Model,
+        recover_mounts: bool,
+        periodic: bool,
+    ) -> anyhow::Result<firemage_orm::vms::Model> {
+        if row.state == "stopping" {
+            return self.recover_stopping(row).await;
         }
+        if row.state == "starting" || self.is_start_pending(&row).await? {
+            return self.record_interrupted_start(row).await;
+        }
+        if matches!(row.state.as_str(), "failed" | "defined" | "stopped")
+            && self.ensure_stopped_process(&row).await.is_ok()
+        {
+            self.forget_network_receipt(&row.id).await;
+            if row.state == "defined" {
+                return Ok(row);
+            }
+            if row.state == "failed" {
+                let spec: VmSpec = serde_json::from_str(&row.spec)?;
+                if spec.network.is_some()
+                    && let Err(error) = self.teardown_network(&row.id).await
+                {
+                    let message = format!(
+                        "{}; network cleanup incomplete: {error:#}",
+                        row.error.as_deref().unwrap_or("VM failed")
+                    );
+                    return self.set_state(row, "failed", Some(message), None).await;
+                }
+                return Ok(row);
+            }
+            return self.record_stopped(row).await;
+        }
+        // Rotation runs before the state check so a VMM that just exited leaves a capped log.
+        self.rotate_serial_log(&row).await;
         let state = match firemage_firecracker::Firecracker::new(std::path::Path::new(&row.socket))?
             .state()
             .await
@@ -23,15 +82,24 @@ impl Runtime {
                     if self.is_process_stopped(&row).await? {
                         return self.record_stopped(row).await;
                     }
-                    let _ = firemage_network::suspend(&row.id).await;
+                    tracing::error!(vm = %row.id, error = %format_args!("{error:#}"), "vm isolation check failed");
+                    self.services_vm_stopped(&row.id).await;
+                    if let Err(error) =
+                        firemage_network::suspend(&self.network_routing()?, &row.id).await
+                    {
+                        tracing::warn!(vm = %row.id, error = %format_args!("{error:#}"), "network suspend failed");
+                    }
                     let pid = row.pid;
-                    return self.set_state(row, "unknown", Some(format!("VM isolation verification failed: {error}; stop and restart after correcting host configuration")), pid).await;
+                    let row = self.set_state(row, "unknown", Some(format!("VM isolation verification failed: {error}; stop and restart after correcting host configuration")), pid).await?;
+                    let _ = self.services_vm_started(&row).await;
+                    return Ok(row);
                 }
                 if row.pid.is_none()
                     && spec.socket.is_none()
                     && let Ok((pid, start)) = crate::process::from_socket(&row.socket).await
                 {
                     firemage_queries::set_process(&self.db, &row.id, pid, start.clone()).await?;
+                    tracing::info!(vm = %row.id, pid, "vmm adopted");
                     row.pid = Some(pid);
                     row.process_start = Some(start);
                 }
@@ -43,10 +111,7 @@ impl Runtime {
                 }
             }
             Err(_) => {
-                if self.is_process_stopped(&row).await?
-                    || row.state == "stopped"
-                    || (row.state == "starting" && self.is_process_unrecorded(&row).await?)
-                {
+                if self.is_process_stopped(&row).await? {
                     "stopped"
                 } else {
                     "unknown"
@@ -56,70 +121,86 @@ impl Runtime {
         if state == "stopped" {
             return self.record_stopped(row).await;
         }
-        let pid = row.pid;
-        let error = if row.state == state {
-            row.error.clone()
-        } else {
-            None
-        };
-        self.set_state(row, state, error, pid).await
-    }
-
-    async fn is_process_stopped(&self, row: &firemage_orm::vms::Model) -> anyhow::Result<bool> {
-        let mut children = self.children.lock().await;
-        if let Some(child) = children.get_mut(&row.id) {
-            if child.try_wait()?.is_some() {
-                children.remove(&row.id);
-                return Ok(true);
+        if matches!(state, "running" | "paused" | "ready") {
+            let mut observed = row.clone();
+            observed.state = state.into();
+            let admission = if periodic
+                && row.state == state
+                && self.is_network_receipt_current(&observed).await?
+            {
+                Ok(())
+            } else {
+                self.ensure_recovered_network_identity(&observed).await
+            };
+            if let Err(error) = admission {
+                self.quarantine_network(&observed, &error).await?;
+                return firemage_queries::vm(&self.db, &row.owner_id, &row.id).await;
             }
-            return Ok(false);
         }
-        Ok(row
-            .pid
-            .zip(row.process_start.as_deref())
-            .is_some_and(|(pid, start)| !crate::process::is_alive(pid, start)))
-    }
-
-    /// A managed VM with no child and no recorded pid: a start interrupted before the VMM was
-    /// recorded left nothing to observe. Other states keep `unknown`, which Stop resolves.
-    async fn is_process_unrecorded(&self, row: &firemage_orm::vms::Model) -> anyhow::Result<bool> {
-        if row.pid.is_some() || self.children.lock().await.contains_key(&row.id) {
-            return Ok(false);
+        if self.update_journal(&row.id)?.is_some()
+            && let Err(error) = self.recover_live_update(&row).await
+        {
+            let pid = row.pid;
+            return self
+                .set_state(
+                    row,
+                    state,
+                    Some(format!(
+                        "Live update incomplete: {error}. Refresh to retry or Stop the VM."
+                    )),
+                    pid,
+                )
+                .await;
         }
-        let spec: VmSpec = serde_json::from_str(&row.spec)?;
-        Ok(spec.socket.is_none())
-    }
-
-    /// Finalizes a dead VM: `starting` becomes `failed` (the start never completed), every
-    /// other state `stopped`.
-    async fn record_stopped(
-        &self,
-        row: firemage_orm::vms::Model,
-    ) -> anyhow::Result<firemage_orm::vms::Model> {
-        let interrupted = row.state == "starting";
-        let mut error = if row.state == "stopped" {
-            row.error.clone()
-        } else if interrupted {
-            Some("start did not complete: the VMM process is gone".into())
-        } else {
-            None
-        };
-        if row.state != "stopped" {
-            self.unregister_egress(&row.id).await;
+        if state == "running" && recover_mounts {
             let spec: VmSpec = serde_json::from_str(&row.spec)?;
-            if spec.network.is_some() {
-                let _ = self.teardown_network(&row.id).await;
-            }
-            // A guest that exited on its own still owns its cgroup; release it like Stop does.
-            if let Err(cleanup) = self.cleanup_cgroup(&row).await {
-                error = Some(format!("cgroup cleanup failed: {cleanup:#}"));
+            if let Err(error) = self.recover_vm_mounts(&row, &spec).await {
+                let pid = row.pid;
+                return self
+                    .set_state(
+                        row,
+                        "running",
+                        Some(format!("mount synchronization disconnected: {error}")),
+                        pid,
+                    )
+                    .await;
             }
         }
-        let state = if interrupted { "failed" } else { "stopped" };
-        self.set_state(row, state, error, None).await
+        if state == "unknown"
+            && recover_mounts
+            && let Err(error) = self.recover_shutdown_mounts(&row).await
+        {
+            tracing::warn!(vm = %row.id, error = %format_args!("{error:#}"), "shutdown mount recovery unavailable");
+        }
+        let pid = row.pid;
+        let mount_recovered = state == "running"
+            && recover_mounts
+            && row
+                .error
+                .as_deref()
+                .is_some_and(|error| error.starts_with("mount synchronization disconnected:"));
+        let error =
+            if !mount_recovered && (row.state == state || self.is_egress_recovery_pending(&row)) {
+                row.error.clone()
+            } else {
+                None
+            };
+        let changed = row.state != state;
+        if changed && state != "running" {
+            self.services_vm_stopped(&row.id).await;
+        }
+        let row = self.set_state(row, state, error, pid).await?;
+        if changed {
+            let _ = self.services_vm_started(&row).await;
+        }
+        Ok(row)
     }
 }
 
 #[cfg(test)]
-#[path = "refresh_tests.rs"]
+#[path = "tests/refresh_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/interrupted_start_tests.rs"]
+mod interrupted_start_tests;

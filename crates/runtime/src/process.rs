@@ -22,8 +22,11 @@ pub(crate) fn is_alive(pid: i32, expected: &str) -> bool {
 
 // A pidfd pins process identity, so a recycled PID cannot receive the stop signal.
 pub(crate) async fn stop(pid: i32, expected: String) -> anyhow::Result<()> {
-    tokio::task::spawn_blocking(move || {
-        anyhow::ensure!(pid > 1, "invalid process id");
+    crate::spawn_blocking_operation(move || {
+        anyhow::ensure!(
+            pid > 1 && pid != std::process::id() as i32,
+            "refusing invalid or server process id"
+        );
         let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as i32;
         anyhow::ensure!(
             fd >= 0,
@@ -105,3 +108,7 @@ pub(crate) fn is_same_file(
     let right = std::fs::metadata(right)?;
     Ok(left.dev() == right.dev() && left.ino() == right.ino())
 }
+
+#[cfg(test)]
+#[path = "tests/process_tests.rs"]
+mod tests;

@@ -2,8 +2,10 @@ use super::Registry;
 use anyhow::{Context, ensure};
 use oci_spec::image::Descriptor;
 use sha2::{Digest, Sha256};
-use std::path::Path;
 use tokio::io::AsyncWriteExt;
+
+/// Bound on manifests, indexes and configs, whether fetched or read from the cache.
+pub(crate) const MAX_DOCUMENT: u64 = 4 * 1024 * 1024;
 
 pub(crate) fn ensure_digest(digest: &str) -> anyhow::Result<()> {
     ensure!(
@@ -50,35 +52,44 @@ pub(super) fn verify(bytes: &[u8], digest: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What a digest names: manifests never follow redirects, blobs may go to a CDN.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Manifest,
+    Blob,
+}
+
 impl Registry {
-    pub(crate) async fn blob_bytes(
+    /// A verified document of at most 4 MiB, exactly `size` bytes when the descriptor gives one.
+    pub(super) async fn fetch(
         &mut self,
-        descriptor: &Descriptor,
-        max: u64,
+        kind: Kind,
+        digest: &str,
+        size: Option<u64>,
     ) -> anyhow::Result<Vec<u8>> {
-        ensure!(descriptor.size() <= max, "OCI blob exceeds its size limit");
-        let digest = descriptor.digest().to_string();
-        let response = self.get(self.url("blobs", &digest)?, true).await?;
-        let bytes = read_bounded(response, descriptor.size()).await?;
+        let max = size.unwrap_or(MAX_DOCUMENT);
+        ensure!(max <= MAX_DOCUMENT, "OCI document exceeds 4 MiB");
+        let (path, redirects) = match kind {
+            Kind::Manifest => ("manifests", false),
+            Kind::Blob => ("blobs", true),
+        };
+        let response = self.get(self.url(path, digest)?, redirects).await?;
+        let bytes = read_bounded(response, max).await?;
         ensure!(
-            bytes.len() as u64 == descriptor.size(),
-            "OCI blob size mismatch"
+            size.is_none_or(|size| bytes.len() as u64 == size),
+            "OCI content size mismatch"
         );
-        verify(&bytes, &digest)?;
+        verify(&bytes, digest)?;
         Ok(bytes)
     }
 
-    pub(crate) async fn blob_file(
+    /// Streams a blob into `file`, checking the declared size per chunk and the digest at the end.
+    pub(super) async fn blob_into(
         &mut self,
         descriptor: &Descriptor,
-        path: &Path,
-        remaining: &mut u64,
+        file: &std::fs::File,
     ) -> anyhow::Result<()> {
         let expected = descriptor.size();
-        ensure!(
-            expected <= *remaining,
-            "OCI download exceeds its size limit"
-        );
         let digest = descriptor.digest().to_string();
         let mut response = self.get(self.url("blobs", &digest)?, true).await?;
         ensure!(
@@ -87,12 +98,7 @@ impl Registry {
                 .is_none_or(|size| size == expected),
             "OCI blob size mismatch"
         );
-        let mut file = tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)
-            .await?;
+        let mut file = tokio::fs::File::from_std(file.try_clone()?);
         let mut hasher = Sha256::new();
         let mut size = 0u64;
         while let Some(chunk) = response
@@ -113,7 +119,6 @@ impl Registry {
             "OCI blob digest mismatch"
         );
         file.flush().await?;
-        *remaining -= size;
         Ok(())
     }
 }

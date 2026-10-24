@@ -33,7 +33,7 @@ profile="${1:?missing profile}"
 recipe="${2:?missing recipe}"
 shift 2
 [[ "$profile" == dev || "$profile" == release ]] || { echo 'Profile must be dev or release.' >&2; exit 1; }
-case "$recipe" in cargo|build|release|build-dev|build-dev-release|ui-build|ui-check|test-webui|test-e2e|test-infra-command|check|test|test-crates|test-doc|test-cli|fmt|fmt-check|lint|verify|run) ;; *) echo "Unknown recipe: $recipe" >&2; exit 1 ;; esac
+case "$recipe" in cargo|build|release|infra-runner-build|ui-build|ui-check|test-webui|test-e2e|test-infra-command|check|test|test-crates|test-doc|test-cli|fmt|fmt-check|lint|verify|run) ;; *) echo "Unknown recipe: $recipe" >&2; exit 1 ;; esac
 [[ -f .env ]] || { echo 'Missing .env; copy .env.example first.' >&2; exit 1; }
 ensure_toolchain
 image="$toolchain"

@@ -6,40 +6,59 @@ Firemage runs [Firecracker](https://firecracker-microvm.github.io/) microVMs fro
 
 ## Features
 
-- **Jobs and persistent VMs**: a job boots a fresh clone of its image on every start and records the exit code; a persistent VM keeps its disk and can be paused and snapshotted.
-- **Egress policy**: guests reach only the hosts, methods and paths a policy allows, through a proxy that injects or signs credentials the guest never holds.
-- **Network monitoring**: every connection gets a verdict and a redacted proxy record, with optional packet capture, per VM or per network.
-- **Secrets, assets and kernels**: an owner catalog of vault secrets, uploaded or downloaded files and kernels that VM documents reference by name.
-- **Jailed by default**: each VM runs under the Firecracker jailer with its own UID, cgroup and TAP device; trusted workloads opt out.
-- **Direct mode**: the same verbs run without a server against a self-contained data directory, so a CI step can boot a VM and exit with its status.
+- Jobs start from fresh disk clones; persistent VMs retain their disks, support
+  root-disk growth, persistent volumes and snapshots.
+- Ordered egress policies filter HTTP requests, SOCKS5 TCP/UDP destinations and
+  fixed tunnels. Each outbound resource selects its own connection and DNS.
+- Host-managed SSH, Git signing and HTTPS credentials keep private keys outside
+  guests. Secrets can be stored locally or read from Vault.
+- Synchronized mounts connect local directories, remote CLI directories and
+  object storage. Service maps publish selected guest ports.
+- Optional hardware grants forward raw USB, selected usbmuxd services or
+  Bluetooth operations to a VM.
+- Credential activity is recorded. Network and hardware recording are
+  configurable; optional network packet captures can contain application data.
+- Jailed VMs use separate host identities, cgroups and network policy. Direct
+  mode uses the same engine without a server.
 
 ## Quickstart
 
-Linux with KVM is required; jailed operation also needs the Firecracker jailer, cgroup v2 and a reserved UID range, see [Jailer](docs/JAILER.md).
+Use a Linux host with KVM. Install matching Firecracker and jailer releases,
+currently tested with 1.17.x, plus the [host prerequisites](docs/JAILER.md).
+Obtain an uncompressed x86_64 guest kernel as described in [Kernels](docs/KERNELS.md).
 
-### Direct Mode Example
-
-Direct mode offers the same engine and VM ergonomics without having to spin up a server:
+Choose an unused UID/GID range before initializing. The range below is an
+example; the data directory must have protected, root-owned ancestors.
 
 ```sh
-# Download firemage from the latest release and put it on PATH, then:
-sudo firemage direct -d ./lab init
-sudo firemage direct -d ./lab kernel import vmlinux-6.1.155 \
-  https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.15/x86_64/vmlinux-6.1.155 \
-  --sha256 <digest> --alias linux
-sudo firemage direct -d ./lab vm create --name hello --kernel linux \
-  --image docker.io/library/alpine:3 --size-mib 512 \
+sudo firemage direct -d /var/lib/firemage-lab \
+  --jailer-uid-base 1000000 --jailer-uid-count 1024 init
+sudo firemage direct -d /var/lib/firemage-lab doctor --strict
+sudo firemage direct -d /var/lib/firemage-lab \
+  kernel upload ./vmlinux --name linux --alias linux
+sudo firemage direct -d /var/lib/firemage-lab vm create \
+  --name hello --kernel linux --image docker.io/library/alpine:3 --size-mib 512 \
   --command '["/bin/sh","-c","echo hello from a microVM"]' --start
 ```
 
-`vm create --start` boots the job in the foreground, echoes its console and exits with the guest's status. `firemage direct -d ./lab dispose` removes everything. For a shared server, `firemage user bootstrap NAME` then `firemage serve` and open the web UI, see [Configuration](docs/CONFIG.md).
+The Job runs in the foreground, echoes its console and returns its exit status.
+`firemage direct -d /var/lib/firemage-lab dispose` removes that deployment.
+For server setup, start with [Configuration](docs/CONFIG.md), bootstrap the first
+administrator, then run `firemage serve`.
 
 ## Documentation
 
 - Running VMs: [VM](docs/VM.md), [Jobs](docs/JOBS.md), [Persistent VMs](docs/VMS.md), [Userdata](docs/USERDATA.md), [Guest agent](docs/GUEST_AGENT.md), [Snapshots](docs/SNAPSHOTS.md)
-- Networking: [Networks](docs/NETWORKS.md), [Egress](docs/EGRESS.md), [Monitoring](docs/MONITORING.md)
-- Catalog: [Assets](docs/ASSETS.md), [Kernels](docs/KERNELS.md)
-- Operating: [CLI](docs/CLI.md), [Direct mode](docs/DIRECT.md), [Manifests](docs/MANIFESTS.md), [Configuration](docs/CONFIG.md), [Jailer](docs/JAILER.md)
+- Networking: [Networks](docs/NETWORKS.md), [Egress](docs/EGRESS.md), [Monitoring](docs/MONITORING.md), [Hardware](docs/HARDWARE.md)
+- Catalog: [Assets](docs/ASSETS.md), [Kernels](docs/KERNELS.md), [Synchronized mounts](docs/MOUNTS.md), [Services](docs/SERVICES.md)
+- Operating: [CLI](docs/CLI.md), [Direct mode](docs/DIRECT.md), [Manifests](docs/MANIFESTS.md), [Configuration](docs/CONFIG.md), [Jailer](docs/JAILER.md), [Managed credentials](docs/CREDENTIALS.md)
+
+## Web UI
+
+The server includes the web UI. On narrow screens, wide tables scroll within
+their own area. Paginated tables remember the selected page size. Row chevrons
+open details below the row; information icons explain settings and when changes
+take effect. VM tabs retain their selected subtab.
 
 ## Building
 

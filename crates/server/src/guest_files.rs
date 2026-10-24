@@ -59,7 +59,8 @@ pub async fn download(
     let owner = crate::resources::owned_vm(&app, &identity, &id)
         .await?
         .owner_id;
-    let disposition = disposition(&query.filename, query.inode)?;
+    let disposition =
+        crate::disposition::attachment(&query.filename, &format!("inode-{}", query.inode))?;
     let (file, size) = app
         .runtime
         .guest_download(
@@ -80,44 +81,4 @@ pub async fn download(
         Body::from_stream(tokio_util::io::ReaderStream::new(file)),
     )
         .into_response())
-}
-
-fn disposition(name: &str, inode: u32) -> anyhow::Result<String> {
-    anyhow::ensure!(name.len() <= 1024, "download filename is too long");
-    let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let name = if name.is_empty() || name == "." || name == ".." {
-        format!("inode-{inode}")
-    } else {
-        name.into()
-    };
-    let encoded = name
-        .bytes()
-        .map(|byte| {
-            if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
-                (byte as char).to_string()
-            } else {
-                format!("%{byte:02X}")
-            }
-        })
-        .collect::<String>();
-    Ok(format!(
-        "attachment; filename=\"inode-{inode}\"; filename*=UTF-8''{encoded}"
-    ))
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn filenames_cannot_inject_headers_or_paths() {
-        let value = super::disposition("../résult\r\n\".bin", 12).unwrap();
-        assert_eq!(
-            value,
-            "attachment; filename=\"inode-12\"; filename*=UTF-8''r%C3%A9sult%0D%0A%22.bin"
-        );
-        assert_eq!(
-            super::disposition("..", 2).unwrap(),
-            "attachment; filename=\"inode-2\"; filename*=UTF-8''inode-2"
-        );
-        assert!(super::disposition(&"a".repeat(1025), 2).is_err());
-    }
 }

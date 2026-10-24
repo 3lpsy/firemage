@@ -42,7 +42,10 @@ impl Runtime {
     }
     pub async fn create_network(&self, owner: &str, spec: NetworkSpec) -> anyhow::Result<Network> {
         spec.validate()?;
+        firemage_wire::ensure_alias("network name", &spec.name)?;
+        firemage_network::ensure_host_targets(&spec).await?;
         let _guard = self.lock("networks").await;
+        self.ensure_gateway_unassigned(&spec).await?;
         let row = firemage_queries::insert_network(
             &self.db,
             owner,
@@ -52,24 +55,17 @@ impl Runtime {
         .await?;
         Ok(Network { id: row.id, spec })
     }
-    /// Replaces a definition; anything but a rename requires that no VM references it.
+    /// Replaces access policy live; topology changes still require an unused network.
     pub async fn update_network(
         &self,
         owner: &str,
         name: &str,
         spec: NetworkSpec,
     ) -> anyhow::Result<Network> {
-        spec.validate()?;
-        let _guard = self.lock("networks").await;
-        let row = firemage_queries::network(&self.db, owner, name).await?;
-        let mut previous: NetworkSpec = serde_json::from_str(&row.spec)?;
-        previous.name.clone_from(&spec.name);
-        if serde_json::to_value(&previous)? != serde_json::to_value(&spec)? {
-            self.ensure_network_unused(owner, &row.id).await?;
-        }
-        let id = row.id.clone();
-        firemage_queries::update_network(&self.db, row, serde_json::to_string(&spec)?).await?;
-        Ok(Network { id, spec })
+        let runtime = self.clone();
+        let (owner, name) = (owner.to_owned(), name.to_owned());
+        crate::spawn_operation(async move { runtime.replace_network(&owner, &name, spec).await })
+            .await?
     }
     pub async fn delete_network(&self, owner: &str, name: &str) -> anyhow::Result<()> {
         let _guard = self.lock("networks").await;
@@ -77,7 +73,7 @@ impl Runtime {
         self.ensure_network_unused(owner, &row.id).await?;
         firemage_queries::delete_network(&self.db, owner, &row.id).await
     }
-    async fn ensure_network_unused(&self, owner: &str, id: &str) -> anyhow::Result<()> {
+    pub(super) async fn ensure_network_unused(&self, owner: &str, id: &str) -> anyhow::Result<()> {
         for vm in firemage_queries::vms(&self.db, Some(owner)).await? {
             let spec: VmSpec = serde_json::from_str(&vm.spec)?;
             anyhow::ensure!(

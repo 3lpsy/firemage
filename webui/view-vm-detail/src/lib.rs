@@ -1,4 +1,6 @@
 //! Selected VM lifecycle controls and operational views.
+mod action_state;
+mod actions;
 mod actions_help;
 mod advanced;
 mod attachments;
@@ -7,10 +9,13 @@ mod dialogs;
 mod duplicate;
 mod header;
 mod lifecycle;
+mod root_disk;
+mod run_picker;
 mod tabs;
+mod update_progress;
 use dioxus::prelude::*;
 use firemage_webui_component_controls::*;
-use firemage_webui_provider_api::{encode, get, request, text};
+use firemage_webui_provider_api::{encode, get, text};
 use firemage_webui_provider_auth::use_auth;
 use firemage_webui_routes::{VmTab, navigate_vm_tab, vm_tab_path};
 use serde_json::{Value, json};
@@ -67,8 +72,6 @@ pub fn VmDetail(
         EventHandler::new(move |_: ()| firemage_webui_routes::navigate_vm_editor(Some(&edit_id)));
     let mut confirm = use_signal(String::new);
     let delete_snapshots = use_signal(|| false);
-    let mut error = use_signal(String::new);
-    let mut busy = use_signal(|| false);
     // Job runs: the latest one drives the header, the scoped one binds run-aware tabs.
     let mut runs_refresh = use_signal(|| 0u32);
     let runs = use_resource({
@@ -91,14 +94,29 @@ pub fn VmDetail(
         }
         loop {
             gloo_timers::future::TimeoutFuture::new(5000).await;
-            runs_refresh += 1;
+            if !runs.pending() {
+                runs_refresh += 1;
+            }
         }
     });
-    let runs_loaded = runs.read().is_some();
-    let run_rows: Vec<Value> = runs
+    let mut cached_runs = use_signal(|| None::<Value>);
+    use_effect(move || {
+        if let Some(Ok(value)) = runs.read().as_ref() {
+            cached_runs.set(Some(value.clone()));
+        }
+    });
+    // VmDetail is keyed by VM in both callers; failed reads retain that VM's run identities.
+    let loaded_runs = runs
         .read()
         .as_ref()
         .and_then(|r| r.as_ref().ok())
+        .cloned()
+        .or_else(|| cached_runs.read().clone());
+    let runs_loaded = loaded_runs.is_some();
+    let runs_ok = !is_job || runs.read().as_ref().is_some_and(Result::is_ok);
+    let runs_error = runs.read().as_ref().and_then(|r| r.as_ref().err()).cloned();
+    let run_rows: Vec<Value> = loaded_runs
+        .as_ref()
         .and_then(|v| v["runs"].as_array())
         .cloned()
         .unwrap_or_default();
@@ -112,62 +130,20 @@ pub fn VmDetail(
         scoped.is_some() && scoped.as_ref().map(|r| &r["id"]) != latest.as_ref().map(|r| &r["id"]);
     let run_missing =
         run.is_some() && runs.read().as_ref().is_some_and(|r| r.is_ok()) && scoped.is_none();
-    let action_id = id.clone();
-    let action_run = run.clone();
-    let mut action = move |name: String| {
-        let id = action_id.clone();
-        let run = action_run.clone();
-        busy.set(true);
-        error.set(String::new());
-        spawn(async move {
-            let result = match name.as_str() {
-                "delete" => {
-                    request(
-                        "DELETE",
-                        &format!("/v1/vms/{id}?delete_snapshots={}", delete_snapshots()),
-                        None,
-                        &auth.csrf(),
-                    )
-                    .await
-                }
-                "delete-run" => {
-                    request(
-                        "POST",
-                        &format!("/v1/vms/{}/runs/delete", encode(&id)),
-                        Some(json!({"ids":[run]})),
-                        &auth.csrf(),
-                    )
-                    .await
-                }
-                _ => {
-                    request(
-                        "POST",
-                        &format!("/v1/vms/{id}/actions"),
-                        Some(json!({ "action" : name })),
-                        &auth.csrf(),
-                    )
-                    .await
-                }
-            };
-            match result {
-                Ok(_) => {
-                    onchanged.call(());
-                    runs_refresh += 1;
-                    if name == "delete" {
-                        onclose.call(());
-                    }
-                    if name == "delete-run" {
-                        navigate_vm_tab(&id, active_tab, None);
-                    }
-                }
-                Err(e) => {
-                    error.set(e);
-                    onchanged.call(());
-                }
-            }
-            busy.set(false);
-        });
-    };
+    let actions = actions::use_vm_actions(actions::ActionContext {
+        id: id.clone(),
+        run: run.clone(),
+        tab: active_tab,
+        delete_snapshots,
+        runs_refresh,
+        onchanged,
+        onclose,
+    });
+    let (busy, error, action) = (actions.busy, actions.message, actions.submit);
+    // Jobs pick the run their Serial and Network tabs read; the side panel follows the latest.
+    let tools = (full_page && is_job && !run_rows.is_empty()).then(|| {
+        rsx! { run_picker::RunPicker { id: id.clone(), tab: active_tab, runs: run_rows.clone(), run: run.clone() } }
+    });
     let run_actions = if auth.is_admin() && run_page {
         let deletable = matches!(
             scoped.as_ref().and_then(|r| r["state"].as_str()),
@@ -175,29 +151,37 @@ pub fn VmDetail(
         );
         rsx! {
             a { class: "button", href: format!("#{}", vm_tab_path(&id, active_tab, None)), "Back to latest run" }
-            button { class: "danger subtle", disabled: busy() || !deletable, onclick: move |_| confirm.set("delete-run".into()), "Delete run" }
+            button { class: "danger subtle", disabled: busy() || !deletable || !runs_ok, onclick: move |_| confirm.set("delete-run".into()), "Delete run" }
         }
     } else {
         rsx! {}
     };
     rsx! {
         aside { id: "vm-detail", class: if full_page { "vm-detail vm-full-page" } else { "vm-detail" },
-            header::Header { vm: vm.clone(), full_page, active_tab, run: scoped.clone(), latest: latest.clone(), network_name: network_name.clone(), actions: run_actions, onclose }
-            Notice { message: error() }
+            header::Header { vm: vm.clone(), full_page, active_tab, run: scoped.clone(), latest: latest.clone(), runs_loaded, network_name: network_name.clone(), actions: run_actions, onclose }
+            Notice { message: error.clone() }
+            if let Some(message) = runs_error { Notice { message } }
+            if !run_page && runs_ok { update_progress::UpdateProgress { vm: vm.clone(), onchanged } }
             if run_missing { Notice { message: "This run no longer exists. Showing the latest run." } }
             if let Some(persisted) = vm["error"].as_str() {
-                if !error().starts_with(persisted) { Notice { message: persisted.to_owned() } }
+                if !error.starts_with(persisted) { Notice { message: persisted.to_owned() } }
             }
-            if auth.is_admin() && !run_page {
+            if auth.is_admin() && !run_page && runs_ok {
                 lifecycle::LifecycleBar { vm: vm.clone(), networks: networks.read().as_ref().and_then(|value| value.as_ref().ok()).cloned().unwrap_or_default(),
-                    busy, confirm, delete_snapshots, duplicating, overriding,
-                    onaction: { let mut action = action.clone(); move |name: String| action(name) }, onedit: edit }
+                    busy, interruptible: actions.interruptible, confirm, delete_snapshots, duplicating, overriding,
+                    onaction: action, onedit: edit }
             }
-            content::TabRows { active: active_tab, is_job, onselect: {
+            content::TabRows { active: active_tab, is_job,
+                preferences: VmPreferences::new(&text(&auth.session.read()["user"], "id"), &id),
+                onselect: {
                 let id = id.clone(); let run = run.clone();
                 move |selected| if full_page { navigate_vm_tab(&id, selected, run.as_deref()); } else { tab.set(selected); }
             } }
-            content::TabContent { vm: vm.clone(), tab: active_tab, network_name: network_name.clone(), is_job, run: scoped.clone().or(latest.clone()), runs_loaded, onchanged, onedit: edit }
+            if !is_job || runs_loaded {
+                content::TabContent { vm: vm.clone(), tab: active_tab, network_name: network_name.clone(), is_job, run: scoped.clone().or(latest.clone()), historical: run_page || !runs_ok, runs_loaded, tools, onchanged, onedit: edit }
+            } else if runs.read().is_none() {
+                p { role: "status", class: "muted", "Loading runs…" }
+            }
             if duplicating() {
                 duplicate::DuplicateVm { vm: vm.clone(), onclose: move |_| duplicating.set(false), onsaved: move |new_id: String| {
                     duplicating.set(false); onchanged.call(());
@@ -206,9 +190,10 @@ pub fn VmDetail(
             }
             if overriding() {
                 firemage_webui_view_run_start::StartWithOverrides { vm: vm.clone(), onclose: move |_| overriding.set(false),
-                    onstarted: move |_| { overriding.set(false); onchanged.call(()); runs_refresh += 1; } }
+                    onstarted: move |_| { overriding.set(false); onchanged.call(()); runs_refresh += 1; },
+                    onstopped: move |_| { overriding.set(false); onchanged.call(()); runs_refresh += 1; } }
             }
-            dialogs::Confirmations { confirm, delete_snapshots, onaction: move |name: String| action(name) }
+            dialogs::Confirmations { confirm, delete_snapshots, onaction: action }
         }
     }
 }

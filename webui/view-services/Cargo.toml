@@ -1,0 +1,22 @@
+[package]
+name = "firemage-webui-view-services"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dioxus.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid = { workspace = true, features = ["js"] }
+gloo-timers.workspace = true
+js-sys = "0.3"
+firemage-svcmap = { path = "../../crates/svcmap" }
+firemage-wire = { path = "../../crates/wire" }
+firemage-webui-provider-api = { path = "../provider-api" }
+firemage-webui-provider-auth = { path = "../provider-auth" }
+firemage-webui-component-controls = { path = "../component-controls" }
+firemage-webui-component-layout = { path = "../component-layout" }
+
+[dev-dependencies]
+toml.workspace = true

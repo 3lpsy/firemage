@@ -1,5 +1,5 @@
 use super::validation;
-use firemage_orm::{egress_policies, vm_egress_policies, vms};
+use firemage_orm::{egress_policies, egress_policy_proxies, vm_egress_policies, vms};
 use sea_orm::{ConnectionTrait, QueryOrder, Set, TransactionTrait, prelude::*};
 
 pub async fn policy_vms(
@@ -27,13 +27,34 @@ pub async fn proxy_policies(
     id: &str,
 ) -> anyhow::Result<Vec<egress_policies::Model>> {
     super::upstream_proxy(db, owner, id).await?;
+    let bindings = egress_policy_proxies::Entity::find()
+        .filter(egress_policy_proxies::Column::OwnerId.eq(owner))
+        .filter(egress_policy_proxies::Column::ProxyId.eq(id))
+        .all(db)
+        .await?;
     Ok(egress_policies::Entity::find()
         .filter(egress_policies::Column::OwnerId.eq(owner))
-        .filter(egress_policies::Column::UpstreamProxyId.eq(id))
+        .filter(egress_policies::Column::Id.is_in(bindings.into_iter().map(|row| row.policy_id)))
         .order_by_asc(egress_policies::Column::Alias)
         .all(db)
         .await?)
 }
+pub async fn proxy_server_trusts(
+    db: &impl ConnectionTrait,
+    owner: &str,
+    id: &str,
+) -> anyhow::Result<Vec<firemage_wire::ServerTrust>> {
+    super::upstream_proxy(db, owner, id).await?;
+    let mut references = Vec::new();
+    for row in crate::server_trusts(db, owner).await? {
+        let trust: firemage_wire::ServerTrust = serde_json::from_str(&row.spec)?;
+        if trust.configuration.proxy_id() == Some(id) {
+            references.push(trust);
+        }
+    }
+    Ok(references)
+}
+
 pub async fn proxy_vms(
     db: &impl ConnectionTrait,
     owner: &str,
@@ -60,30 +81,36 @@ pub(crate) async fn bind_vm_egress(
     row: &vms::Model,
 ) -> anyhow::Result<()> {
     validation::ids(&row.owner_id, &row.id)?;
+    super::ensure_vm_resource_proxies(db, row).await?;
     let spec: serde_json::Value = serde_json::from_str(&row.spec)?;
-    let policy = spec.get("egress_policy").filter(|v| !v.is_null());
-    let policy = policy
-        .map(|value| {
-            value
-                .as_str()
-                .ok_or_else(|| anyhow::anyhow!("egress policy must be a UUID"))
-        })
-        .transpose()?;
-    if let Some(id) = policy {
-        anyhow::ensure!(
-            spec.get("egress").is_none_or(serde_json::Value::is_null),
-            "choose a catalog policy or inline egress, not both"
-        );
+    anyhow::ensure!(
+        !(spec.get("egress_policy").is_some() && spec.get("egress_policies").is_some()),
+        "choose egress_policies or legacy egress_policy, not both"
+    );
+    let policies: firemage_wire::PolicyAttachments = serde_json::from_value(
+        spec.get("egress_policies")
+            .or_else(|| spec.get("egress_policy"))
+            .cloned()
+            .unwrap_or(serde_json::Value::Null),
+    )?;
+    policies.ensure_valid(firemage_wire::ensure_asset_id)?;
+    anyhow::ensure!(
+        policies.is_empty() || spec.get("egress").is_none_or(serde_json::Value::is_null),
+        "choose catalog policies or inline egress, not both"
+    );
+    for id in policies.iter() {
         super::egress_policy(db, &row.owner_id, id).await?;
     }
-    vm_egress_policies::Entity::delete_by_id(&row.id)
+    vm_egress_policies::Entity::delete_many()
+        .filter(vm_egress_policies::Column::VmId.eq(&row.id))
         .exec(db)
         .await?;
-    if let Some(policy) = policy {
+    for (position, policy) in policies.iter().enumerate() {
         vm_egress_policies::ActiveModel {
             vm_id: Set(row.id.clone()),
             owner_id: Set(row.owner_id.clone()),
-            policy_id: Set(policy.into()),
+            policy_id: Set(policy.clone()),
+            position: Set(i32::try_from(position)?),
         }
         .insert(db)
         .await?;
@@ -111,7 +138,14 @@ pub async fn set_vm_egress_policy(
         .ok_or(crate::NotFound("VM"))?;
     let mut spec: serde_json::Value = serde_json::from_str(&row.spec)?;
     anyhow::ensure!(spec.is_object(), "invalid VM specification");
-    spec["egress_policy"] = serde_json::to_value(policy_id)?;
+    anyhow::ensure!(
+        spec["egress_policies"]
+            .as_array()
+            .is_none_or(|ids| ids.len() <= 1),
+        "legacy assignment cannot replace multiple egress policies"
+    );
+    spec.as_object_mut().unwrap().remove("egress_policy");
+    spec["egress_policies"] = serde_json::to_value(policy_id.into_iter().collect::<Vec<_>>())?;
     spec["egress_http_port"] = http_port.into();
     spec["egress"] = serde_json::Value::Null;
     let mut active: vms::ActiveModel = row.into();
@@ -120,4 +154,28 @@ pub async fn set_vm_egress_policy(
     bind_vm_egress(&tx, &row).await?;
     tx.commit().await?;
     Ok(row)
+}
+
+/// Replace the deduplicated references inside the same transaction as policy JSON.
+pub(crate) async fn replace_policy_proxies(
+    db: &impl ConnectionTrait,
+    row: &egress_policies::Model,
+) -> anyhow::Result<()> {
+    let policy: firemage_wire::EgressPolicy = serde_json::from_str(&row.spec)?;
+    egress_policy_proxies::Entity::delete_many()
+        .filter(egress_policy_proxies::Column::PolicyId.eq(&row.id))
+        .filter(egress_policy_proxies::Column::OwnerId.eq(&row.owner_id))
+        .exec(db)
+        .await?;
+    for id in policy.proxy_references() {
+        super::upstream_proxy(db, &row.owner_id, id).await?;
+        egress_policy_proxies::ActiveModel {
+            policy_id: Set(row.id.clone()),
+            owner_id: Set(row.owner_id.clone()),
+            proxy_id: Set(id.into()),
+        }
+        .insert(db)
+        .await?;
+    }
+    Ok(())
 }

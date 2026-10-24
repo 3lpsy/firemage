@@ -100,6 +100,10 @@ async fn token_exchange_limits_scope_and_uses_the_trusted_realm() {
         },
         ca_pem: Some(format!("{}{}", server.pem, token_server.pem)),
         token_realm: None,
+        http_client: None,
+        routed_client: None,
+        public_only: None,
+        cache: None,
     };
     let image = server.image(&digest(b"ok"));
     let mut registry = super::super::Registry::new(&image, &options).unwrap();
@@ -179,4 +183,20 @@ async fn authentication_error_bodies_never_escape() {
         .to_string();
     assert!(error.contains("403"));
     assert!(!error.contains("sensitive"));
+}
+
+#[test]
+fn docker_hub_matches_every_hostname_its_references_resolve_to() {
+    use crate::registry::auth::is_docker_hub;
+    for image in [
+        "alpine:3",
+        "docker.io/library/alpine:3",
+        "index.docker.io/x/y",
+    ] {
+        let reference: oci_spec::distribution::Reference = image.parse().unwrap();
+        assert!(is_docker_hub(reference.resolve_registry()), "{image}");
+    }
+    assert!(is_docker_hub("registry-1.docker.io"));
+    assert!(!is_docker_hub("ghcr.io"));
+    assert!(!is_docker_hub("docker.io.example.com"));
 }

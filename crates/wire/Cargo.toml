@@ -5,9 +5,20 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+firemage-request-signing = { path = "../request-signing", default-features = false }
+firemage-outbound-types = { path = "../outbound-types" }
+firemage-managed-identity-types = { path = "../managed-identity-types" }
+firemage-hardware-types = { path = "../hardware-types" }
+firemage-network-types = { path = "../network-types" }
+firemage-svcmap = { path = "../svcmap" }
+firemage-credentials-types = { path = "../credentials-types" }
+firemage-mount-types = { path = "../mount-types" }
+firemage-guest-protocol = { path = "../guest-protocol" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 ipnet.workspace = true
 url.workspace = true
 firemage-egress-policy = { path = "../egress-policy" }
+firemage-redact = { path = "../redact" }

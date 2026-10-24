@@ -152,11 +152,11 @@ async fn catalog_http_enforces_auth_permissions_body_limits_aliases_and_referenc
         "PUT",
         "/v1/kernels/vmlinux",
         admin,
-        json!({"alias":"Linux stable"}).to_string().into_bytes(),
+        json!({"alias":"linux-stable"}).to_string().into_bytes(),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{kernel}");
-    assert_eq!(kernel["alias"], "Linux stable");
+    assert_eq!(kernel["alias"], "linux-stable");
     assert!(
         request(&router, "PUT", upload, admin, b"replace".to_vec())
             .await

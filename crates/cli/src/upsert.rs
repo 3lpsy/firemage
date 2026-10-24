@@ -2,7 +2,7 @@
 use crate::backend::Backend;
 use firemage_wire::{
     CatalogEgressPolicy, CatalogUpstreamProxy, EgressPolicyInput, EgressPolicyUpdate, FileAsset,
-    FileAssetReplace, FileAssetUpload, Network, NetworkSpec, UpstreamProxyInput,
+    FileAssetImport, FileAssetReplace, FileAssetUpload, Network, NetworkSpec, UpstreamProxyInput,
     UpstreamProxyUpdate, Vm,
 };
 
@@ -77,6 +77,16 @@ pub async fn asset(
                 .await
         }
         None => backend.upload_file_asset(input, bytes).await,
+    }
+}
+
+/// An existing alias is replaced from the URL (the server skips the download when the
+/// recorded sha256 already matches), otherwise the asset is imported.
+pub async fn asset_import(backend: &Backend, input: FileAssetImport) -> anyhow::Result<FileAsset> {
+    let existing = backend.file_assets().await?;
+    match existing.iter().find(|a| a.alias == input.alias) {
+        Some(current) => backend.replace_file_asset_import(&current.id, input).await,
+        None => backend.import_file_asset(input).await,
     }
 }
 

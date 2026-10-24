@@ -1,12 +1,14 @@
 //! Reusable asset selection and per-VM destination fields.
 mod form;
 mod picker;
+mod policy;
 mod secret;
 use dioxus::prelude::*;
 use firemage_webui_component_controls::{Icon, Notice};
 use firemage_webui_provider_api::get;
 use firemage_wire::FileAsset;
 pub use form::{AttachmentForm, attachments, from_spec, secret_attachments};
+pub use picker::AssetPicker;
 
 #[component]
 pub fn Attachments(mut value: Signal<Vec<AttachmentForm>>) -> Element {
@@ -33,20 +35,32 @@ pub fn Attachments(mut value: Signal<Vec<AttachmentForm>>) -> Element {
                                 onchange: move |event| {
                                     let mut forms = value.write(); let form = &mut forms[index];
                                     form.secret = if event.value() == "secret" { Some(String::new()) } else { None };
-                                    form.asset_id.clear(); form.mode = if form.secret.is_some() { "0600" } else { "0644" }.into();
+                                    form.asset_id.clear(); form.attachment_id = None; form.refresh = Default::default(); form.install = Default::default(); form.directory_mode = Default::default(); form.mode = if form.secret.is_some() { "0600" } else { "0644" }.into();
                                 },
-                                option { value: "asset", "Asset" }
-                                option { value: "secret", "Secret" }
+                                option { value: "asset", selected: value.read()[index].secret.is_none(), "Asset" }
+                                option { value: "secret", selected: value.read()[index].secret.is_some(), "Secret" }
                             }
                         }
                         if value.read()[index].secret.is_some() { secret::SecretPicker { value, index } }
-                        else { picker::AssetPicker { value, index, rows: rows.read().as_ref().and_then(|r| r.as_ref().ok()).cloned().unwrap_or_default() } }
+                        else { AssetPicker { id: "vm-asset-{index}", selected: value.read()[index].asset_id.clone(), rows: rows.read().as_ref().and_then(|r| r.as_ref().ok()).cloned().unwrap_or_default(), onselect: move |id| {
+                            let is_remote = rows.read().as_ref().and_then(|r| r.as_ref().ok()).is_some_and(|rows| rows.iter().any(|row| row.id == id && row.source_kind != firemage_wire::AssetSourceKind::Uploaded));
+                            let mut forms = value.write(); forms[index].asset_id = id;
+                            if !is_remote { forms[index].refresh = Default::default(); }
+                        } } }
                         div { class: "field",
                             div { class: "destination-field-label",
-                                label { r#for: "asset-destination-{index}", "Destination in VM" }
+                                label { r#for: "asset-destination-{index}",
+                                    if rows.read().as_ref().and_then(|r| r.as_ref().ok()).is_some_and(|rows| rows.iter().any(|row| row.id == value.read()[index].asset_id && row.source_kind == firemage_wire::AssetSourceKind::Git)) { "Destination folder in VM" } else { "Destination in VM" }
+                                }
                                 button { r#type: "button", class: "icon-button danger subtle", title: "Remove asset", "aria-label": "Remove asset {index + 1}", onclick: move |_| { value.write().remove(index); }, Icon { name: "close" } }
                             }
                             input { id: "asset-destination-{index}", required: true, placeholder: "/etc/app/config.json", value: "{value.read()[index].destination}", oninput: move |e| value.write()[index].destination = e.value() }
+                        }
+                    }
+                    if value.read()[index].secret.is_none() {
+                        policy::AttachmentPolicy { value, index,
+                            is_remote: rows.read().as_ref().and_then(|r| r.as_ref().ok()).is_some_and(|rows| rows.iter().any(|row| row.id == value.read()[index].asset_id && row.source_kind != firemage_wire::AssetSourceKind::Uploaded)),
+                            is_git: rows.read().as_ref().and_then(|r| r.as_ref().ok()).is_some_and(|rows| rows.iter().any(|row| row.id == value.read()[index].asset_id && row.source_kind == firemage_wire::AssetSourceKind::Git)),
                         }
                     }
                     details { summary { "File ownership and permissions" }
@@ -60,7 +74,7 @@ pub fn Attachments(mut value: Signal<Vec<AttachmentForm>>) -> Element {
             }
             if value.read().is_empty() { p { class: "small muted", "No files or secrets attached." } }
             button { r#type: "button", onclick: move |_| value.write().push(AttachmentForm::default()), "+ Attach asset" }
-            p { class: "small muted", "Choose an uploaded asset or a named secret and its destination. Secret files default to 0600. Files are installed on boot; custom images must support boot file installation." }
+            p { class: "small muted", "Choose a file, Git checkout or named secret and its destination. Secret files default to 0600. Files are installed on boot; custom images must support boot file installation." }
         }
     }
 }

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the real binary over TLS, including terminal-only login prompts."""
+from progress import case
+import cli_migration
 import contextlib
 import fcntl
 import json
@@ -84,6 +86,7 @@ def interrupted(number, _frame):
     raise SystemExit(128 + number)
 
 
+@case("test-cli.py")
 def main():
     signal.signal(signal.SIGTERM, interrupted)
     if not BINARY.is_file() or not os.access(BINARY, os.X_OK):
@@ -93,6 +96,7 @@ def main():
         directory = Path(temporary)
         env = {k: v for k, v in os.environ.items() if not k.startswith("FIREMAGE_")}
         env["XDG_CONFIG_HOME"] = str(directory / "config")
+        cli_migration.verify(BINARY, directory / "migration", env, prompted)
         cert, key = directory / "cert.pem", directory / "key.pem"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1", "-addext", "basicConstraints=critical,CA:FALSE", "-addext", "keyUsage=critical,digitalSignature,keyEncipherment", "-addext", "extendedKeyUsage=serverAuth", "-keyout", str(key), "-out", str(cert)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         prompted(["user", "bootstrap", "operator", "--data-dir", str(directory / "server")], env, 2)

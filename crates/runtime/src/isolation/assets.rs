@@ -8,9 +8,12 @@ impl Runtime {
         row: &firemage_orm::vms::Model,
         spec: &VmSpec,
     ) -> anyhow::Result<()> {
+        self.refresh_attachment_sources(row, spec).await?;
+        self.settle_rebuild(row, spec).await?;
         self.ensure_isolation_policy(spec)?;
         self.ensure_workload_init(&row.id, spec)?;
         self.ensure_web_terminal_init(&row.id, spec)?;
+        self.ensure_mount_init(&row.id, spec)?;
         let mut resolved = spec.clone();
         let directory = self.directory(&row.id);
         let rootfs_exists = directory.join("rootfs.ext4").exists();
@@ -49,39 +52,55 @@ impl Runtime {
             let name = self.kernel_name(kernel)?;
             let catalog = firemage_kernels::Catalog::open(&self.config.kernel_dir())?;
             let destination = dir.join("kernel");
-            tokio::task::spawn_blocking(move || catalog.copy(&name, &destination)).await??;
+            crate::spawn_blocking_operation(move || catalog.copy(&name, &destination)).await??;
         }
         if !dir.join("rootfs.ext4").exists() {
-            self.materialize_asset(
-                &row.owner_id,
-                spec.rootfs
-                    .as_ref()
-                    .context("rootfs required for prepare/start")?,
-                &dir.join("rootfs.ext4"),
-                spec.workload
-                    .as_ref()
-                    .and_then(|workload| workload.command.as_deref()),
+            Box::pin(
+                self.materialize_asset(
+                    row,
+                    spec.rootfs
+                        .as_ref()
+                        .context("rootfs required for prepare/start")?,
+                    &dir.join("rootfs.ext4"),
+                    spec.workload
+                        .as_ref()
+                        .and_then(|workload| workload.command.as_deref()),
+                ),
             )
             .await?;
             if matches!(spec.rootfs, Some(firemage_wire::Asset::Oci { .. })) {
-                tokio::fs::write(dir.join("oci-init-version"), b"1\n").await?;
+                tokio::fs::write(
+                    dir.join("oci-init-version"),
+                    firemage_assets::OCI_INIT_VERSION,
+                )
+                .await?;
             }
         }
         if let Some(initrd) = &spec.initrd {
-            self.materialize_asset(&row.owner_id, initrd, &dir.join("initrd"), None)
-                .await?;
+            Box::pin(self.materialize_asset(row, initrd, &dir.join("initrd"), None)).await?;
         }
         for drive in &spec.drives {
             let path = dir.join(format!("drive-{}.img", drive.id));
             if !path.exists() {
-                self.materialize_asset(&row.owner_id, &drive.asset, &path, None)
-                    .await?;
+                Box::pin(self.materialize_asset(row, &drive.asset, &path, None)).await?;
             }
         }
-        let files = self.seed_files(&row.owner_id, spec).await?;
+        self.ensure_volumes(&row.id, spec).await?;
+        let gateway_mac = spec
+            .network
+            .as_ref()
+            .map(|_| firemage_network::tap_mac(&row.id))
+            .transpose()?;
+        let hardware = self
+            .hardware_environment(&row.owner_id, &row.id, spec)
+            .await?;
+        let (files, userdata) = self
+            .seed_files_with_network(&row.owner_id, spec, gateway_mac.as_deref(), &hardware)
+            .await?;
+        self.ensure_live_update_active(&row.id)?;
         firemage_assets::seed(
             &files,
-            spec.userdata.as_deref(),
+            userdata.as_deref(),
             &dir,
             self.config.seed_max_bytes(),
         )
@@ -93,6 +112,8 @@ impl Runtime {
             )
             .await?;
         }
+        // The boot already carries these values, so its first sync has nothing to push.
+        self.seed_guest_environment(&row.id, hardware);
         Ok(())
     }
     pub(crate) async fn ensure_prepared_assets(
@@ -107,11 +128,11 @@ impl Runtime {
         if !spec.files.is_empty()
             || !spec.attachments.is_empty()
             || !spec.secret_attachments.is_empty()
-            || spec.userdata.is_some()
+            || spec.is_userdata_configured()
             || !spec.environment.is_empty()
             || spec.network.is_some()
             || spec.is_managed_oci()
-            || spec.web_terminal.is_some()
+            || spec.is_guest_agent_enabled()
         {
             required.push("seed.ext4".into());
         }
@@ -120,6 +141,7 @@ impl Runtime {
                 .iter()
                 .map(|drive| format!("drive-{}.img", drive.id)),
         );
+        required.extend(spec.volumes.iter().map(firemage_wire::Volume::file_name));
         for name in required {
             let metadata = tokio::fs::symlink_metadata(self.directory(&row.id).join(&name))
                 .await
@@ -181,11 +203,8 @@ impl Runtime {
         tokio::fs::hard_link(source, &destination)
             .await
             .context("jail resources must share the VM data filesystem")?;
-        super::own(
-            &destination,
-            self.jail_uid(&row.id)?,
-            if writable { 0o600 } else { 0o400 },
-        )?;
+        let (uid, gid, mode) = resource_owner(self.jail_uid(&row.id)?, writable);
+        super::own_as(&destination, uid, gid, mode)?;
         Ok(self.resource_location(row, spec, name))
     }
     pub(crate) async fn jail_file_limit(
@@ -201,6 +220,16 @@ impl Runtime {
                     .len(),
             );
         }
-        super::file_limit(spec, sizes)
+        super::file_limit(spec, sizes, self.config.serial_max_bytes())
+    }
+}
+
+/// Owner, group and mode for a staged jail resource. Read-only files stay root-owned so an
+/// escaped VMM cannot `chmod` them writable; it reads them through its group.
+pub(super) fn resource_owner(jail_uid: u32, writable: bool) -> (u32, u32, u32) {
+    if writable {
+        (jail_uid, jail_uid, 0o600)
+    } else {
+        (0, jail_uid, 0o440)
     }
 }

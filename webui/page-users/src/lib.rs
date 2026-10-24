@@ -10,6 +10,7 @@ use serde_json::Value;
 pub fn Users() -> Element {
     let auth = use_auth();
     let mut refresh = use_signal(|| 0);
+    let pagination = use_pagination(String::new());
     let mut editor = use_signal(|| None::<Value>);
     let mut deleting = use_signal(String::new);
     let mut error = use_signal(String::new);
@@ -43,7 +44,7 @@ pub fn Users() -> Element {
                         }
                     }
                     tbody {
-                        for row in value.as_array().into_iter().flatten() {
+                        for row in pagination.slice(value.as_array().map_or(&[][..], Vec::as_slice)) {
                             tr {
                                 td {
                                     strong { r#"{row["username"].as_str().unwrap_or_default()}"# }
@@ -89,6 +90,7 @@ pub fn Users() -> Element {
                         }
                     }
                 }
+                Pager { pagination, total: value.as_array().map_or(0, Vec::len) }
             },
             Some(Err(e)) => rsx! {
                 Notice { message: e.clone() }

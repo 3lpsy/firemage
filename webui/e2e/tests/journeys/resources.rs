@@ -9,7 +9,7 @@ pub async fn resources(h: &Harness) -> Result<()> {
         .await?
         .click()
         .await?;
-    h.text("Specific host IP permits one host IP address")
+    h.text("Specific host IP permits selected host addresses")
         .await?;
     h.screenshot("network-help").await?;
     h.element(By::Css("button[aria-label='Close dialog']"))
@@ -29,14 +29,15 @@ pub async fn resources(h: &Harness) -> Result<()> {
         "gateway did not follow the entered subnet"
     );
     h.radio("network-policy", "Specific host IP").await?;
-    h.fill("network-allowed", "192.0.2.10").await?;
+    h.fill("network-allowed", "172.29.0.1").await?;
     h.modal_button("Save network").await?;
     h.absent(By::Css("[role='dialog']")).await?;
     h.text("harness-net").await?;
-    h.text("192.0.2.10").await?;
+    h.text("172.29.0.1").await?;
     let networks = h.api("/v1/networks").await?;
     anyhow::ensure!(
-        networks[0]["policy"]["mode"] == "host-only",
+        networks[0]["policy"]["mode"] == "host-only"
+            && networks[0]["policy"]["address"] == "172.29.0.1",
         "network policy was not persisted"
     );
     h.row_button("harness-net", "Edit").await?;
@@ -59,6 +60,11 @@ pub async fn resources(h: &Harness) -> Result<()> {
 
     h.navigate("Virtual machines").await?;
     h.button("+ Create VM").await?;
+    // The Machine line reads "Isolation: Jailed"; Change reveals the radio group.
+    h.text("Isolation: Jailed").await?;
+    h.absent(By::Css("input[name='vm-isolation']")).await?;
+    h.click(By::Css("button[aria-label='Change isolation']"))
+        .await?;
     anyhow::ensure!(
         h.element(By::Css("input[name='vm-isolation'][value='jailed']"))
             .await?
@@ -189,7 +195,7 @@ pub async fn resources(h: &Harness) -> Result<()> {
         "deleted VM remains in database"
     );
     super::registry::registry(h).await?;
-    h.navigate("Activity").await?;
+    h.profile_page("Activity").await?;
     h.text("vm.delete").await?;
     h.screenshot("activity").await?;
     Ok(())

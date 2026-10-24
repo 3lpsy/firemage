@@ -73,5 +73,5 @@ impl Runtime {
 }
 
 #[cfg(test)]
-#[path = "guest_file_tests.rs"]
+#[path = "tests/guest_file_tests.rs"]
 mod tests;

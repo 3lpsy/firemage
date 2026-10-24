@@ -3,7 +3,12 @@ use dioxus::prelude::*;
 use firemage_webui_component_controls::*;
 
 #[component]
-pub fn Storage(fields: Fields, existing: bool, onconfigure: EventHandler<String>) -> Element {
+pub fn Storage(
+    fields: Fields,
+    existing: bool,
+    owner: String,
+    onconfigure: EventHandler<String>,
+) -> Element {
     let Fields {
         kernel,
         mut source,
@@ -11,6 +16,7 @@ pub fn Storage(fields: Fields, existing: bool, onconfigure: EventHandler<String>
         rootfs_sha,
         rootfs_size,
         registry,
+        mut connection,
         ..
     } = fields;
     rsx! {
@@ -18,11 +24,12 @@ pub fn Storage(fields: Fields, existing: bool, onconfigure: EventHandler<String>
             p { class: "small muted", "The external process manages its boot disks." }
         } else {
             crate::kernel::KernelPicker { selected: kernel }
+            if !kernel().is_empty() { p { class: "small muted", "Kernel downloads use the catalog source connection. " a { href: "#kernels", "Manage kernels" } } }
             fieldset { legend { "Root disk source" },
                 div { class: "radio-group",
                     for (value, label) in [("oci", "OCI Image"), ("local", "Local Disk"), ("remote", "Remote Disk")] {
                         label { input { r#type: "radio", name: "asset-source", value, checked: source() == value,
-                            onchange: move |_| source.set(value.into()) } "{label}" }
+                            onchange: move |_| { source.set(value.into()); if connection().is_none() { connection.set(Some(firemage_wire::OutboundConnection::direct())); } } } "{label}" }
                     }
                 }
             }
@@ -33,8 +40,15 @@ pub fn Storage(fields: Fields, existing: bool, onconfigure: EventHandler<String>
                 Field { label: "Root disk size (MiB)", id: "vm-rootfs-size", value: rootfs_size, kind: "number", required: true }
                 details { class: "vm-form-registry", summary { "Registry access" }, crate::registry_fields::RegistryFields { value: registry } }
             }
+            if matches!(source().as_str(), "oci" | "remote") { ResourceConnectionField { id: "vm-rootfs-connection", owner, value: connection(), onchange: move |value| connection.set(Some(value)) } }
             button { r#type: "button", onclick: move |_| onconfigure.call("storage".into()), "Configure initrd and additional drives" }
-            if existing { p { class: "small muted", "Disks already prepared on the host cannot be replaced or removed. Create a new VM to change them." } }
+            if existing {
+                p { class: "small muted",
+                    "Disks already prepared on the host cannot be replaced or removed. Change the root disk image with "
+                    code { "firemage vm rebuild" }
+                    "; volumes are kept."
+                }
+            }
         }
     }
 }

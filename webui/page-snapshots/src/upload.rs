@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use firemage_webui_component_controls::{Field, Modal, Notice, size};
+use firemage_webui_component_controls::{AliasHint, Field, Modal, Notice, size};
 use firemage_webui_provider_api::{encode, get, text, upload_blob};
 use firemage_webui_provider_auth::use_auth;
 use wasm_bindgen::JsCast;
@@ -26,7 +26,7 @@ pub fn Upload(onclose: EventHandler<()>, onsaved: EventHandler<String>) -> Eleme
                 let Some(file) = file() else { return; };
                 let Some(maximum) = maximum else { return; };
                 let alias = alias();
-                if let Err(message) = firemage_wire::ensure_asset_alias(&alias) { error.set(message.to_string()); return; }
+                if let Err(message) = firemage_wire::ensure_alias("snapshot alias", &alias) { error.set(message.to_string()); return; }
                 if file.size() > maximum as f64 { error.set("Snapshot exceeds the server upload limit.".into()); return; }
                 busy.set(true); error.set(String::new());
                 let path = format!("/v1/snapshots?alias={}&trusted={}", encode(&alias), trusted());
@@ -38,6 +38,7 @@ pub fn Upload(onclose: EventHandler<()>, onsaved: EventHandler<String>) -> Eleme
                 });
             },
                 Field { id: "snapshot-upload-alias", label: "Alias", value: alias, required: true, disabled: busy(), placeholder: "imported-checkpoint" }
+                AliasHint { kind: "snapshot alias", value: alias() }
                 label { class: "field", span { "Snapshot bundle" }
                     input { id: "snapshot-upload-file", r#type: "file", required: true, disabled: busy() || maximum.is_none(),
                         onchange: move |_| {

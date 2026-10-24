@@ -9,6 +9,7 @@ pub struct Model {
     pub owner_id: String,
     pub vm_id: String,
     pub run_id: Option<String>,
+    pub session_id: Option<String>,
     pub at: i64,
     pub kind: String,
     pub proto: Option<String>,

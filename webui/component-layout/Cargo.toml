@@ -1,0 +1,13 @@
+[package]
+name = "firemage-webui-component-layout"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dioxus.workspace = true
+firemage-webui-component-controls = { path = "../component-controls" }
+wasm-bindgen.workspace = true
+web-sys = { workspace = true, features = ["Document", "Element", "HtmlElement"] }
+
+firemage-webui-routes = { path = "../routes" }

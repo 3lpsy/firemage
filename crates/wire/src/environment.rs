@@ -1,11 +1,24 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum EnvironmentValue {
     Plain(String),
     Secret { secret: String },
+}
+
+/// Plain values are VM configuration that may hold credentials; only secret names print.
+impl std::fmt::Debug for EnvironmentValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Plain(_) => f
+                .debug_tuple("Plain")
+                .field(&firemage_redact::Redacted)
+                .finish(),
+            Self::Secret { secret } => f.debug_struct("Secret").field("secret", secret).finish(),
+        }
+    }
 }
 pub fn validate_environment(values: &BTreeMap<String, EnvironmentValue>) -> anyhow::Result<()> {
     anyhow::ensure!(

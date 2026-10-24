@@ -23,5 +23,5 @@ pub fn ensure_socket_path_fits(data_dir: &Path) -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
-#[path = "sockets_tests.rs"]
+#[path = "tests/sockets_tests.rs"]
 mod tests;

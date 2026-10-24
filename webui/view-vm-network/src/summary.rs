@@ -7,7 +7,7 @@ use serde_json::Value;
 #[component]
 pub fn Strip(summary: Value) -> Element {
     let n = |key: &str| summary[key].as_u64().unwrap_or(0);
-    let pcap = summary["level"] == "pcap";
+    let pcap = summary["level"] == "pcap" || n("pcap_bytes") > 0;
     rsx! {
         div { class: "net-strip",
             span { b { "{size(n(\"allowed_bytes\"))}" } "allowed" }
@@ -29,26 +29,27 @@ pub fn empty_title(tab: NetworkTab) -> &'static str {
         NetworkTab::Proxy => "No proxy requests recorded",
         NetworkTab::Tunnels => "No tunnel sessions recorded",
         NetworkTab::Dns => "No DNS queries recorded",
+        NetworkTab::Service => "No service traffic recorded",
     }
 }
 
 /// Why the table is empty: monitoring off, or what the network policy lets through.
 pub fn empty_copy(policy: &str, enabled: bool) -> &'static str {
     if !enabled {
-        return "Monitoring is off for this VM. Enable it in the VM form's Network section.";
+        return "Monitoring is off. Use the Monitoring control on the current VM to record new traffic.";
     }
     match policy {
         "isolated" => {
-            "This network is isolated: nothing passes the host, only dropped packet counts are recorded."
+            "This network allows only explicit service or hardware grants. Other traffic is blocked."
         }
         "host-only" => {
-            "Only flows to the configured host address pass; everything else is dropped."
+            "Flows to configured host addresses and explicit service or hardware grants are allowed."
         }
         "firemage-only" => {
-            "Proxy requests and tunnel sessions are recorded; every other destination, including DNS, is dropped."
+            "Configured proxy, tunnel, service and hardware traffic is allowed. Other destinations, including direct DNS, are blocked."
         }
         "unrestricted" => {
-            "Flows with SNI, DNS names and HTTP hosts are recorded; only spoofed frames are dropped."
+            "Routed flows are recorded with available names and protocol details. Spoofed identities and unsupported control traffic are blocked."
         }
         _ => "Nothing has been recorded yet.",
     }
@@ -57,6 +58,7 @@ pub fn empty_copy(policy: &str, enabled: bool) -> &'static str {
 /// Empty state plus the rule counters, which still count dropped packets on an isolated network.
 #[component]
 pub fn EmptyState(tab: NetworkTab, summary: Value) -> Element {
+    let pagination = firemage_webui_component_controls::use_pagination(format!("{tab:?}"));
     let enabled = summary["enabled"].as_bool().unwrap_or(false);
     let policy = summary["policy"].as_str().unwrap_or_default().to_owned();
     let counters: Vec<Value> = summary["rule_counters"]
@@ -73,7 +75,7 @@ pub fn EmptyState(tab: NetworkTab, summary: Value) -> Element {
             table { class: "net-counters",
                 thead { tr { th { "LABEL" } th { class: "num", "PACKETS" } th { class: "num", "BYTES" } } }
                 tbody {
-                    for counter in counters {
+                    for counter in pagination.slice(&counters) {
                         tr { key: "{counter[\"label\"]}",
                             td { class: "mono", "{counter[\"label\"].as_str().unwrap_or_default()}" }
                             td { class: "num", "{counter[\"packets\"].as_u64().unwrap_or(0)}" }
@@ -82,6 +84,7 @@ pub fn EmptyState(tab: NetworkTab, summary: Value) -> Element {
                     }
                 }
             }
+            firemage_webui_component_controls::Pager { pagination, total: counters.len(), label: "Rule counter pages" }
         }
     }
 }

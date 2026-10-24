@@ -14,7 +14,21 @@ Network policy, egress rules, secrets, seed files and userdata work the same in 
 
 ## Host prerequisites for jailed VMs
 
-Run the server as root, or with the privileges for KVM, TAP devices, nftables, jailer mounts and cgroup v2. Install matching Firecracker and jailer releases on root-owned paths, plus bubblewrap for guest file extraction in every VM mode (`extraction_isolation = "none"` reads with the host `debugfs` instead). The data directory and all of its ancestors must be root-owned and not group/world writable; `/var/lib/firemage` qualifies, a home or checkout directory does not. Reserve a UID/GID range that overlaps neither host accounts nor container subordinate ids; Firemage never guesses one, and an identity stays reserved while its VM exists.
+Jailed operation requires root and:
+
+- KVM, TAP devices, nftables and cgroup v2 with `cpu`, `memory` and `pids`.
+- Matching Firecracker and jailer releases, tested with 1.17.x. Use a static
+  Firecracker executable on a protected root-owned path; a dynamic loader is
+  unavailable inside the jail.
+- A data directory whose ancestors are root-owned and not group/world writable,
+  such as `/var/lib/firemage`.
+- A reserved UID/GID range outside host accounts and subordinate ID allocations.
+  Each VM holds one identity until deleted.
+- Bubblewrap and `debugfs` for guest disk reads. Setting
+  `extraction_isolation = "none"` removes that sandbox in every VM mode.
+
+Run `sudo firemage doctor` with the service configuration before starting VMs.
+See [Doctor](CLI.md#host-doctor) for checks and exit codes.
 
 ```toml
 [server]
@@ -40,6 +54,10 @@ jailer_uid_count = 1024
 
 Without a range only trusted VMs can run, and only when allowed. [Direct mode](DIRECT.md) applies the same rules as the deploying user, and its `dispose` removes TAPs, nftables tables, cgroups and orphan VMMs. The full setting list is in [Server configuration](CONFIG.md).
 
+## systemd
+
+[firemage.service.example](firemage.service.example) is a reference unit. Firemage creates the top-level VMM, USB and service-worker cgroups itself, so the unit needs no `ExecStartPre`. Do not set `DelegateSubgroup=` or `ProtectControlGroups=`, and never enable controllers in the unit's own cgroup: a cgroup with processes cannot enable them for children.
+
 ## Resource limits
 
 The `security` table of a VM spec carries the caps applied to the jailed process.
@@ -54,11 +72,11 @@ open_files = 256
 # file_size_mib = 4096      # computed at launch when omitted
 ```
 
-The automatic file size limit covers the writable disks and guest memory plus snapshot overhead; an explicit value must fit them too. These are per-file limits, not a storage quota. Put the data directory on a filesystem with its own quota.
+The automatic file size limit covers the writable disks and volumes, guest memory plus snapshot overhead, and the host's `serial_max_bytes` plus 64 MiB, since the VMM's console output counts against the same limit; an explicit value must fit them too, and preflight warns about one that does not. These are per-file limits, not a storage quota. Put the data directory on a filesystem with its own quota.
 
 ## Raw Firecracker access
 
-`vm api ID METHOD PATH [--file BODY.toml]` forwards any Firecracker call. By default only read-only inspection and the safe lifecycle, metadata and balloon operations pass. Mutating host resources needs an enabled trusted or external mode plus `allow_unrestricted_raw_api = true`; jailed VMs never allow it, and firemage-only network restrictions stay enforced.
+`vm api ID METHOD PATH [--file BODY.toml]` sends a Firecracker API request. By default only read-only inspection and the safe lifecycle, metadata and balloon operations pass. Mutating host resources needs an enabled trusted or external mode plus `allow_unrestricted_raw_api = true`; jailed VMs never allow it, and firemage-only network restrictions stay enforced.
 
 ## Related
 

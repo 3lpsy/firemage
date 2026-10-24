@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use firemage_webui_component_controls::{Icon, Status};
+use firemage_webui_component_controls::{Icon, RowDisclosure, Status};
 use firemage_webui_provider_api::text;
 use serde_json::Value;
 
@@ -52,7 +52,7 @@ pub fn VmTable(rows: Vec<Value>, selected: Signal<String>, has_detail: bool) -> 
                             }
                         }
                         td {
-                            Status { value: text(vm, "state") }
+                            Status { value: firemage_webui_component_controls::vm_status(vm) }
                         }
                         td { class: "mono",
                             r#"{vm["spec"]["vcpus"]} / {vm["spec"]["memory_mib"]} MiB"#
@@ -61,15 +61,12 @@ pub fn VmTable(rows: Vec<Value>, selected: Signal<String>, has_detail: bool) -> 
                             a { class: "icon-button vm-open-page", href: format!("#vms/{}/overview", text(vm, "id")), title: "Open full page", "aria-label": format!("Open {} full page", text(&vm["spec"], "name")), onclick: move |event| event.stop_propagation(),
                                 Icon { name: "external", size: 16 }
                             }
-                            button { class: "icon-button", r#type: "button",
-                                "aria-label": format!("Toggle {} details", text(&vm["spec"], "name")),
-                                "aria-expanded": (vm["id"] == selected()).to_string(),
-                                "aria-controls": has_detail.then_some("vm-detail"),
-                                onclick: { let id = text(vm, "id"); move |event| {
-                                    event.stop_propagation();
+                            RowDisclosure { open: vm["id"] == selected(),
+                                label: format!("Toggle {} details", text(&vm["spec"], "name")),
+                                controls: if has_detail { "vm-detail" } else { "" },
+                                onclick: { let id = text(vm, "id"); move |_| {
                                     selected.set(if selected() == id { String::new() } else { id.clone() });
                                 } },
-                                Icon { name: "chevron-right", size: 16 }
                             }
                         }
                     }

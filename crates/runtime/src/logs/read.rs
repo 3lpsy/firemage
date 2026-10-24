@@ -5,11 +5,14 @@ use std::path::Path;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 const WINDOW: u64 = 1024 * 1024;
+/// Bytes of a log's end searched for `last_line`.
+const LAST_LINE_WINDOW: u64 = 4096;
 
 impl Runtime {
     /// Reads one window of a VM log. Jobs read from a run directory (latest by default),
     /// Persistent VMs from the VM directory. No `stream` picks `serial.log`, or the legacy
-    /// `console.log` when only that exists. `offset = None` returns the last MiB.
+    /// `console.log` when only that exists. `offset = None` returns the last MiB. `segment`
+    /// N reads the rotated `serial.log.N` instead of the live file (0 or absent).
     pub async fn read_log(
         &self,
         owner: &str,
@@ -17,6 +20,7 @@ impl Runtime {
         run: Option<&str>,
         stream: Option<LogStream>,
         offset: Option<u64>,
+        segment: Option<u64>,
     ) -> anyhow::Result<LogPage> {
         let directory = self.log_directory(owner, id, run).await?;
         let legacy_available = directory.join(LogStream::Legacy.file_name()).is_file();
@@ -27,7 +31,17 @@ impl Runtime {
                 LogStream::Serial
             }
         });
-        let (bytes, offset, reset) = tail(&directory.join(stream.file_name()), offset).await?;
+        let path = match segment.filter(|n| *n > 0) {
+            Some(n) => {
+                let path = super::segment_path(&directory, stream, n);
+                if tokio::fs::symlink_metadata(&path).await.is_err() {
+                    return Err(firemage_queries::NotFound("log segment").into());
+                }
+                path
+            }
+            None => directory.join(stream.file_name()),
+        };
+        let (bytes, offset, reset) = tail(&path, offset).await?;
         let stderr = if stream == LogStream::Firecracker {
             tail(&directory.join("firecracker-stderr.log"), None)
                 .await?
@@ -43,6 +57,7 @@ impl Runtime {
             reset,
             stream,
             legacy_available,
+            segments: super::segments(&directory, stream),
         })
     }
 }
@@ -72,4 +87,13 @@ async fn tail(path: &Path, offset: Option<u64>) -> anyhow::Result<(Vec<u8>, u64,
     file.take(WINDOW).read_to_end(&mut bytes).await?;
     let next = start + bytes.len() as u64;
     Ok((bytes, next, reset))
+}
+
+/// The last non-empty line of a process log such as `firecracker-stderr.log`, for start errors:
+/// controls replaced, credentials masked, cut to 512 bytes. Opens without following links or
+/// blocking.
+pub(crate) fn last_line(path: &Path) -> Option<String> {
+    firemage_logging::file_tail(path, 1, LAST_LINE_WINDOW)
+        .ok()?
+        .pop()
 }

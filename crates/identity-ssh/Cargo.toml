@@ -1,0 +1,33 @@
+[package]
+name = "firemage-identity-ssh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+firemage-identity-worker = { path = "../identity-worker" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ssh-key = { version = "0.6.7", features = ["crypto", "encryption"] }
+ssh-encoding = { version = "0.2", features = ["alloc"] }
+signature = "2"
+zeroize = { version = "1", features = ["derive"] }
+libc = "0.2"
+tokio.workspace = true
+firemage-managed-identity-types = { path = "../managed-identity-types" }
+firemage-redact = { path = "../redact" }
+firemage-worker-sandbox = { path = "../worker-sandbox" }
+firemage-logging = { path = "../logging" }
+tempfile.workspace = true
+
+[dev-dependencies]
+base64 = "0.22"
+firemage-identity-test-support = { path = "../identity-test-support" }
+firemage-guest-control-protocol = {path="../guest-control-protocol"}
+rand = "0.8"
+firemage-identity-import = { path = "../identity-import" }
+
+[[test]]
+name = "worker_fixture"
+harness = false

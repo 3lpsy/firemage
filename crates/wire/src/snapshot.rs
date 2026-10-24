@@ -42,6 +42,7 @@ pub struct SnapshotManifest {
     pub source_vm_name: String,
     pub architecture: String,
     pub firecracker_version: String,
+    #[serde(deserialize_with = "crate::snapshot_egress::spec")]
     pub spec: VmSpec,
     pub network: Option<NetworkSpec>,
     pub gateway_mac: Option<String>,

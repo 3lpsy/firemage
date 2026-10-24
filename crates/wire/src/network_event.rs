@@ -106,6 +106,7 @@ pub const NETWORK_EVENT_MAX_LIMIT: u32 = 1000;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct NetworkEventFilter {
+    pub protocol: Option<crate::NetworkProtocol>,
     pub run: Option<String>,
     pub kind: Option<String>,
     pub verdict: Option<Verdict>,
@@ -162,6 +163,8 @@ pub struct NetworkEventList {
     /// Cursor for the next page (`before=`), absent on the last page.
     pub next_before: Option<i64>,
     pub total: u64,
+    #[serde(default)]
+    pub resource_total: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -237,5 +240,5 @@ pub struct NetworkClearResult {
 }
 
 #[cfg(test)]
-#[path = "network_event_tests.rs"]
+#[path = "tests/network_event_tests.rs"]
 mod tests;

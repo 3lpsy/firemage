@@ -1,11 +1,13 @@
 Desktop browser acceptance journeys against an isolated Firemage server.
 
 - `just test-e2e` embeds the UI in the binary, then runs the ignored tests serially through Chromium and chromedriver.
-- Covers VM/network management, local sessions, user permissions, API tokens, TOML validation and conflicts, and OIDC login through a fixture HTTPS identity provider.
+- Set `FIREMAGE_E2E_BROWSER=firefox` to run with Firefox and geckodriver on `PATH`. `FIREMAGE_E2E_BROWSER_PATH` selects the browser executable. Both browsers use isolated profiles.
+- Covers VM/network management, local sessions, the profile menu, user permissions, API tokens, TOML validation and conflicts, and OIDC login through a fixture HTTPS identity provider.
 - Covers Firemage-only network rules, HTTP credential injection/signing, upstream proxy selection, secret replacement, guest environment references, and boot file ownership/permissions.
-- Covers complete Create/Edit pages, draft section Apply/Cancel, kernel and file catalogs, secret attachments, portable configuration import/export, duplication and fresh network identities.
+- Covers complete Create/Edit pages, draft section Apply/Cancel, kernel and file catalogs, secret attachments, portable configuration import/export, duplication and fresh network identities. The VM form journey also covers the Storage tab and its legacy `attachments` route, the Volumes section and Storage → Volumes, using a sparse fixture file as the disk because no guest boots. Mount journeys cover credential providers and the Secrets tabs with their drawer links, source catalogs, read grants, attachment permissions and stale-save protection using isolated host grants.
 - Covers snapshot upload, download, search and deletion, restore trust controls, and file-browser state guards. Populated tree navigation uses a browser fetch fixture; `tests-infra` covers real ext4 reads.
 - Covers the VM Network tab (sub tabs, redacted proxy headers, verdict filter requests, Clear, the policy empty state), the Monitoring form control, the overrides Network tab, the History NETWORK column and the Networks traffic expander. Populated rows come from a browser fetch fixture; real capture belongs to `tests-infra`.
-- Each journey uses embedded assets without a source directory and owns its SQLite database and child processes. VM start deliberately uses a missing Firecracker executable to verify error handling; real guests belong to `tests-infra`.
+- Each journey uses embedded assets without a source directory and owns its SQLite database and child processes; each fixture's process group dies with the test process, even after a timeout kill. VM start deliberately uses a missing Firecracker executable to verify error handling; real guests belong to `tests-infra`.
+- Each step waits up to 15 s for user-visible state, extended to about a minute while the app is still loading or a busy button shows a write in flight. Writes are never retried.
 - PNGs capture intermediate states and failures. Server/driver logs and failure HTML stay in the CI results directory, including when an assertion panics.
 - OIDC uses a generated test CA and strict server trust. The fixture browser accepts its test certificate; bundled signing material is only for the mock identity provider.

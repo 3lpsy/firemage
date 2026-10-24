@@ -19,7 +19,19 @@ fn bundles_preserve_files_and_reject_tampering_and_expansion_over_limit() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source");
     std::fs::create_dir(&source).unwrap();
-    let manifest = fixture(&source);
+    let mut manifest = fixture(&source);
+    std::fs::write(
+        source.join("rootfs-generation"),
+        "f25da2ec-79cb-4b9a-a87b-6bfa40ef7828",
+    )
+    .unwrap();
+    manifest.files.insert(
+        "rootfs-generation".into(),
+        firemage_wire::SnapshotFile {
+            size_bytes: 0,
+            sha256: String::new(),
+        },
+    );
     let archive = dir.path().join("snapshot.fmsnap");
     let limit = 128 * 1024 * 1024;
     let packed = pack(&source, manifest, &archive, limit).unwrap();
@@ -31,6 +43,10 @@ fn bundles_preserve_files_and_reject_tampering_and_expansion_over_limit() {
     let extracted = dir.path().join("extracted");
     std::fs::create_dir(&extracted).unwrap();
     unpack(&archive, &extracted, limit).unwrap();
+    assert_eq!(
+        std::fs::read(extracted.join("rootfs-generation")).unwrap(),
+        b"f25da2ec-79cb-4b9a-a87b-6bfa40ef7828"
+    );
     assert_eq!(
         std::fs::read(extracted.join("rootfs.ext4")).unwrap(),
         b"disk"
@@ -57,6 +73,48 @@ fn manifests_disallow_host_paths_missing_files_and_unjailed_state() {
     m.files.remove("../escape");
     m.files.remove("rootfs.ext4");
     assert!(validate_manifest(&m, u64::MAX).is_err());
+}
+
+#[test]
+fn snapshot_manifest_rejects_ipv6_only_mmds_and_mismatched_families() {
+    let directory = tempfile::tempdir().unwrap();
+    let initial = fixture(directory.path());
+    let mut manifest = pack(
+        directory.path(),
+        initial,
+        &directory.path().join("network.fmsnap"),
+        128 * 1024 * 1024,
+    )
+    .unwrap();
+    manifest.network = Some(
+        serde_json::from_value(json!({
+            "name":"ipv6", "subnet6":"fd77:14::/64", "gateway6":"fd77:14::1"
+        }))
+        .unwrap(),
+    );
+    manifest.gateway_mac = Some("02:00:00:00:14:01".into());
+    manifest.spec.network = Some(
+        serde_json::from_value(json!({
+            "network":"ipv6", "address6":"fd77:14::2", "mac":"02:00:00:00:14:02"
+        }))
+        .unwrap(),
+    );
+    validate_manifest(&manifest, u64::MAX).unwrap();
+    manifest.spec.metadata = Some(json!({"fixture":true}));
+    assert_eq!(
+        validate_manifest(&manifest, u64::MAX)
+            .unwrap_err()
+            .to_string(),
+        "Native MMDS requires IPv4; use a dual-stack network for metadata."
+    );
+    manifest.spec.metadata = None;
+    manifest.spec.network.as_mut().unwrap().address = Some("10.77.14.2".parse().unwrap());
+    assert!(validate_manifest(&manifest, u64::MAX).is_err());
+    let network = manifest.network.as_mut().unwrap();
+    network.subnet = Some("10.77.14.0/24".parse().unwrap());
+    network.gateway = Some("10.77.14.1".parse().unwrap());
+    manifest.spec.metadata = Some(json!({"fixture":true}));
+    validate_manifest(&manifest, u64::MAX).unwrap();
 }
 
 #[test]

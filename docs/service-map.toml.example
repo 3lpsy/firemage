@@ -1,0 +1,27 @@
+alias = "web"
+enabled = true
+monitoring = "off"
+
+[listener]
+mode = "http"
+bind = { address = "127.0.0.1", port = 8080 }
+
+[[routes]]
+name = "app"
+hostnames = ["app.example.com"]
+guest_port = 8080
+websocket = false
+backend = { mode = "plain" }
+
+# HTTPS termination: add an identity under listener.tls.
+# Certificate and key values are PEM text in the named secrets.
+# [[listener.tls.identities]]
+# hostnames = ["app.example.com"]
+# certificate = { secret = "app-certificate" }
+# private_key = { secret = "app-private-key" }
+
+# For verified guest TLS, remove the inline backend above and use this table:
+# [routes.backend]
+# mode = "tls"
+# server_name = "guest.example.com"
+# trust = { mode = "ca", certificate = { secret = "guest-ca" } }

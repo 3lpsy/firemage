@@ -27,7 +27,7 @@ pub async fn insert_events(
 
 /// Clears one run, or the whole VM history when `run` is `None`.
 pub async fn delete_events(
-    db: &DatabaseConnection,
+    db: &impl sea_orm::ConnectionTrait,
     owner: &str,
     vm_id: &str,
     run: Option<&str>,
@@ -39,12 +39,13 @@ pub async fn delete_events(
     if let Some(run) = run {
         delete = delete.filter(Column::RunId.eq(run));
     }
+    super::delete_capture_totals(db, owner, vm_id, run).await?;
     Ok(delete.exec(db).await?.rows_affected)
 }
 
 /// VM delete cascade: every row of the VM, all runs included.
 pub async fn delete_vm_events(
-    db: &DatabaseConnection,
+    db: &impl sea_orm::ConnectionTrait,
     owner: &str,
     vm_id: &str,
 ) -> anyhow::Result<u64> {
@@ -53,6 +54,9 @@ pub async fn delete_vm_events(
 
 /// Administrator clear across every owner and VM.
 pub async fn delete_all_events(db: &DatabaseConnection) -> anyhow::Result<u64> {
+    firemage_orm::network_capture_totals::Entity::delete_many()
+        .exec(db)
+        .await?;
     Ok(network_events::Entity::delete_many()
         .exec(db)
         .await?

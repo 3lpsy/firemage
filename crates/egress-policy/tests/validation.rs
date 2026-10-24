@@ -6,6 +6,13 @@ use std::time::Duration;
 
 fn allow_rule(timeout_secs: Option<u32>) -> HttpRule {
     HttpRule {
+        resolved: None,
+        connection: None,
+        client_identity: None,
+        clients: Vec::new(),
+        rewrite_host: None,
+        websocket: None,
+        upstream: None,
         action: RuleAction::Allow,
         headers: Default::default(),
         signing: None,
@@ -21,6 +28,9 @@ fn allow_rule(timeout_secs: Option<u32>) -> HttpRule {
 
 fn policy_with(rule: HttpRule) -> EgressPolicy {
     EgressPolicy {
+        socks_listener: None,
+        socks: Vec::new(),
+        sources: Vec::new(),
         http: Some(HttpProxy {
             port: 3128,
             rules: vec![rule],
@@ -66,6 +76,10 @@ fn timeout_secs_is_absent_unless_set() {
 #[test]
 fn upstream_credentials_require_valid_secret_references() {
     let mut proxy = UpstreamProxy {
+        ca_secret: None,
+        udp: None,
+        delegated_dns_hosts: Default::default(),
+        dns: firemage_egress_policy::DestinationDns::Proxy,
         url: "http://proxy.example:3128".into(),
         username: Some(ValueSource::Literal("user".into())),
         password: Some(ValueSource::Literal("plaintext-secret".into())),
@@ -101,4 +115,71 @@ fn upstream_credentials_require_valid_secret_references() {
         proxy.url = url.into();
         assert!(proxy.validate().is_err(), "{url}");
     }
+}
+
+#[test]
+fn credential_rules_without_a_scheme_are_flagged() {
+    let mut rule = allow_rule(None);
+    rule.headers
+        .insert("Authorization".into(), ValueSource::Literal("x".into()));
+    for (scheme, is_ok) in [
+        (SchemeMatch::Https, true),
+        (SchemeMatch::Http, true),
+        (SchemeMatch::Any, false),
+    ] {
+        rule.scheme = scheme;
+        let policy = policy_with(rule.clone());
+        assert!(policy.validate().is_ok(), "any rules stay valid");
+        assert_eq!(
+            policy.ensure_explicit_credential_schemes().is_ok(),
+            is_ok,
+            "{scheme:?}"
+        );
+    }
+    let mut plain = allow_rule(None);
+    plain.scheme = SchemeMatch::Any;
+    assert!(
+        policy_with(plain)
+            .ensure_explicit_credential_schemes()
+            .is_ok()
+    );
+}
+
+#[test]
+fn credentials_go_over_plain_http_only_on_explicit_http_rules() {
+    use firemage_egress_policy::HttpScheme;
+    let mut rule = allow_rule(None);
+    rule.scheme = SchemeMatch::Any;
+    assert!(rule.is_credential_scheme(HttpScheme::Http));
+    rule.headers
+        .insert("Authorization".into(), ValueSource::Literal("x".into()));
+    assert!(rule.is_credential_scheme(HttpScheme::Https));
+    assert!(!rule.is_credential_scheme(HttpScheme::Http));
+    rule.scheme = SchemeMatch::Http;
+    assert!(rule.is_credential_scheme(HttpScheme::Http));
+}
+
+#[test]
+fn credential_broker_port_cannot_be_used_by_http_or_tcp_listeners() {
+    let mut policy = policy_with(allow_rule(None));
+    policy.http.as_mut().unwrap().port = firemage_network_types::CREDENTIAL_BROKER_PORT;
+    assert!(
+        policy
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("credential broker")
+    );
+    let policy: EgressPolicy = serde_json::from_value(json!({
+        "tunnels": [{"name":"collision", "listen_port":39022,
+        "target_host":"git.example.test", "target_port":22}]
+    }))
+    .unwrap();
+    assert!(
+        policy
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("credential broker")
+    );
 }

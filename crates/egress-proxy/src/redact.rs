@@ -21,7 +21,13 @@ pub(crate) fn snapshot(headers: &HeaderMap, written: &[HeaderName]) -> Redacted 
             || written.contains(name)
             || matches!(
                 name.as_str(),
-                "authorization" | "proxy-authorization" | "cookie"
+                "authorization"
+                    | "proxy-authorization"
+                    | "cookie"
+                    | "sec-websocket-key"
+                    | "sec-websocket-accept"
+                    | "sec-websocket-protocol"
+                    | "sec-websocket-extensions"
             );
         let text = if masked {
             REDACTED.to_owned()

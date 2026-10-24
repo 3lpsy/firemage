@@ -30,6 +30,13 @@ fn port() -> u16 {
 }
 fn rule(port: u16, scheme: HttpScheme) -> HttpRule {
     HttpRule {
+        resolved: None,
+        connection: None,
+        client_identity: None,
+        clients: Vec::new(),
+        rewrite_host: None,
+        websocket: None,
+        upstream: Some(firemage_egress_policy::UpstreamRoute::Direct),
         host: "localhost".into(),
         port: Some(port),
         scheme: match scheme {
@@ -47,6 +54,9 @@ fn rule(port: u16, scheme: HttpScheme) -> HttpRule {
 }
 fn policy(port: u16, rule: HttpRule) -> EgressPolicy {
     EgressPolicy {
+        socks_listener: None,
+        socks: Vec::new(),
+        sources: Vec::new(),
         http: Some(HttpProxy {
             port,
             rules: vec![rule],
@@ -123,7 +133,7 @@ async fn http_authority_rules_credentials_and_private_dns() {
         client
             .get(&url)
             .header("Authorization", "stolen")
-            .header("Proxy-Authorization", "hidden")
+            .header("Proxy-Authorization", "Basic Y2xhdWRlOmhpZGRlbg==")
             .send()
             .await
             .unwrap()
@@ -205,6 +215,14 @@ async fn https_is_intercepted_and_verified_with_persisted_ca() {
     let proxy = port();
     let mut config = policy(proxy, rule(origin, HttpScheme::Https));
     config.http.as_mut().unwrap().upstream_ca_pem = Some(origin_ca);
+    let (first, first_count) = recording_upstream().await;
+    let (second, second_count) = recording_upstream().await;
+    config.http.as_mut().unwrap().rules[0].upstream = Some(first);
+    let mut alternate = rule(origin, HttpScheme::Https);
+    alternate.path_prefix = "/other".into();
+    alternate.upstream = Some(second);
+    config.http.as_mut().unwrap().rules.push(alternate);
+
     register(&manager, "https", 2, config).await;
     let client = client(proxy, Some(ca.clone()), 2);
     assert_eq!(
@@ -218,6 +236,17 @@ async fn https_is_intercepted_and_verified_with_persisted_ca() {
             .unwrap(),
         "secure"
     );
+    assert_eq!(
+        client
+            .get(format!("https://localhost:{origin}/other"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(first_count.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(second_count.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(
         client
             .get(format!("https://localhost:{origin}/denied"))
@@ -273,12 +302,20 @@ async fn shared_tcp_listeners_route_by_guest_and_revoke_active_streams() {
             &format!("guest-{guest}"),
             guest,
             EgressPolicy {
+                socks_listener: None,
+                socks: Vec::new(),
+                sources: Vec::new(),
                 tunnels: vec![TcpTunnel {
+                    origin: None,
+                    connection: None,
+                    upstream: Some(firemage_egress_policy::UpstreamRoute::Direct),
                     name: "echo".into(),
                     listen_port: proxy,
-                    target_host: "127.0.0.1".into(),
-                    target_port: target,
-                    allowed_ips: vec![],
+                    destination: firemage_egress_policy::TunnelDestination::Tcp {
+                        host: "127.0.0.1".into(),
+                        port: target,
+                    },
+                    allowed_ips: vec!["127.0.0.1/32".parse().unwrap()],
                 }],
                 ..Default::default()
             },
@@ -432,6 +469,7 @@ async fn host_and_method_globs_apply_and_deny_rules_win() {
     allowed.path_prefix = "/".into();
     let mut denied = allowed.clone();
     denied.action = RuleAction::Deny;
+    denied.upstream = None;
     denied.host = "localhost".into();
     denied.path_prefix = "/denied".into();
     denied.methods.clear();
@@ -440,6 +478,9 @@ async fn host_and_method_globs_apply_and_deny_rules_win() {
         "vm",
         2,
         EgressPolicy {
+            socks_listener: None,
+            socks: Vec::new(),
+            sources: Vec::new(),
             http: Some(HttpProxy {
                 port: proxy,
                 rules: vec![allowed, denied],
@@ -468,4 +509,167 @@ async fn host_and_method_globs_apply_and_deny_rules_win() {
         client.get(url("/denied")).send().await.unwrap().status(),
         403
     );
+}
+
+async fn recording_upstream() -> (
+    firemage_egress_policy::UpstreamRoute,
+    Arc<std::sync::atomic::AtomicUsize>,
+) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = count.clone();
+    let route = firemage_egress_policy::UpstreamRoute::Inline {
+        proxy: firemage_egress_policy::UpstreamProxy {
+            ca_secret: None,
+            udp: None,
+            delegated_dns_hosts: Default::default(),
+            dns: firemage_egress_policy::DestinationDns::Server,
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            username: None,
+            password: None,
+            ca_pem: None,
+        },
+    };
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let mut headers = Vec::new();
+                while !headers.ends_with(b"\r\n\r\n") {
+                    let Ok(byte) = stream.read_u8().await else {
+                        return;
+                    };
+                    headers.push(byte);
+                }
+                let headers = String::from_utf8(headers).unwrap();
+                let target = headers.split_whitespace().nth(1).unwrap();
+                assert!(
+                    target.starts_with("127.0.0.1:"),
+                    "destination must remain IP-pinned: {target}"
+                );
+                let mut destination = tokio::net::TcpStream::connect(target).await.unwrap();
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                stream
+                    .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                    .await
+                    .unwrap();
+                let _ = tokio::io::copy_bidirectional(&mut stream, &mut destination).await;
+            });
+        }
+    });
+    (route, count)
+}
+
+#[tokio::test]
+async fn matching_rules_route_independently_and_failed_upstream_never_falls_back() {
+    use firemage_egress_policy::{UpstreamProxy, UpstreamRoute};
+    use std::sync::atomic::Ordering;
+    let (first, first_count) = recording_upstream().await;
+    let (second, second_count) = recording_upstream().await;
+    let (origin, mut received) = origin().await;
+    let directory = tempfile::tempdir().unwrap();
+    let manager = EgressManager::new(directory.path()).await.unwrap();
+    let listen = port();
+    let mut config = policy(listen, rule(origin, HttpScheme::Http));
+    let routes = [
+        ("/first", first),
+        ("/second", second),
+        ("/direct", UpstreamRoute::Direct),
+        (
+            "/failed",
+            UpstreamRoute::Inline {
+                proxy: UpstreamProxy {
+                    ca_secret: None,
+                    udp: None,
+                    delegated_dns_hosts: Default::default(),
+                    dns: firemage_wire::DestinationDns::Server,
+                    url: format!("http://127.0.0.1:{}", port()),
+                    username: None,
+                    password: None,
+                    ca_pem: None,
+                },
+            },
+        ),
+    ];
+    config.http.as_mut().unwrap().rules.clear();
+    for (path, upstream) in routes {
+        let mut next = rule(origin, HttpScheme::Http);
+        next.path_prefix = path.into();
+        next.upstream = Some(upstream);
+        config.http.as_mut().unwrap().rules.push(next);
+    }
+    let mut denied = rule(origin, HttpScheme::Http);
+    denied.action = RuleAction::Deny;
+    denied.upstream = None;
+    denied.path_prefix = "/first/denied".into();
+    config.http.as_mut().unwrap().rules.push(denied);
+    // A later overlapping allow must never override the first route.
+    let mut overlap = rule(origin, HttpScheme::Http);
+    overlap.path_prefix = "/first".into();
+    config.http.as_mut().unwrap().rules.push(overlap);
+    register(&manager, "mixed", 2, config).await;
+    let client = client(listen, None, 2);
+    for path in ["first", "second", "direct"] {
+        assert_eq!(
+            client
+                .get(format!("http://localhost:{origin}/{path}"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
+        received.recv().await.unwrap();
+    }
+    assert_eq!(first_count.load(Ordering::SeqCst), 1);
+    assert_eq!(second_count.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        client
+            .get(format!("http://localhost:{origin}/first/denied"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        client
+            .get(format!("http://localhost:{origin}/failed"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert!(received.try_recv().is_err());
+    assert_eq!(first_count.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn registration_rejects_unresolved_defaults_and_named_routes() {
+    let directory = tempfile::tempdir().unwrap();
+    let manager = EgressManager::new(directory.path()).await.unwrap();
+    for route in [
+        None,
+        Some(firemage_egress_policy::UpstreamRoute::Default),
+        Some(firemage_egress_policy::UpstreamRoute::Proxy {
+            proxy: "unresolved".into(),
+        }),
+    ] {
+        let mut allowed = rule(8080, HttpScheme::Http);
+        allowed.upstream = route;
+        assert!(
+            manager
+                .register(
+                    "unresolved",
+                    Ipv4Addr::new(127, 0, 0, 2),
+                    Ipv4Addr::LOCALHOST,
+                    policy(port(), allowed),
+                    Arc::new(Secrets)
+                )
+                .await
+                .is_err()
+        );
+        assert!(!manager.is_registered("unresolved").await);
+    }
 }

@@ -1,8 +1,14 @@
-use super::serve;
 use firemage_guest_protocol::{
-    ClientMessage, ServerMessage, VERSION, decode_data, encode_data, read_frame, write_frame,
+    ClientMessage, SESSION_VERSION, ServerMessage, VERSION, decode_data, encode_data, read_frame,
+    write_frame,
 };
 use std::{fs::File, io, os::fd::OwnedFd, os::unix::net::UnixStream, thread, time::Duration};
+
+// A connection to a fresh registry with default limits.
+fn serve(guest: File) -> io::Result<()> {
+    let registry = super::Registry::new(super::Limits::default());
+    super::service::serve(&registry, guest, crate::listener::Permit::unlimited())
+}
 
 fn connection(command: &[&str]) -> (UnixStream, thread::JoinHandle<io::Result<()>>) {
     let (mut host, guest) = UnixStream::pair().unwrap();
@@ -37,7 +43,7 @@ fn pty_captures_stdout_stderr_and_exit_code() {
     loop {
         match read_frame::<_, ServerMessage>(&mut host).unwrap() {
             ServerMessage::Output { data } => output.extend(decode_data(&data).unwrap()),
-            ServerMessage::Exit { code } => {
+            ServerMessage::Exit { code, .. } => {
                 assert_eq!(code, Some(7));
                 break;
             }
@@ -71,7 +77,7 @@ fn input_and_resize_reach_controlling_terminal() {
     loop {
         match read_frame::<_, ServerMessage>(&mut host).unwrap() {
             ServerMessage::Output { data } => output.extend(decode_data(&data).unwrap()),
-            ServerMessage::Exit { code } => {
+            ServerMessage::Exit { code, .. } => {
                 assert_eq!(code, Some(0));
                 break;
             }
@@ -228,7 +234,7 @@ fn control_c_interrupts_foreground_process() {
             ServerMessage::Output { data } => {
                 output.push_str(&String::from_utf8_lossy(&decode_data(&data).unwrap()))
             }
-            ServerMessage::Exit { code } => {
+            ServerMessage::Exit { code, .. } => {
                 assert_eq!(code, Some(0));
                 break;
             }
@@ -241,14 +247,20 @@ fn control_c_interrupts_foreground_process() {
 
 #[test]
 fn exited_shell_pid_remains_reserved_until_cleanup() {
-    let shell =
-        super::process::Shell::start(&["/bin/sh".into(), "-c".into(), "exit 17".into()], 24, 80)
-            .unwrap();
+    let shell = super::process::Shell::start(
+        &["/bin/sh".into(), "-c".into(), "exit 17".into()],
+        None,
+        None,
+        &Default::default(),
+        24,
+        80,
+    )
+    .unwrap();
     let pid = shell.child.id() as libc::pid_t;
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
-        if let Some(code) = shell.exit_code().unwrap() {
-            assert_eq!(code, Some(17));
+        if let Some(status) = shell.exit_status().unwrap() {
+            assert_eq!(status.code, Some(17));
             break;
         }
         assert!(std::time::Instant::now() < deadline, "shell did not exit");
@@ -259,11 +271,157 @@ fn exited_shell_pid_remains_reserved_until_cleanup() {
         0,
         "shell PID was reaped before cleanup"
     );
-    assert_eq!(shell.exit_code().unwrap(), Some(Some(17)));
+    assert_eq!(shell.exit_status().unwrap().unwrap().code, Some(17));
     drop(shell);
     assert_eq!(
         unsafe { libc::kill(pid, 0) },
         -1,
         "shell was not reaped during cleanup"
     );
+}
+
+fn attach(
+    session: Option<&str>,
+    command: &[&str],
+) -> (UnixStream, thread::JoinHandle<io::Result<()>>) {
+    let (mut host, guest) = UnixStream::pair().unwrap();
+    host.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let guest = File::from(OwnedFd::from(guest));
+    let handle = thread::spawn(move || serve(guest));
+    write_frame(
+        &mut host,
+        &ClientMessage::Attach {
+            version: SESSION_VERSION,
+            session: session.map(Into::into),
+            command: command.iter().map(|value| (*value).into()).collect(),
+            user: None,
+            rows: 24,
+            cols: 80,
+        },
+    )
+    .unwrap();
+    (host, handle)
+}
+
+// Collects output until `Exit` and returns it with the reported status.
+fn until_exit(host: &mut UnixStream) -> (String, Option<i32>, Option<i32>) {
+    let mut output = Vec::new();
+    loop {
+        match read_frame::<_, ServerMessage>(host).unwrap() {
+            ServerMessage::Output { data } => output.extend(decode_data(&data).unwrap()),
+            ServerMessage::Exit { code, signal } => {
+                return (String::from_utf8_lossy(&output).into(), code, signal);
+            }
+            message => panic!("unexpected message: {message:?}"),
+        }
+    }
+}
+
+#[test]
+fn attach_runs_relative_program_and_reports_kill_signal() {
+    let (mut host, session) = attach(None, &["sh", "-c", "printf attached; kill -9 $$"]);
+    assert_eq!(
+        read_frame::<_, ServerMessage>(&mut host).unwrap(),
+        ServerMessage::Attached {
+            session: None,
+            created: true
+        }
+    );
+    let (output, code, signal) = until_exit(&mut host);
+    assert!(output.contains("attached"), "{output}");
+    assert_eq!((code, signal), (None, Some(9)));
+    session.join().unwrap().unwrap();
+}
+
+#[test]
+fn new_sessions_apply_the_pushed_hardware_overlay() {
+    let overlay = std::sync::Arc::new(super::Overlay::default());
+    let address = "tcp://gateway.firemage.internal:20001";
+    overlay.replace(
+        [
+            ("USBMUXD_SOCKET_ADDRESS".into(), Some(address.into())),
+            ("DBUS_SYSTEM_BUS_ADDRESS".into(), None),
+        ]
+        .into(),
+    );
+    let mut command = std::process::Command::new("true");
+    overlay.apply(&mut command);
+    let removed = (std::ffi::OsStr::new("DBUS_SYSTEM_BUS_ADDRESS"), None);
+    assert!(command.get_envs().any(|entry| entry == removed));
+
+    let registry = super::Registry::with_overlay(super::Limits::default(), overlay);
+    let (mut host, guest) = UnixStream::pair().unwrap();
+    host.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let guest = File::from(OwnedFd::from(guest));
+    let session = thread::spawn(move || {
+        super::service::serve(&registry, guest, crate::listener::Permit::unlimited())
+    });
+    let script = "printf '<%s>' \"$USBMUXD_SOCKET_ADDRESS\"";
+    write_frame(
+        &mut host,
+        &ClientMessage::Open {
+            version: VERSION,
+            command: vec!["/bin/sh".into(), "-c".into(), script.into()],
+            rows: 24,
+            cols: 80,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        read_frame::<_, ServerMessage>(&mut host).unwrap(),
+        ServerMessage::Ready
+    );
+    let (output, code, _) = until_exit(&mut host);
+    assert!(output.contains(&format!("<{address}>")), "{output}");
+    assert_eq!(code, Some(0));
+    session.join().unwrap().unwrap();
+}
+
+#[test]
+fn path_defaults_only_when_the_helper_has_none() {
+    use super::process::{DEFAULT_PATH, default_path};
+    use std::ffi::OsStr;
+    assert_eq!(default_path(None), Some(DEFAULT_PATH));
+    assert_eq!(default_path(Some(OsStr::new(""))), Some(DEFAULT_PATH));
+    assert_eq!(default_path(Some(OsStr::new("/opt/conda/bin:/bin"))), None);
+}
+
+#[test]
+fn guest_users_resolve_from_account_files() {
+    use super::user::resolve_user_from;
+    let passwd = "# comment\n+nis\nroot:x:0:0:root:/root:/bin/bash\nbroken:x:abc:1::/:/bin/sh\n\
+        app:x:1000:1000::/home/app:/bin/sh\nnobody:x:65534:65534::/:/usr/sbin/nologin\n\
+        app:x:2000:2000::/dup:/bin/sh\nshort:x:1\nempty:x:1001:1001:::\n\
+        dup:x:1002:bad::/:/bin/sh\ndup:x:1003:1003::/:/bin/sh\n";
+    let group = "tty:x:5:\nwheel:x:10:root,app\ndocker:x:998:app\nbad:x:nope:app\n";
+    let app = resolve_user_from(passwd, group, "app").unwrap();
+    assert_eq!((app.uid, app.gid), (1000, 1000));
+    assert_eq!(app.groups, vec![1000, 10, 998]);
+    assert_eq!((app.home.as_str(), app.tty_gid), ("/home/app", Some(5)));
+    let by_uid = resolve_user_from(passwd, group, "65534").unwrap();
+    assert_eq!(
+        (by_uid.name.as_str(), by_uid.shell.as_str()),
+        ("nobody", "/bin/sh")
+    );
+    let empty = resolve_user_from(passwd, "", "empty").unwrap();
+    assert_eq!((empty.home.as_str(), empty.tty_gid), ("/", None));
+    assert_eq!(resolve_user_from(passwd, group, "0").unwrap().name, "root");
+    for missing in ["ghost", "broken", "short", "4242", "dup", "1002"] {
+        let error = resolve_user_from(passwd, group, missing).unwrap_err();
+        assert_eq!(error.to_string(), "unknown guest user", "{missing}");
+    }
+}
+
+#[test]
+fn exec_failures_name_the_program() {
+    let (mut host, session) = attach(None, &["/no/such/program"]);
+    let ServerMessage::Error { message } = read_frame::<_, ServerMessage>(&mut host).unwrap()
+    else {
+        panic!("expected an error frame");
+    };
+    assert!(
+        message.contains("cannot start /no/such/program"),
+        "{message}"
+    );
+    assert!(session.join().unwrap().is_err());
 }

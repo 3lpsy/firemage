@@ -1,14 +1,21 @@
+mod attach;
 mod attachment;
 mod backend;
 mod command;
+mod create;
 mod dispatch;
 mod egress;
 mod file;
+mod monitoring;
 mod network;
 mod run;
+mod service;
+mod session;
+mod shell;
 mod snapshot;
 mod spec;
 mod start;
+mod volume;
 
 pub use command::Command;
 pub use dispatch::run;
@@ -16,3 +23,5 @@ pub use start::StartFlags;
 
 #[cfg(test)]
 mod tests;
+
+mod stop;

@@ -100,6 +100,9 @@ pub async fn network_summary(
         summary.first_at = first;
         summary.last_at = last;
     }
+    super::capture_totals(db, owner, vm_id, run)
+        .await?
+        .merge_into(&mut summary);
     Ok(summary)
 }
 

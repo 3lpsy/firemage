@@ -4,7 +4,40 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# `vmm-fixture`: a stand-in Firecracker API process for tests that need a running, paused or ready VM.
+vmm-fixture = []
+
 [dependencies]
+firemage-asset-install = { path = "../asset-install" }
+firemage-asset-http = { path = "../asset-http" }
+firemage-asset-git = { path = "../asset-git" }
+firemage-egress-policy = {path="../egress-policy"}
+firemage-identity-worker = { path = "../identity-worker" }
+firemage-identity-ssh = { path = "../identity-ssh" }
+firemage-identity-tls = { path = "../identity-tls" }
+firemage-identity-import = { path = "../identity-import" }
+firemage-identity-trust = { path = "../identity-trust" }
+zeroize = "1"
+firemage-hardware-broker = { path = "../hardware-broker" }
+firemage-hardware-worker = { path = "../hardware-worker" }
+firemage-hardware-usbip = { path = "../hardware-usbip" }
+firemage-usbfs-adapter = { path = "../usbfs-adapter" }
+firemage-usbip-protocol = { path = "../usbip-protocol" }
+firemage-unix-tunnel = { path = "../unix-tunnel" }
+firemage-guest-control-protocol = { path = "../guest-control-protocol" }
+firemage-svcmap-worker = { path = "../svcmap-worker" }
+firemage-request-signing = { path = "../request-signing" }
+firemage-mount-worker = { path = "../mount-worker" }
+firemage-mount-storage = { path = "../mount-storage" }
+firemage-credentials = { path = "../credentials" }
+firemage-outbound = { path = "../outbound" }
+async-trait = "0.1"
+url.workspace = true
+firemage-mount-types = { path = "../mount-types" }
+firemage-mount-protocol = { path = "../mount-protocol" }
+firemage-mount-fs = { path = "../mount-fs" }
+firemage-mount-sync = { path = "../mount-sync" }
 firemage-guest-bundle = { path = "../guest-bundle" }
 firemage-guest-protocol = { path = "../guest-protocol" }
 base64 = "0.22"
@@ -14,8 +47,10 @@ firemage-catalog-files = { path = "../catalog-files" }
 firemage-snapshots = { path = "../snapshots" }
 firemage-kernels = { path = "../kernels" }
 anyhow.workspace = true
+reqwest.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
+serde.workspace = true
 toml.workspace = true
 sha2.workspace = true
 uuid.workspace = true
@@ -24,17 +59,34 @@ firemage-queries = { path = "../queries" }
 firemage-orm = { path = "../orm" }
 firemage-firecracker = { path = "../firecracker" }
 firemage-assets = { path = "../assets" }
+firemage-oci = { path = "../oci" }
 firemage-network = { path = "../network" }
+firemage-network-types = { path = "../network-types" }
 firemage-config = { path = "../config" }
+firemage-redact = { path = "../redact" }
+firemage-logging = { path = "../logging" }
 libc = "0.2"
 
 firemage-egress-proxy = { path = "../egress-proxy" }
 firemage-netmon = { path = "../netmon" }
-tokio-util = { version = "0.7" }
+tokio-util = { version = "0.7", features = ["rt"] }
 tracing.workspace = true
 firemage-secrets = { path = "../secrets" }
 
 tempfile.workspace = true
 
+ssh-key = { version = "0.6", features = ["crypto"] }
+
 [dev-dependencies]
+libtest-mimic = "0.8"
+russh = { version = "=0.63.3", default-features = false, features = ["ring", "rsa"] }
+tokio = { workspace = true, features = ["test-util"] }
+firemage-logging = { path = "../logging", features = ["capture"] }
+sea-orm.workspace = true
 axum.workspace = true
+rcgen = "0.13"
+tokio-rustls.workspace = true
+
+[[test]]
+name = "services_tls_reload"
+harness = false

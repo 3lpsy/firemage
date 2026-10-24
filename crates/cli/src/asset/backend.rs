@@ -103,6 +103,28 @@ impl Backend {
             }
         }
     }
+    /// Import-over: the server downloads and swaps the bytes of an existing asset in place.
+    pub async fn replace_file_asset_import(
+        &self,
+        id: &str,
+        input: FileAssetImport,
+    ) -> anyhow::Result<FileAsset> {
+        match self {
+            Self::Remote(client) => {
+                client
+                    .request("PUT", &format!("/v1/assets/{id}/import"), Some(&input))
+                    .await
+            }
+            Self::Direct(direct) => {
+                let asset = direct
+                    .runtime()
+                    .replace_file_asset_from_url(&direct.owner, id, input)
+                    .await?;
+                direct.record("asset.replace", id).await?;
+                Ok(asset)
+            }
+        }
+    }
     pub async fn alias_file_asset(&self, id: &str, alias: String) -> anyhow::Result<FileAsset> {
         match self {
             Self::Remote(client) => {
@@ -149,5 +171,26 @@ impl Backend {
             }
         }
         Ok(())
+    }
+}
+
+impl Backend {
+    pub async fn file_asset_source(
+        &self,
+        id: &str,
+    ) -> anyhow::Result<Option<firemage_wire::ResourceSourceView>> {
+        match self {
+            Self::Remote(client) => client.get(&format!("/v1/assets/{id}/source")).await,
+            Self::Direct(direct) => {
+                direct
+                    .runtime()
+                    .resource_source_view(
+                        &direct.owner,
+                        firemage_wire::ResourceSourceKind::FileAsset,
+                        id,
+                    )
+                    .await
+            }
+        }
     }
 }

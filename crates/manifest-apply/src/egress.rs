@@ -57,7 +57,7 @@ pub(crate) async fn proxies(
     Ok(ids)
 }
 
-/// Egress policies by alias; the upstream proxy alias resolves through `proxies`.
+/// Resolve every rule and tunnel proxy alias before comparing or writing policies.
 pub(crate) async fn policies(
     runtime: &Runtime,
     owner: &str,
@@ -68,25 +68,24 @@ pub(crate) async fn policies(
     let existing = firemage_queries::egress_policies(&runtime.db, Some(owner)).await?;
     for policy in &document.egress {
         let key = policy.alias.as_str();
-        let upstream_proxy_id = match &policy.upstream_proxy {
-            Some(alias) => Some(proxies.get(alias).cloned().ok_or_else(|| {
-                at(key)(
+        let mut definition = policy.policy.clone();
+        let pins = crate::resolve_policy_credentials(runtime, owner, document, &mut definition)
+            .await
+            .map_err(at(key))?;
+        definition
+            .map_proxy_references(|alias| {
+                proxies.get(alias).cloned().ok_or_else(|| {
                     anyhow::Error::new(firemage_queries::NotFound("upstream proxy"))
-                        .context(format!("upstream proxy {alias:?} not found")),
-                )
-            })?),
-            None => None,
-        };
+                        .context(format!("upstream proxy {alias:?} not found"))
+                })
+            })
+            .map_err(at(key))?;
         let input = EgressPolicyInput {
             alias: policy.alias.clone(),
-            policy: policy.policy.clone(),
-            upstream_proxy_id,
+            policy: definition,
         };
         let (id, action) = match existing.iter().find(|p| p.alias == policy.alias) {
-            Some(current)
-                if is_same(&current.spec, &input.policy)
-                    && current.upstream_proxy_id == input.upstream_proxy_id =>
-            {
+            Some(current) if is_same(&current.spec, &input.policy) => {
                 (current.id.clone(), AppliedAction::Unchanged)
             }
             Some(current) => {
@@ -95,14 +94,14 @@ pub(crate) async fn policies(
                     input,
                 };
                 runtime
-                    .update_egress_policy(owner, &current.id, update)
+                    .update_egress_policy_pinned(owner, &current.id, update, &pins)
                     .await
                     .map_err(at(key))?;
                 (current.id.clone(), AppliedAction::Updated)
             }
             None => {
                 let row = runtime
-                    .create_egress_policy(owner, input)
+                    .create_egress_policy_pinned(owner, input, &pins)
                     .await
                     .map_err(at(key))?;
                 (row.id, AppliedAction::Created)
@@ -113,4 +112,21 @@ pub(crate) async fn policies(
             .push(AppliedResource::new(key, Some(id), action));
     }
     Ok(())
+}
+
+pub async fn apply_credential_policies(
+    runtime: &Runtime,
+    owner: &str,
+    document: &ManifestDocument,
+) -> anyhow::Result<()> {
+    let proxies = runtime
+        .catalog_proxies(Some(owner))
+        .await?
+        .into_iter()
+        .map(|row| (row.input.alias, row.id))
+        .collect();
+    let mut applied = ManifestApplied::default();
+    policies(runtime, owner, document, &proxies, &mut applied)
+        .await
+        .map_err(|failure| failure.source)
 }

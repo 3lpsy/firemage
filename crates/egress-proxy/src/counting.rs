@@ -72,15 +72,24 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Counted<T> {
 /// (or is dropped), so bytes and duration cover the whole exchange.
 pub(crate) struct CountedBody {
     inner: crate::http::Body,
-    bytes: u64,
+    bytes: Arc<AtomicU64>,
     done: Option<Box<dyn FnOnce(u64) + Send + Sync>>,
 }
 impl CountedBody {
     pub fn new(inner: crate::http::Body, done: impl FnOnce(u64) + Send + Sync + 'static) -> Self {
         Self {
             inner,
-            bytes: 0,
+            bytes: Arc::default(),
             done: Some(Box::new(done)),
+        }
+    }
+    /// Live byte count, readable while the body is still streaming.
+    pub fn progress(&self) -> Arc<AtomicU64> {
+        self.bytes.clone()
+    }
+    fn finish(&mut self) {
+        if let Some(done) = self.done.take() {
+            done(self.bytes.load(Ordering::Relaxed));
         }
     }
 }
@@ -95,14 +104,10 @@ impl hyper::body::Body for CountedBody {
         match &result {
             Poll::Ready(Some(Ok(frame))) => {
                 if let Some(data) = frame.data_ref() {
-                    self.bytes += data.len() as u64;
+                    self.bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
                 }
             }
-            Poll::Ready(_) => {
-                if let Some(done) = self.done.take() {
-                    done(self.bytes);
-                }
-            }
+            Poll::Ready(_) => self.finish(),
             Poll::Pending => {}
         }
         result
@@ -116,8 +121,6 @@ impl hyper::body::Body for CountedBody {
 }
 impl Drop for CountedBody {
     fn drop(&mut self) {
-        if let Some(done) = self.done.take() {
-            done(self.bytes);
-        }
+        self.finish();
     }
 }

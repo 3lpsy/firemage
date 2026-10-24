@@ -78,6 +78,8 @@ async fn imports_reject_unverified_and_private_destinations_before_publishing() 
         "https://user:pass@example.com/kernel",
     ] {
         let request = firemage_wire::KernelImport {
+            reimport: false,
+            connection: None,
             name: "vmlinux".into(),
             alias: "Linux".into(),
             url: url.into(),

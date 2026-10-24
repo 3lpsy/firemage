@@ -1,8 +1,9 @@
+use crate::text::state_label;
 use dioxus::prelude::*;
 use firemage_webui_component_controls::*;
 use firemage_webui_provider_api::{encode, get, upload};
 use firemage_webui_provider_auth::use_auth;
-use firemage_wire::{FileAsset, FileAssetLimits, FileAssetReplace, Vm, VmState};
+use firemage_wire::{FileAsset, FileAssetLimits, FileAssetReplace, Vm};
 use std::rc::Rc;
 
 // A file chosen in the browser: its name and bytes, or the reason it could not be read.
@@ -16,6 +17,8 @@ pub fn ReplaceFile(
     onsaved: EventHandler<()>,
 ) -> Element {
     let auth = use_auth();
+    let credential_usage = crate::credential_usage::use_credential_usage(asset.id.clone());
+    let can_replace = crate::credential_usage::is_unreferenced(credential_usage);
     let limits = use_resource(|| async {
         serde_json::from_value::<FileAssetLimits>(get("/v1/assets/limits").await?)
             .map_err(|error| format!("Could not read asset size limit: {error}"))
@@ -33,7 +36,7 @@ pub fn ReplaceFile(
                 .map_err(|error| format!("Could not read VMs: {error}"))?;
             Ok::<_, String>(
                 vms.into_iter()
-                    .filter(|vm| vm.spec.attachments.iter().any(|a| a.asset_id == id))
+                    .filter(|vm| vm.spec.asset_ids().any(|asset| asset == id))
                     .map(|vm| (vm.spec.name, vm.state))
                     .collect::<Vec<_>>(),
             )
@@ -48,7 +51,7 @@ pub fn ReplaceFile(
         Modal { title: "Replace asset file", onclose: move |_| { if !busy() && !reading() { onclose.call(()); } },
             form { id: "asset-replace-section", class: "modal-form", onsubmit: move |event| {
                 event.prevent_default();
-                if busy() || reading() { return; }
+                if busy() || reading() || !crate::credential_usage::is_unreferenced(credential_usage) { return; }
                 let Some((filename, bytes)) = file.read().clone() else { error.set("Choose a replacement file.".into()); return; };
                 let input = FileAssetReplace { filename: Some(filename) };
                 if let Err(message) = input.validate() { error.set(message.to_string()); return; }
@@ -61,8 +64,9 @@ pub fn ReplaceFile(
             },
                 div { class: "modal-form-body",
                     Notice { message: error() }
+                    crate::credential_usage::CredentialUsage { usage: credential_usage }
                     p { class: "muted", "Replace the contents of ", strong { "{asset.alias}" }, " ({asset.filename}, {size(asset.size_bytes)}). The asset keeps its ID and alias." }
-                    FilePicker { id: "asset-replace-file", maximum, disabled: busy(), reading,
+                    FilePicker { id: "asset-replace-file", maximum, disabled: busy() || !can_replace, reading,
                         onfile: move |result: FileRead| match result {
                             Ok(value) => { file.set(Some(value)); error.set(String::new()); }
                             Err(message) => { file.set(None); error.set(message); }
@@ -81,7 +85,7 @@ pub fn ReplaceFile(
                 }
                 div { class: "actions end",
                     button { r#type: "button", disabled: busy() || reading(), onclick: move |_| onclose.call(()), "Cancel" }
-                    button { r#type: "submit", class: "primary", disabled: busy() || reading() || file.read().is_none(),
+                    button { r#type: "submit", class: "primary", disabled: busy() || reading() || !can_replace || file.read().is_none(),
                         if busy() { "Replacing…" } else if reading() { "Reading file…" } else { "Replace file" }
                     }
                 }
@@ -115,17 +119,5 @@ pub fn FilePicker(
                 });
             } }
         }
-    }
-}
-fn state_label(state: VmState) -> &'static str {
-    match state {
-        VmState::Defined => "defined",
-        VmState::Ready => "ready",
-        VmState::Starting => "starting",
-        VmState::Running => "running",
-        VmState::Paused => "paused",
-        VmState::Stopped => "stopped",
-        VmState::Failed => "failed",
-        VmState::Unknown => "unknown",
     }
 }

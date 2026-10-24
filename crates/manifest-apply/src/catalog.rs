@@ -1,45 +1,86 @@
 use crate::error::{Failure, at};
-use anyhow::Context;
 use firemage_runtime::Runtime;
 use firemage_wire::{
-    AppliedAction, AppliedResource, FileAssetImport, KernelAlias, KernelImport, ManifestApplied,
-    ManifestDocument,
+    AppliedAction, AppliedResource, KernelAlias, KernelImport, ManifestApplied, ManifestDocument,
 };
 
 /// Kernels are immutable by name: an existing one only has its alias aligned; an absent one
-/// is imported from `url`. Kernels are global, so no owner is involved.
+/// is imported from `url` using the acting administrator's source credentials.
 pub(crate) async fn kernels(
     runtime: &Runtime,
+    owner: &str,
     document: &ManifestDocument,
     applied: &mut ManifestApplied,
 ) -> Result<(), Failure> {
     let existing = runtime.kernels().await?;
-    for kernel in &document.kernels {
+    for original in &document.kernels {
+        let mut kernel = original.clone();
+        resolve_connection(runtime, owner, &mut kernel.connection).await?;
         let key = kernel.name.as_str();
-        let action = match existing.iter().find(|k| k.name == kernel.name) {
-            Some(current) if current.alias.as_deref() == Some(kernel.alias.as_str()) => {
+        let previous = existing.iter().find(|row| row.name == kernel.name);
+        let source_changed = if let (Some(_), Some(connection), Some(url)) =
+            (previous, &kernel.connection, &kernel.url)
+        {
+            let expected = firemage_wire::RemoteResourceSource {
+                auth: Default::default(),
+                git: None,
+                resolved_commit: None,
+                url: url.clone(),
+                sha256: kernel.sha256.clone(),
+                connection: connection.clone(),
+            };
+            let recorded = firemage_queries::resource_source(
+                &runtime.db,
+                firemage_wire::ResourceSourceKind::Kernel,
+                &kernel.name,
+            )
+            .await?;
+            match recorded {
+                Some(row) if row.owner_id == owner => {
+                    serde_json::from_str::<firemage_wire::RemoteResourceSource>(&row.source)
+                        .map_err(anyhow::Error::from)?
+                        != expected
+                }
+                _ => true,
+            }
+        } else {
+            false
+        };
+        let action = match previous {
+            Some(current)
+                if !source_changed && current.alias.as_deref() == Some(kernel.alias.as_str()) =>
+            {
                 AppliedAction::Unchanged
             }
-            Some(_) => {
+            Some(_) if !source_changed => {
                 let alias = KernelAlias {
                     alias: Some(kernel.alias.clone()),
                 };
                 runtime.alias_kernel(key, &alias).await.map_err(at(key))?;
                 AppliedAction::Updated
             }
-            None => {
+            _ => {
                 let url = kernel.url.clone().ok_or_else(|| {
                     anyhow::Error::new(firemage_queries::NotFound("kernel"))
                         .context(format!("kernel {key:?} not found"))
                 });
                 let input = KernelImport {
+                    reimport: previous.is_some(),
+                    connection: kernel.connection.clone(),
                     name: kernel.name.clone(),
                     alias: kernel.alias.clone(),
                     url: url.map_err(at(key))?,
                     sha256: kernel.sha256.clone().unwrap_or_default(),
                 };
-                runtime.import_kernel(&input).await.map_err(at(key))?;
-                AppliedAction::Created
+                runtime
+                    .import_kernel(owner, &input)
+                    .await
+                    .map_err(at(key))?;
+                if previous.is_some() {
+                    AppliedAction::Updated
+                } else {
+                    AppliedAction::Created
+                }
             }
         };
         applied
@@ -49,44 +90,39 @@ pub(crate) async fn kernels(
     Ok(())
 }
 
-/// An existing alias is left untouched (the client replaces bytes before posting); an
-/// absent one is imported from `url`.
-pub(crate) async fn assets(
+pub(crate) use crate::catalog_assets::assets;
+
+pub(crate) async fn resolve_connection(
+    runtime: &Runtime,
+    owner: &str,
+    connection: &mut Option<firemage_wire::OutboundConnection>,
+) -> anyhow::Result<()> {
+    if let Some(connection) = connection {
+        connection.validate()?;
+        if let firemage_wire::OutboundRoute::Proxy { proxy } = &mut connection.route {
+            *proxy = firemage_queries::upstream_proxies(&runtime.db, Some(owner))
+                .await?
+                .into_iter()
+                .find(|row| row.id == *proxy || row.alias == *proxy)
+                .ok_or_else(|| anyhow::anyhow!("resource proxy reference not found"))?
+                .id;
+        }
+    }
+    Ok(())
+}
+
+/// Shared direct/API catalog admission; file-backed entries must already have been uploaded.
+pub async fn apply_resource_catalog(
     runtime: &Runtime,
     owner: &str,
     document: &ManifestDocument,
-    applied: &mut ManifestApplied,
-) -> Result<(), Failure> {
-    let existing = firemage_queries::file_assets(&runtime.db, owner).await?;
-    for asset in &document.assets {
-        let key = asset.alias.as_str();
-        let (id, action) = match existing.iter().find(|a| a.alias == asset.alias) {
-            Some(current) => (current.id.clone(), AppliedAction::Unchanged),
-            None => {
-                let import = || {
-                    Ok::<_, anyhow::Error>(FileAssetImport {
-                        alias: asset.alias.clone(),
-                        filename: asset
-                            .filename
-                            .clone()
-                            .with_context(|| format!("asset {key:?}: url needs a filename"))?,
-                        url: asset.url.clone().ok_or_else(|| {
-                            anyhow::Error::new(firemage_queries::NotFound("asset"))
-                                .context(format!("asset {key:?} not found"))
-                        })?,
-                        sha256: asset.sha256.clone(),
-                    })
-                };
-                let created = runtime
-                    .import_file_asset(owner, import().map_err(at(key))?)
-                    .await
-                    .map_err(at(key))?;
-                (created.id, AppliedAction::Created)
-            }
-        };
-        applied
-            .assets
-            .push(AppliedResource::new(key, Some(id), action));
+) -> Result<ManifestApplied, crate::ApplyError> {
+    let mut applied = ManifestApplied::default();
+    if let Err(error) = kernels(runtime, owner, document, &mut applied).await {
+        return Err(error.into_error("kernels", applied));
     }
-    Ok(())
+    if let Err(error) = assets(runtime, owner, document, &mut applied).await {
+        return Err(error.into_error("assets", applied));
+    }
+    Ok(applied)
 }

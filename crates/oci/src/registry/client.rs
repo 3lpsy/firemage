@@ -1,7 +1,7 @@
 use crate::{RegistryCredentials, RegistryOptions, options::https_url};
 use anyhow::{Context, ensure};
 use oci_spec::distribution::Reference;
-use reqwest::{Client, Response, header};
+use reqwest::{Client, Method, Response, header};
 use url::Url;
 
 pub(crate) struct Registry {
@@ -21,7 +21,9 @@ impl Registry {
             super::ensure_digest(digest)?;
         }
         let origin = https_url(&format!("https://{}/", reference.resolve_registry()))?;
+        options.ensure_destination(&origin)?;
         let mut builder = Client::builder()
+            .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(std::time::Duration::from_secs(30))
             .timeout(std::time::Duration::from_secs(600))
@@ -39,7 +41,10 @@ impl Registry {
             _ => None,
         };
         Ok(Self {
-            client: builder.build()?,
+            client: match &options.http_client {
+                Some(client) => client.clone(),
+                None => builder.build()?,
+            },
             reference,
             origin,
             options: options.clone(),
@@ -72,10 +77,10 @@ impl Registry {
     }
 
     pub(super) async fn get(&mut self, url: Url, redirects: bool) -> anyhow::Result<Response> {
-        let mut response = self.request(&url, true).await?;
+        let mut response = self.request(Method::GET, &url, true).await?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             self.authenticate(response.headers()).await?;
-            response = self.request(&url, true).await?;
+            response = self.request(Method::GET, &url, true).await?;
         }
         let mut current = url;
         for _ in 0..5 {
@@ -96,9 +101,10 @@ impl Registry {
                 .join(location)
                 .map_err(|_| anyhow::anyhow!("invalid registry redirect"))?;
             let next = https_url(next.as_str())?;
+            self.options.ensure_destination(&next)?;
             // Signed CDN URLs are supported; credentials stay on the registry origin.
             response = self
-                .request(&next, next.origin() == self.origin.origin())
+                .request(Method::GET, &next, next.origin() == self.origin.origin())
                 .await?;
             current = next;
         }
@@ -110,16 +116,22 @@ impl Registry {
         Ok(response)
     }
 
-    async fn request(&self, url: &Url, authenticated: bool) -> anyhow::Result<Response> {
+    /// One request with the manifest `Accept` list, so HEAD and GET negotiate the same digest.
+    pub(super) async fn request(
+        &self,
+        method: Method,
+        url: &Url,
+        authenticated: bool,
+    ) -> anyhow::Result<Response> {
         let mut request = self
             .client
-            .get(url.clone())
+            .request(method, url.clone())
             .header(header::ACCEPT, super::manifest::ACCEPT);
         if authenticated && let Some(value) = &self.authorization {
             request = request.header(header::AUTHORIZATION, value.clone());
         }
-        request
-            .send()
+        self.options
+            .execute(&self.client, request.build()?)
             .await
             .map_err(|_| anyhow::anyhow!("OCI registry connection failed"))
     }

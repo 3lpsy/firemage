@@ -26,7 +26,7 @@ pub async fn summary(runtime: &Runtime, owner: Option<&str>) -> anyhow::Result<H
     Ok(HostSummary {
         version: env!("CARGO_PKG_VERSION").into(),
         uptime_seconds: None,
-        kvm_available: is_kvm_available(),
+        kvm_available: firemage_doctor::is_kvm_available(),
         cpus: std::thread::available_parallelism()
             .map(usize::from)
             .unwrap_or(1),
@@ -36,13 +36,10 @@ pub async fn summary(runtime: &Runtime, owner: Option<&str>) -> anyhow::Result<H
         networks,
         users,
         findings: Vec::new(),
+        storage: if owner.is_none() {
+            Some(crate::host_storage::usage(&runtime.config).await?)
+        } else {
+            None
+        },
     })
-}
-
-pub fn is_kvm_available() -> bool {
-    std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("/dev/kvm")
-        .is_ok()
 }

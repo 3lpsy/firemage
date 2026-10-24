@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import signal
 import socket
 import ssl
 import subprocess
@@ -15,46 +14,78 @@ import time
 import urllib.error
 import urllib.request
 
+from progress import stage
+
 from .fixture import prepare
-from .security import cleanup_cgroup, unused_identity_range
+from .cleanup import dispose
+from .garage import Garage
+from .logs import preserve as preserve_logs
+from .security import unused_identity_range
+from .service_maps_fixture import policy as service_policy
 
 ROOT = Path(__file__).resolve().parents[4]
 
 
 def wait_for(description, predicate, timeout=90):
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        value = predicate()
-        if value:
-            return value
-        time.sleep(0.2)
-    raise AssertionError(f"Timed out waiting for {description}")
+    with stage("Waiting for " + description, timeout=timeout) as heartbeat:
+        while time.monotonic() < deadline:
+            value = predicate()
+            if value:
+                return value
+            heartbeat()
+            time.sleep(0.2)
+        raise AssertionError(f"Timed out waiting for {description}")
+
+
+def workload_ready(harness, vm, marker):
+    """Capture complete ready lines before Start; these small fixture logs span boots."""
+    def count():
+        return sum(line.removesuffix("\r") == marker for line in harness.console(vm).split("\n")[:-1])
+    before = count()
+    return lambda: count() > before
 
 
 class Harness:
-    def __init__(self):
+    def __init__(self, *, listen="127.0.0.1"):
         self.binary = Path(os.environ.get("FIREMAGE_TEST_BINARY", ROOT / "dist/firemage")).resolve()
+        self.guest_helper = Path(os.environ.get("FIREMAGE_GUEST_BIN_PATH", self.binary.with_name("firemage-guest"))).resolve()
         self.results = Path(os.environ.get("FIREMAGE_CI_RESULTS_DIR", ROOT / "ci-results")).resolve()
         self.fixtures = Path(os.environ.get("FIREMAGE_TEST_FIXTURES", "/opt/firemage/fixtures"))
-        self.temporary = tempfile.TemporaryDirectory(prefix="fm-vm-", dir="/var/lib")
-        self.directory = Path(self.temporary.name)
+        self.directory = Path(tempfile.mkdtemp(prefix="fm-vm-", dir="/var/lib"))
         self.data = self.directory / "data"
         self.uid_base, self.uid_count = unused_identity_range()
         self.cgroup_parent = f"firemage-ci-{os.getpid()}"
+        self.route_table, self.rule_priority = 61822, 100
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("FIREMAGE_")}
         self.env["XDG_CONFIG_HOME"] = str(self.directory / "config")
+        self.env["RUST_LOG"] = ",".join(filter(None, [self.env.get("RUST_LOG", ""),
+            "firemage_runtime::svcmap=debug,firemage_svcmap_worker=debug,"
+            "firemage_svcmap_proxy::relay=debug,firemage::worker=debug"]))
         # A small full-payload pcap ring lets the VM suite fill and verify the cap quickly.
         self.env["FIREMAGE_NETWORK_PCAP_MAX_BYTES"] = "2097152"
         self.env["FIREMAGE_NETWORK_PCAP_FULL"] = "true"
+        # The private OCI registry fixture listens on loopback.
+        self.env["FIREMAGE_OUTBOUND_PRIVATE_HOSTS"] = "127.0.0.1"
         self.server = None
         self.token = None
         self.vms = []
         self.networks = []
         self.log = None
-        with socket.socket() as reservation:
-            reservation.bind(("127.0.0.1", 0))
+        self.garage = None
+        self.listen = listen
+        with socket.socket(socket.AF_INET6 if ":" in listen else socket.AF_INET) as reservation:
+            reservation.bind((listen, 0))
             self.port = reservation.getsockname()[1]
-        self.base = f"https://127.0.0.1:{self.port}"
+
+    @property
+    def authority(self):
+        host = "::1" if self.listen == "::" else self.listen
+        return f"[{host}]:{self.port}" if ":" in host else f"{host}:{self.port}"
+
+    @property
+    def base(self):
+        return f"https://{self.authority}"
 
     def __enter__(self):
         try:
@@ -62,16 +93,26 @@ class Harness:
             assert self.binary.is_file() and os.access(self.binary, os.X_OK), self.binary
             for fixture in ("kernel", "rootfs.ext4"):
                 assert (self.fixtures / fixture).is_file(), f"Missing VM fixture {fixture}"
+            self.mount_root = self.directory / "mount-sources"
+            self.mount_root.mkdir(mode=0o755)
+            self.garage = Garage(self.directory / "garage", self.results, self.fixtures / "garage")
+            self.env["FIREMAGE_MOUNT_POLICY"] = (
+                f'roots = [{{path = "{self.mount_root}", uid = {self.uid_base}, gid = {self.uid_base}}}]\n'
+                + self.garage.policy() +
+                f'allow_remote = true\nworker_uid = {self.uid_base}\nworker_gid = {self.uid_base}\n')
+            self.env["FIREMAGE_SERVICE_MAP_POLICY"] = service_policy(self)
+            self.env["FIREMAGE_CREDENTIAL_WORKERS"] = (
+                f'uid = {self.uid_base}\ngid = {self.uid_base}\nmax_workers_per_vm = 8\n')
             self.kernel_dir = self.directory / "kernels"
             self.kernel_dir.mkdir(mode=0o700)
             shutil.copyfile(self.fixtures / "kernel", self.kernel_dir / "kernel")
             self.rootfs = self.directory / "rootfs.ext4"
-            prepare(self.fixtures / "rootfs.ext4", self.rootfs)
+            prepare(self.fixtures / "rootfs.ext4", self.rootfs, self.guest_helper)
             self.results.mkdir(parents=True, exist_ok=True)
             cert, key = self.directory / "cert.pem", self.directory / "key.pem"
             subprocess.run([
                 "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+                "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1,IP:::1",
                 "-addext", "basicConstraints=critical,CA:FALSE", "-addext",
                 "keyUsage=critical,digitalSignature,keyEncipherment", "-addext",
                 "extendedKeyUsage=serverAuth", "-keyout", str(key), "-out", str(cert),
@@ -96,13 +137,11 @@ class Harness:
             raise
 
     def start_server(self):
+        listen = f"[{self.listen}]:{self.port}" if ":" in self.listen else f"{self.listen}:{self.port}"
         self.server = subprocess.Popen([
-            self.binary, "serve", "--listen", f"127.0.0.1:{self.port}", "--data-dir", self.data,
+            self.binary, "serve", "--listen", listen, "--data-dir", self.data,
             "--tls-cert", self.directory / "cert.pem", "--tls-key", self.directory / "key.pem",
-            "--jailer-uid-base", str(self.uid_base), "--jailer-uid-count", str(self.uid_count),
-            "--jailer-cgroup-parent", self.cgroup_parent,
-            "--local-asset-roots", f"{self.fixtures.resolve()},{self.directory}",
-            "--kernel-dir", str(self.kernel_dir),
+            *self.runtime_arguments(),
         ], env=self.env, stdout=self.log, stderr=self.log)
 
         def ready():
@@ -112,6 +151,16 @@ class Harness:
             except urllib.error.URLError:
                 return False
         wait_for("HTTPS readiness", ready, 30)
+
+    def runtime_arguments(self):
+        return [
+            "--jailer-uid-base", str(self.uid_base), "--jailer-uid-count", str(self.uid_count),
+            "--jailer-cgroup-parent", self.cgroup_parent,
+            "--local-asset-roots", f"{self.fixtures.resolve()},{self.directory}",
+            "--kernel-dir", str(self.kernel_dir),
+            "--network-route-table", str(self.route_table),
+            "--network-rule-priority", str(self.rule_priority),
+        ]
 
     def stop_server(self):
         if self.server is not None:
@@ -123,14 +172,17 @@ class Harness:
                 self.server.wait(timeout=10)
             self.server = None
 
-    def request(self, method, path, body=None):
+    def request(self, method, path, body=None, timeout=30, *, revision=None):
+        """JSON API call; `timeout` bounds each socket read, so slow builds pass a larger one."""
         headers = {"Content-Type": "application/json"}
+        if revision is not None:
+            headers["If-Match"] = revision
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
         request = urllib.request.Request(self.base + path, method=method, headers=headers,
                                          data=None if body is None else json.dumps(body).encode())
         try:
-            with self.opener.open(request, timeout=30) as response:
+            with self.opener.open(request, timeout=timeout) as response:
                 data = response.read()
                 return json.loads(data) if data else None
         except urllib.error.HTTPError as error:
@@ -148,8 +200,9 @@ class Harness:
         self.vms.append(vm["id"])
         return vm["id"]
 
-    def action(self, vm, action):
-        return self.request("POST", f"/v1/vms/{vm}/actions", {"action": action})
+    def action(self, vm, action, *, timeout=90):
+        """Allow bounded lifecycle cleanup; slow initial-sync fixtures provide their own deadline."""
+        return self.request("POST", f"/v1/vms/{vm}/actions", {"action": action}, timeout=timeout)
 
     def state(self, vm, state, timeout=90):
         def reached():
@@ -177,14 +230,7 @@ class Harness:
 
     def __exit__(self, *_):
         # Preserve evidence before API deletion removes each guest directory.
-        if self.results.exists():
-            for vm in self.vms:
-                for stream in ["serial", "firecracker", "firecracker-stderr", "console"]:
-                    source = self.data / "vms" / vm / f"{stream}.log"
-                    if source.exists():
-                        destination = self.results / f"vm-{vm}-{stream}.log"
-                        shutil.copyfile(source, destination)
-                        destination.chmod(0o644)
+        preserve_logs(self.data, self.results)
         if self.server is not None:
             for vm in self.vms:
                 with contextlib.suppress(Exception):
@@ -194,20 +240,8 @@ class Harness:
                 with contextlib.suppress(Exception):
                     self.request("DELETE", f"/v1/networks/{network}")
         self.stop_server()
-        cleanup_cgroup(self.cgroup_parent)
-        # A crashed daemon may leave managed Firecracker children behind.
-        for process in Path("/proc").glob("[0-9]*/cmdline"):
-            with contextlib.suppress(OSError, ValueError):
-                args = process.read_bytes().split(b"\0")
-                if b"--api-sock" in args:
-                    path = args[args.index(b"--api-sock") + 1].decode()
-                    if path.startswith(str(self.data / "sockets") + "/"):
-                        os.kill(int(process.parent.name), signal.SIGKILL)
-        for vm in self.vms:
-            interface = "fm" + vm.replace("-", "")[:10]
-            for command in (["nft", "delete", "table", "netdev", interface],
-                            ["ip", "link", "delete", interface]):
-                subprocess.run(command, capture_output=True, timeout=10, check=False)
+        if self.garage:
+            self.garage.close()
         if self.log:
             self.log.close()
-        self.temporary.cleanup()
+        dispose(self)

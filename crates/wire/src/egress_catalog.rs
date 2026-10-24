@@ -5,18 +5,13 @@ use serde::{Deserialize, Serialize};
 pub struct EgressPolicyInput {
     pub alias: String,
     pub policy: crate::EgressPolicy,
-    #[serde(default)]
-    pub upstream_proxy_id: Option<String>,
 }
 impl EgressPolicyInput {
     pub fn validate(&self) -> anyhow::Result<()> {
         crate::ensure_asset_alias(&self.alias)?;
         self.policy.validate()?;
-        anyhow::ensure!(
-            self.policy.upstream.is_none(),
-            "catalog policies must select a reusable upstream proxy"
-        );
-        if let Some(id) = &self.upstream_proxy_id {
+        self.policy.ensure_no_inline_upstreams()?;
+        for id in self.policy.proxy_references() {
             crate::ensure_asset_id(id)?;
         }
         Ok(())
@@ -83,6 +78,8 @@ pub struct CatalogEgressPolicy {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CatalogUpstreamProxy {
+    #[serde(default)]
+    pub udp_capability: UdpCapability,
     pub id: String,
     pub owner_id: String,
     pub revision: u64,
@@ -92,9 +89,29 @@ pub struct CatalogUpstreamProxy {
     pub vms: Vec<EgressVmReference>,
     pub policy_count: usize,
     pub policies: Vec<EgressPolicyReference>,
+    #[serde(default)]
+    pub server_trust_count: usize,
+    #[serde(default)]
+    pub server_trusts: Vec<EgressPolicyReference>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssignEgressPolicy {
-    pub policy_id: Option<String>,
+    #[serde(default, alias = "policy_id")]
+    pub policy_ids: crate::PolicyAttachments,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UdpCapabilityState {
+    Disabled,
+    #[default]
+    NotChecked,
+    Available,
+    Unavailable,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct UdpCapability {
+    pub state: UdpCapabilityState,
+    pub checked_at_ms: Option<i64>,
 }

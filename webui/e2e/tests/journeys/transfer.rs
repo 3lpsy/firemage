@@ -83,7 +83,8 @@ pub async fn transfer(h: &Harness) -> Result<()> {
     h.fill("vm-import-name", "portable-import").await?;
     h.modal_button("Validate references").await?;
     h.text("Resolved references").await?;
-    h.text("Guest IP: 10.78.0.3").await?;
+    h.text("Guest addresses: 10.78.0.3").await?;
+    super::responsive_forms::check(h, "vm-import-preview").await?;
     h.screenshot("vm-config-import-preview").await?;
     h.modal_button("Import VM").await?;
     h.absent(By::Css("[role='dialog']")).await?;
@@ -95,6 +96,7 @@ pub async fn transfer(h: &Harness) -> Result<()> {
         .await?;
     h.button("Duplicate VM").await?;
     h.fill("vm-duplicate-name", "portable-copy").await?;
+    super::responsive_forms::check(h, "vm-duplicate").await?;
     h.screenshot("vm-duplicate").await?;
     h.modal_button("Duplicate VM").await?;
     h.absent(By::Css("[role='dialog']")).await?;
@@ -108,7 +110,7 @@ pub async fn transfer(h: &Harness) -> Result<()> {
         h.api(&format!("/v1/vms/{original_id}")).await?["spec"] == original["spec"],
         "transfer changed the source VM"
     );
-    // Hash-only navigation must discard the previous VM resource and unsaved editor draft.
+    // Hash-only navigation replaces a dirty editor only after confirming its discard.
     for vm in [&duplicate, &original] {
         let id = vm["id"].as_str().context("VM ID")?;
         h.driver
@@ -120,7 +122,7 @@ pub async fn transfer(h: &Harness) -> Result<()> {
         let name = vm["spec"]["name"].as_str().context("VM name")?;
         h.element(By::XPath(format!("//*[@class='vm-full-page' or contains(@class,'vm-full-page')]//h2[normalize-space(.)='{name}']"))).await?;
     }
-    for vm in [&original, &duplicate] {
+    for (index, vm) in [&original, &duplicate].into_iter().enumerate() {
         let id = vm["id"].as_str().context("VM ID")?;
         h.driver
             .execute(
@@ -128,18 +130,18 @@ pub async fn transfer(h: &Harness) -> Result<()> {
                 vec![json!(format!("vms/{id}/edit"))],
             )
             .await?;
-        let expected = vm["spec"]["name"].as_str().context("VM name")?;
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
-        while h.value("vm-name").await? != expected {
-            anyhow::ensure!(
-                tokio::time::Instant::now() < deadline,
-                "VM editor retained the previous VM draft"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        if index > 0 {
+            h.text("Discard unsaved changes?").await?;
+            h.modal_button("Discard changes").await?;
         }
+        let expected = vm["spec"]["name"].as_str().context("VM name")?;
+        // Route replacement can detach the old input between lookup and reading its value.
+        h.wait_js("document.getElementById('vm-name')?.value ?? ''", expected)
+            .await?;
         h.fill("vm-name", "discard-this-draft").await?;
     }
     h.button("Cancel").await?;
+    h.modal_button("Discard changes").await?;
     Ok(())
 }
 
@@ -152,6 +154,20 @@ fn check_copy(original: &Value, copied: &Value, address: &str) -> Result<()> {
     expected["name"] = copied["spec"]["name"].clone();
     expected["network"]["address"] = json!(address);
     expected["network"]["mac"] = copied["spec"]["network"]["mac"].clone();
+    for (index, attachment) in expected["attachments"]
+        .as_array_mut()
+        .context("original attachments")?
+        .iter_mut()
+        .enumerate()
+    {
+        let copied_id = &copied["spec"]["attachments"][index]["attachment_id"];
+        anyhow::ensure!(
+            copied_id.as_str().is_some_and(|id| !id.is_empty())
+                && copied_id != &attachment["attachment_id"],
+            "copy reused an asset installation identity"
+        );
+        attachment["attachment_id"] = copied_id.clone();
+    }
     anyhow::ensure!(
         copied["spec"]["network"]["mac"] != original["spec"]["network"]["mac"]
             && copied["spec"] == expected,
@@ -208,7 +224,7 @@ async fn setup(h: &Harness) -> Result<Value> {
         .bearer_auth(&h.token)
         .json(&json!({
             "name":"portable-original", "kernel":{"kind":"kernel","name":"vmlinux"},
-            "rootfs":{"kind":"oci","image":"alpine:3.22","size_mib":2048},
+            "rootfs":{"kind":"oci","image":"alpine:3.22","size_mib":2048,"connection":{"route":{"mode":"direct"}}},
             "kind":"job",
             "workload":{"command":["echo","review"]},
             "network":network,"environment":{"MODEL_KEY":{"secret":"portable-secret"}},

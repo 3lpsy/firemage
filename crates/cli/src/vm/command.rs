@@ -4,33 +4,16 @@ use std::path::PathBuf;
 #[derive(clap::Subcommand)]
 #[allow(clippy::large_enum_variant)]
 pub enum Command {
+    /// Connection settings for hardware granted to this VM.
+    #[command(subcommand)]
+    Hardware(crate::hardware::VmCommand),
     List,
     Get {
         id: String,
     },
     /// Define a VM from `--file SPEC.toml` (a raw spec) or portable flags such as `--name --image
     /// --kernel --network`; `--start` boots it at once.
-    Create {
-        #[command(flatten)]
-        vm: crate::inputs::VmArgs,
-        /// Seed input HOST_PATH:GUEST_PATH, with `--file` only.
-        #[arg(long)]
-        input: Vec<String>,
-        /// Replace the VM of that name if one exists, keeping its id, address and runs.
-        #[arg(long)]
-        replace: bool,
-        #[arg(long)]
-        start: bool,
-        #[arg(long, requires = "start")]
-        wait: bool,
-        #[arg(long, default_value_t = 900)]
-        timeout: u64,
-        /// For Jobs: exit with the guest exit code once the run finishes.
-        #[arg(long, requires = "wait")]
-        exit_code: bool,
-        #[command(flatten)]
-        flags: super::StartFlags,
-    },
+    Create(super::create::CreateArgs),
     /// Define a VM from a portable configuration document (aliases instead of ids).
     Import {
         #[arg(short, long)]
@@ -45,7 +28,7 @@ pub enum Command {
     Export {
         id: String,
     },
-    /// Replace a stopped VM definition from TOML.
+    /// Replace VM configuration from TOML; boot-only changes require a stopped VM.
     Update {
         id: String,
         file: PathBuf,
@@ -61,6 +44,18 @@ pub enum Command {
         id: String,
         name: String,
     },
+    /// Rebuild a stopped Persistent VM's root disk from its image; volumes, drives and
+    /// hardware grants stay. `--image` and `--size-mib` change the OCI rootfs first.
+    Rebuild {
+        id: String,
+        #[arg(long)]
+        image: Option<String>,
+        #[arg(long)]
+        size_mib: Option<u64>,
+    },
+    /// VM-private volumes.
+    #[command(subcommand)]
+    Volume(super::volume::Command),
     /// Boot the VM; Job VMs accept per-run overrides. Under direct this runs in the
     /// foreground until the VM stops or Ctrl-C.
     Start {
@@ -128,6 +123,12 @@ pub enum Command {
         run: Option<String>,
         #[arg(long)]
         follow: bool,
+        /// Read rotated segment N (`serial.log.N`) instead of the live file.
+        #[arg(long, conflicts_with_all = ["follow", "full"])]
+        segment: Option<u64>,
+        /// Write every rotated segment, oldest first, then the live file to stdout.
+        #[arg(long, conflicts_with = "follow")]
+        full: bool,
     },
     /// Show the resolved Firecracker calls and command line without starting.
     LaunchPlan {
@@ -145,10 +146,26 @@ pub enum Command {
     /// Run history of a Job VM.
     #[command(subcommand)]
     Run(super::run::Command),
+    /// Set network monitoring now and as the next-run default.
+    Monitoring {
+        id: String,
+        #[arg(value_parser = ["off", "metadata", "pcap"])]
+        level: String,
+    },
     /// Recorded network activity of a monitored VM.
     #[command(subcommand)]
     Network(super::network::Command),
+    /// Published inbound service routes and their recorded traffic.
+    #[command(subcommand)]
+    Service(super::service::Command),
     /// Files inside a stopped guest disk or a finished run.
     #[command(subcommand)]
     File(super::file::Command),
+    /// Interactive PTY in a running VM with `web_terminal` (servers only); exits with its status.
+    Shell(super::shell::ShellArgs),
+    /// Attach to the main process of a VM with `workload.tty` (servers only), like `podman attach`.
+    Attach(super::attach::AttachArgs),
+    /// List or kill named shell sessions (servers only).
+    #[command(subcommand)]
+    Session(super::session::Command),
 }

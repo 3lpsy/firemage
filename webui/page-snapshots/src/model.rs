@@ -1,5 +1,48 @@
+use firemage_webui_component_controls::size;
 use firemage_webui_provider_api::{get, text};
 use serde_json::Value;
+
+/// Catalog filter values: "" (all), `trusted`, `untrusted` or `vm:{source VM name}`.
+pub fn is_shown(snapshot: &Value, query: &str, filter: &str) -> bool {
+    let query = query.to_lowercase();
+    let matches = text(snapshot, "alias").to_lowercase().contains(&query)
+        || text(snapshot, "source_vm_name")
+            .to_lowercase()
+            .contains(&query);
+    matches
+        && match filter {
+            "" => true,
+            "trusted" => snapshot["trusted"] == true,
+            "untrusted" => snapshot["trusted"] != true,
+            other => other
+                .strip_prefix("vm:")
+                .is_some_and(|name| text(snapshot, "source_vm_name") == name),
+        }
+}
+/// Distinct source VM names of the loaded rows, sorted, for the filter options.
+pub fn source_names(snapshots: &[Value]) -> Vec<String> {
+    let mut names: Vec<String> = snapshots
+        .iter()
+        .map(|snapshot| text(snapshot, "source_vm_name"))
+        .filter(|name| !name.is_empty())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+/// Totals line of the listed rows: "3 snapshots · 14.2 GiB".
+pub fn totals(snapshots: &[Value]) -> String {
+    let bytes: u64 = snapshots
+        .iter()
+        .map(|snapshot| snapshot["size_bytes"].as_u64().unwrap_or(0))
+        .sum();
+    let noun = if snapshots.len() == 1 {
+        "snapshot"
+    } else {
+        "snapshots"
+    };
+    format!("{} {noun} · {}", snapshots.len(), size(bytes))
+}
 
 pub async fn snapshots() -> Result<Vec<Value>, String> {
     let value = get("/v1/snapshots").await?;

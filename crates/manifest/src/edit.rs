@@ -4,6 +4,9 @@ use anyhow::Context;
 /// Which `[[section]]` a `manifest add|remove` verb targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
+    Mounts,
+    ServiceMaps,
+    CredentialProviders,
     Kernels,
     Assets,
     Networks,
@@ -16,6 +19,9 @@ impl std::str::FromStr for Section {
     type Err = anyhow::Error;
     fn from_str(value: &str) -> anyhow::Result<Self> {
         Ok(match value {
+            "service_maps" | "service-map" | "service-maps" => Self::ServiceMaps,
+            "mounts" | "mount" => Self::Mounts,
+            "credential_providers" | "credential-provider" => Self::CredentialProviders,
             "kernels" | "kernel" => Self::Kernels,
             "assets" | "asset" => Self::Assets,
             "networks" | "network" => Self::Networks,
@@ -48,6 +54,29 @@ fn remove_by<T>(
     );
     Ok(())
 }
+fn remove_entry<T>(
+    items: &mut Vec<Entry<T>>,
+    what: &str,
+    key: &str,
+    name: impl Fn(&T) -> &str,
+) -> anyhow::Result<()> {
+    remove_by(items, what, key, |item| entry_key(item, &name) == key)
+}
+/// Appends an inline entry or file reference whose key (name, alias or path) is new.
+fn push_entry<T>(
+    items: &mut Vec<Entry<T>>,
+    entry: Entry<T>,
+    what: &str,
+    name: impl Fn(&T) -> &str,
+) -> anyhow::Result<()> {
+    let key = entry_key(&entry, &name).to_owned();
+    anyhow::ensure!(
+        !items.iter().any(|item| entry_key(item, &name) == key),
+        "{what} {key:?} is already in the manifest"
+    );
+    items.push(entry);
+    Ok(())
+}
 
 impl Manifest {
     pub fn to_toml(&self) -> anyhow::Result<String> {
@@ -56,26 +85,29 @@ impl Manifest {
     /// Removes the entry whose name, alias or referenced file equals `key`.
     pub fn remove(&mut self, section: Section, key: &str) -> anyhow::Result<()> {
         match section {
+            Section::ServiceMaps => {
+                remove_entry(&mut self.service_maps, "service map", key, |m| &m.alias)
+            }
+            Section::Mounts => remove_entry(&mut self.mounts, "mount", key, |m| &m.name),
+            Section::CredentialProviders => remove_entry(
+                &mut self.credential_providers,
+                "credential provider",
+                key,
+                |p| &p.name,
+            ),
             Section::Kernels => remove_by(&mut self.kernels, "kernel", key, |k| {
                 k.name == key || k.alias == key
             }),
             Section::Assets => remove_by(&mut self.assets, "asset", key, |a| a.alias == key),
-            Section::Networks => remove_by(&mut self.networks, "network", key, |n| {
-                entry_key(n, |n| &n.name) == key
-            }),
+            Section::Networks => remove_entry(&mut self.networks, "network", key, |n| &n.name),
             Section::UpstreamProxies => {
-                remove_by(&mut self.upstream_proxies, "upstream proxy", key, |p| {
-                    entry_key(p, |p| &p.alias) == key
+                remove_entry(&mut self.upstream_proxies, "upstream proxy", key, |p| {
+                    &p.alias
                 })
             }
-            Section::Egress => remove_by(&mut self.egress, "egress policy", key, |e| {
-                entry_key(e, |e| &e.alias) == key
-            }),
-            Section::Secrets => remove_by(&mut self.secrets, "secret", key, |s| s.name == key),
-            Section::Vms => remove_by(&mut self.vms, "VM", key, |vm| {
-                vm.file.as_ref().is_some_and(|f| f.as_str() == key)
-                    || vm.config.as_ref().is_some_and(|c| c.vm.name == key)
-            }),
+            Section::Egress => remove_entry(&mut self.egress, "egress policy", key, |e| &e.alias),
+            Section::Secrets => remove_entry(&mut self.secrets, "secret", key, |s| &s.name),
+            Section::Vms => remove_by(&mut self.vms, "VM", key, |vm| vm.key() == Some(key)),
         }
     }
     /// Adds an entry after checking that its key is not already present.
@@ -100,71 +132,53 @@ impl Manifest {
         self.assets.push(entry);
         Ok(())
     }
-    pub fn add_secret(&mut self, entry: crate::SecretEntry) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            !self.secrets.iter().any(|s| s.name == entry.name),
-            "secret {:?} is already in the manifest",
-            entry.name
-        );
-        self.secrets.push(entry);
-        Ok(())
+    /// A declaration, or a secrets file by path; either key must be new.
+    pub fn add_secret(&mut self, entry: Entry<crate::SecretEntry>) -> anyhow::Result<()> {
+        push_entry(&mut self.secrets, entry, "secret", |s| &s.name)
     }
     pub fn add_network(&mut self, entry: Entry<firemage_wire::NetworkSpec>) -> anyhow::Result<()> {
-        let key = entry_key(&entry, |n| &n.name).to_owned();
-        anyhow::ensure!(
-            !self
-                .networks
-                .iter()
-                .any(|n| entry_key(n, |n| &n.name) == key),
-            "network {key:?} is already in the manifest"
-        );
-        self.networks.push(entry);
-        Ok(())
+        push_entry(&mut self.networks, entry, "network", |n| &n.name)
     }
     pub fn add_upstream_proxy(
         &mut self,
         entry: Entry<firemage_wire::UpstreamProxyInput>,
     ) -> anyhow::Result<()> {
-        let key = entry_key(&entry, |p| &p.alias).to_owned();
-        anyhow::ensure!(
-            !self
-                .upstream_proxies
-                .iter()
-                .any(|p| entry_key(p, |p| &p.alias) == key),
-            "upstream proxy {key:?} is already in the manifest"
-        );
-        self.upstream_proxies.push(entry);
-        Ok(())
+        push_entry(&mut self.upstream_proxies, entry, "upstream proxy", |p| {
+            &p.alias
+        })
     }
-    pub fn add_egress(&mut self, entry: Entry<crate::PolicyEntry>) -> anyhow::Result<()> {
-        let key = entry_key(&entry, |e| &e.alias).to_owned();
-        anyhow::ensure!(
-            !self
-                .egress
-                .iter()
-                .any(|e| entry_key(e, |e| &e.alias) == key),
-            "egress policy {key:?} is already in the manifest"
-        );
-        self.egress.push(entry);
-        Ok(())
+    pub fn add_egress(&mut self, entry: Entry<crate::PolicySource>) -> anyhow::Result<()> {
+        push_entry(&mut self.egress, entry, "egress policy", |e| &e.alias)
     }
+    pub fn add_mount(
+        &mut self,
+        entry: Entry<firemage_wire::MountDefinition>,
+    ) -> anyhow::Result<()> {
+        push_entry(&mut self.mounts, entry, "mount", |m| &m.name)
+    }
+    pub fn add_credential_provider(
+        &mut self,
+        entry: Entry<firemage_wire::CredentialProviderInput>,
+    ) -> anyhow::Result<()> {
+        push_entry(
+            &mut self.credential_providers,
+            entry,
+            "credential provider",
+            |p| &p.name,
+        )
+    }
+    pub fn add_service_map(
+        &mut self,
+        entry: Entry<firemage_wire::ServiceMapDefinition>,
+    ) -> anyhow::Result<()> {
+        push_entry(&mut self.service_maps, entry, "service map", |m| &m.alias)
+    }
+    /// A VM keyed by its file, or by `config.vm.name` for inline and `base` entries.
     pub fn add_vm(&mut self, entry: crate::VmEntry) -> anyhow::Result<()> {
+        entry.ensure_shape(self.vms.len() + 1)?;
+        let key = entry.key().context("VM entry has no key")?;
         anyhow::ensure!(
-            entry.file.is_some() != entry.config.is_some(),
-            "a VM entry needs exactly one of file or config"
-        );
-        let key = entry
-            .file
-            .as_ref()
-            .map(|f| f.as_str().to_owned())
-            .or_else(|| entry.config.as_ref().map(|c| c.vm.name.clone()))
-            .context("VM entry has no key")?;
-        anyhow::ensure!(
-            !self
-                .vms
-                .iter()
-                .any(|vm| vm.file.as_ref().is_some_and(|f| f.as_str() == key)
-                    || vm.config.as_ref().is_some_and(|c| c.vm.name == key)),
+            !self.vms.iter().any(|vm| vm.key() == Some(key)),
             "VM {key:?} is already in the manifest"
         );
         self.vms.push(entry);

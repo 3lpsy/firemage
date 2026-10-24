@@ -14,24 +14,30 @@ pub fn Security(vm: Value, onchanged: EventHandler<()>) -> Element {
     let auth = use_auth();
     let mut editing = use_signal(|| false);
     let mode = model::mode(&vm["spec"]);
+    let guest_agent = serde_json::from_value::<firemage_wire::VmSpec>(vm["spec"].clone())
+        .ok()
+        .is_some_and(|spec| spec.is_provisioned());
     let limits = model::LimitsDraft::from_spec(&vm["spec"]);
     let memory_ceiling = vm["spec"]["memory_mib"].as_u64().unwrap_or(256)
         + limits.0[0].parse::<u64>().unwrap_or(256);
     rsx! {
-        div { class: "heading compact vm-tab-heading",
-        h3 { "Host isolation"
-            Info { title: "VM security boundaries",
+        SectionHeading { title: "Host isolation", help_title: "VM security boundaries",
+            help: rsx! {
                 p { "The isolation mode controls the Firecracker process on the host. A jailed VM uses a private filesystem, non-root host identity, seccomp, and cgroup limits. Guest root does not grant host root." }
                 p { "Network access, proxy destinations, guest credentials, and boot file permissions are configured separately. Firemage copies boot assets and never mounts a host directory into the guest." }
                 p { "The mode is fixed when the VM is created. Create a new VM to change it. Trusted and external modes require explicit server operator opt-in." }
-            }
-        }
+                if mode == "jailed" { p { "CPU quota can apply while running. Other host limits require restart." } }
+            },
             if auth.is_admin() && mode == "jailed" {
                 button { onclick: move |_| editing.set(true), Icon { name: "edit", size: 16 } "Edit limits" }
             }
         }
         dl { class: "key-values",
             dt { "Mode" } dd { "{model::label(mode)}" }
+            dt { "Guest agent" } dd { if guest_agent { "Enabled" } else { "Disabled" } }
+            if guest_agent {
+                dt { "Agent path" } dd { code { "/firemage/input/firemage/firemage-guest" } }
+            }
             if mode == "jailed" {
                 dt { "Host identity" } dd { "Dedicated non-root UID/GID" }
                 dt { "Filesystem" } dd { "Private jail" }

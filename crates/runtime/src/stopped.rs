@@ -34,5 +34,5 @@ impl Runtime {
 }
 
 #[cfg(test)]
-#[path = "stopped_tests.rs"]
+#[path = "tests/stopped_tests.rs"]
 mod tests;

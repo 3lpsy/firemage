@@ -5,32 +5,41 @@ async fn policy_input(
     backend: &Backend,
     args: crate::inputs::PolicyArgs,
 ) -> anyhow::Result<EgressPolicyInput> {
-    let file: crate::inputs::PolicyFile = args.file()?;
-    anyhow::ensure!(
-        file.upstream_proxy.is_none() || file.upstream_proxy_id.is_none(),
-        "name the upstream proxy by alias or id, not both"
-    );
-    let upstream_proxy_id = match file.upstream_proxy {
-        Some(alias) => Some(crate::resolve::proxy(backend, &alias).await?),
-        None => file.upstream_proxy_id,
-    };
+    let mut file: crate::inputs::PolicyFile = args.file()?;
+    let mut proxies = std::collections::BTreeMap::new();
+    for reference in file.policy.proxy_references() {
+        proxies.insert(
+            reference.to_owned(),
+            crate::resolve::proxy(backend, reference).await?,
+        );
+    }
+    file.policy.map_proxy_references(|reference| {
+        proxies
+            .get(reference)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("upstream proxy not found"))
+    })?;
     let input = EgressPolicyInput {
         alias: file.alias,
         policy: file.policy,
-        upstream_proxy_id,
     };
     input.validate()?;
+    if let Err(warning) = input.policy.ensure_explicit_credential_schemes() {
+        eprintln!("warning: {warning}; `any` rules inject credentials over HTTPS only");
+    }
     Ok(input)
 }
 
 /// Egress policy catalog.
 #[derive(clap::Subcommand)]
 pub enum Command {
+    /// List the host Unix socket grants available to this owner.
+    UnixGrants,
     List,
     Get {
         id: String,
     },
-    /// Define a policy from `--file` or `--alias [--upstream-proxy] --rule ... --tunnel ...`.
+    /// Define a policy from `--file` or `--alias --rule ... --tunnel ...`.
     Create {
         #[command(flatten)]
         input: crate::inputs::PolicyArgs,
@@ -54,6 +63,7 @@ pub enum Command {
 
 pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
     match command {
+        Command::UnixGrants => crate::print(&backend.unix_tunnel_grants().await?),
         Command::List => crate::print(&backend.catalog_policies().await?),
         Command::Get { id } => {
             let id = crate::resolve::policy(backend, &id).await?;

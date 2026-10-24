@@ -1,0 +1,21 @@
+[package]
+name = "firemage-hardware-usbip"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+libc.workspace = true
+serde.workspace = true
+sha2.workspace = true
+hex.workspace = true
+uuid.workspace = true
+firemage-cgroup = { path = "../cgroup" }
+firemage-usbfs-adapter = { path = "../usbfs-adapter" }
+firemage-usbip-protocol = { path = "../usbip-protocol" }
+firemage-guest-control-protocol = { path = "../guest-control-protocol" }
+
+[dev-dependencies]
+tempfile.workspace = true
+serde_json.workspace = true

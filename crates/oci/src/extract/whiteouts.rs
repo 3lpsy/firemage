@@ -3,7 +3,10 @@ use super::{
     metadata::ExtractionBudget,
 };
 use anyhow::{Result, ensure};
-use rustix::{fs, io::Errno};
+use rustix::{
+    fs::{self, AtFlags, FileType, Mode, OFlags},
+    io::Errno,
+};
 use std::{
     ffi::OsStr,
     os::unix::ffi::OsStrExt,
@@ -42,22 +45,43 @@ pub(super) fn apply(root: &Root, whiteout: Whiteout, budget: &mut ExtractionBudg
             budget.forget(&location.path);
             Ok(())
         }),
-        Whiteout::Opaque(path) => root.directory(&path, false).and_then(|(fd, physical)| {
-            for entry in fs::Dir::read_from(&fd)? {
-                let entry = entry?;
-                let name = OsStr::from_bytes(entry.file_name().to_bytes());
-                if name == "." || name == ".." {
-                    continue;
-                }
-                let location = root.location(&physical.join(name), false)?;
-                remove(&location)?;
-                budget.forget(&location.path);
-            }
-            Ok(())
-        }),
+        Whiteout::Opaque(path) => opaque(root, &path, budget),
     };
     match result {
         Err(error) if error.downcast_ref::<Errno>() == Some(&Errno::NOENT) => Ok(()),
         other => other,
     }
+}
+
+// Clears the directory at `path` itself; a lower symlink or file there is removed, never followed.
+fn opaque(root: &Root, path: &Path, budget: &mut ExtractionBudget) -> Result<()> {
+    let (fd, physical) = if path.as_os_str().is_empty() {
+        root.directory(path, false)?
+    } else {
+        let location = root.location(path, false)?;
+        let stat = fs::statat(&location.parent, &location.name, AtFlags::SYMLINK_NOFOLLOW)?;
+        if FileType::from_raw_mode(stat.st_mode) != FileType::Directory {
+            remove(&location)?;
+            budget.forget(&location.path);
+            return Ok(());
+        }
+        let fd = fs::openat(
+            &location.parent,
+            &location.name,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+        (fd, location.path)
+    };
+    for entry in fs::Dir::read_from(&fd)? {
+        let entry = entry?;
+        let name = OsStr::from_bytes(entry.file_name().to_bytes());
+        if name == "." || name == ".." {
+            continue;
+        }
+        let location = root.location(&physical.join(name), false)?;
+        remove(&location)?;
+        budget.forget(&location.path);
+    }
+    Ok(())
 }

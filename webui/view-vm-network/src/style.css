@@ -6,16 +6,17 @@
 .net-tools input,.net-tools select{min-width:0;padding:7px 10px;font-size:12px}
 .net-tools select{width:auto;padding-right:30px}
 .net-tools .text{width:230px}.net-tools .port{width:90px}.net-tools .when{width:190px}
-.net-tools .net-when{font-size:12px;color:var(--muted);margin-left:6px}.net-tools .net-when:first-of-type{margin-left:auto}
+.net-tools .net-time{display:flex;align-items:center;gap:10px;flex:0 0 auto}.net-tools .net-time:first-of-type{margin-left:auto}
+.net-tools .net-when{font-size:12px;color:var(--muted);margin:0;width:auto}
 .net-table-scroll{overflow-x:auto}.net-more{margin-top:12px}
 .net-table td.num,.net-table th.num,.net-counters td.num{text-align:right;font-variant-numeric:tabular-nums}
 .net-table td.expander,.net-table th.expander{width:28px;padding-right:0}
 .net-table td.path{max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.net-table .icon-button[aria-expanded=true] svg{transform:rotate(90deg)}
+
 .net-table tr.marker td{color:var(--muted);font-size:11px;text-align:center;padding:7px 12px}
 .net-table tr.marker.boundary td{color:var(--muted)}.net-table tr.marker b{font-weight:500;color:var(--text);margin-right:8px}
 .net-table tr.marker:hover,.net-table tr.detail:hover{background:transparent}
-.net-table tr.detail td{padding:14px 16px 18px 44px}
+.net-table tr.detail td{padding:14px 16px 18px}
 .net-table .detail-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:28px}
 .net-table .key-values.compact{grid-template-columns:120px 1fr;gap:9px 14px;font-size:12px;margin:0}
 .net-table .headers{border:1px solid var(--line);padding:10px 12px;font-size:12px;line-height:1.7;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -24,3 +25,8 @@
 .status-allowed{color:var(--green)}.status-proxied{color:var(--purple)}.status-denied{color:var(--red)}
 .net-counters{max-width:520px;margin-top:8px}.net-counters-title{margin:24px 0 0;font-size:14px}
 @media(max-width:900px){.net-table .detail-grid{grid-template-columns:1fr}}
+
+.net-ws-state{display:block;font-size:11px;margin-top:3px;color:var(--muted)}.net-ws-open{color:var(--green)}.net-ws-note{margin:14px 0 0}.net-table .key-values dd{overflow-wrap:anywhere}.net-table .num{white-space:nowrap}
+.network-monitoring-controls { margin-bottom: 16px; }
+.network-monitoring-controls select { width: auto; min-width: 150px; }
+.network-monitoring-controls .vm-update-hint { margin-top: 8px; }

@@ -1,25 +1,38 @@
 use crate::Runtime;
 use anyhow::Context;
 use firemage_orm::{vm_runs, vms};
-use firemage_wire::{IsolationMode, Run, RunDelete, RunList, RunState, VmSpec};
+use firemage_wire::{Run, RunDelete, RunList, RunState, VmSpec};
 use std::path::PathBuf;
 
 impl Runtime {
     pub async fn runs(&self, owner: &str, id: &str) -> anyhow::Result<RunList> {
         firemage_queries::vm(&self.db, owner, id).await?;
-        Ok(RunList {
-            runs: firemage_queries::runs(&self.db, owner, id)
-                .await?
-                .into_iter()
-                .map(firemage_queries::run_view)
-                .collect(),
+        let mut runs: Vec<_> = firemage_queries::runs(&self.db, owner, id)
+            .await?
+            .into_iter()
+            .map(firemage_queries::run_view)
+            .collect();
+        let directory = self.directory(id).join("runs");
+        crate::spawn_blocking_operation(move || {
+            for run in &mut runs {
+                run.disk_usage = super::storage::measure(&directory.join(&run.id));
+            }
+            RunList { runs }
         })
+        .await
+        .map_err(Into::into)
     }
     pub async fn run(&self, owner: &str, id: &str, run_id: &str) -> anyhow::Result<Run> {
         firemage_queries::vm(&self.db, owner, id).await?;
-        Ok(firemage_queries::run_view(
-            firemage_queries::run(&self.db, owner, id, run_id).await?,
-        ))
+        let mut run =
+            firemage_queries::run_view(firemage_queries::run(&self.db, owner, id, run_id).await?);
+        let directory = self.run_directory(id, run_id);
+        crate::spawn_blocking_operation(move || {
+            run.disk_usage = super::storage::measure(&directory);
+            run
+        })
+        .await
+        .map_err(Into::into)
     }
     /// Deletes terminal runs with their files. Every id is checked before anything is removed,
     /// so a bad id fails the whole request and leaves every run in place.
@@ -41,42 +54,9 @@ impl Runtime {
         }
         let mut deleted = 0;
         for run in runs {
-            self.remove_run_files(&row, &run).await?;
-            firemage_queries::delete_events(&self.db, owner, id, Some(&run.id)).await?;
-            deleted +=
-                firemage_queries::delete_runs(&self.db, owner, id, std::slice::from_ref(&run.id))
-                    .await?;
+            deleted += self.remove_run(&row, &run).await?;
         }
         Ok(deleted)
-    }
-    /// Removes `runs/<run>` and, for jailed VMs, the jail hard links that still point at it so
-    /// the inodes are freed before the next start wipes the jail root.
-    async fn remove_run_files(&self, row: &vms::Model, run: &vm_runs::Model) -> anyhow::Result<()> {
-        let dir = self.run_directory(&row.id, &run.id);
-        if !dir.exists() {
-            return Ok(());
-        }
-        let spec: VmSpec = serde_json::from_str(&row.spec)?;
-        if spec.security.mode == IsolationMode::Jailed {
-            let resources = self.jail_root(row).join("resources");
-            let mut entries = tokio::fs::read_dir(&dir).await?;
-            while let Some(entry) = entries.next_entry().await? {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                let jail_name = if name == "disk.ext4" {
-                    "rootfs.ext4".to_owned()
-                } else if name.starts_with("drive-") && name.ends_with(".img") {
-                    name
-                } else {
-                    continue;
-                };
-                let link = resources.join(jail_name);
-                if crate::process::is_same_file(&link, &entry.path()).unwrap_or(false) {
-                    tokio::fs::remove_file(link).await?;
-                }
-            }
-        }
-        tokio::fs::remove_dir_all(dir).await?;
-        Ok(())
     }
     /// The run a read targets: the named one, else the latest.
     pub(crate) async fn resolve_run(

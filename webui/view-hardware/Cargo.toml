@@ -1,0 +1,17 @@
+[package]
+name = "firemage-webui-view-hardware"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dioxus.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid = { workspace = true, features = ["js"] }
+gloo-timers.workspace = true
+firemage-hardware-types = { path = "../../crates/hardware-types" }
+firemage-webui-provider-api = { path = "../provider-api" }
+firemage-webui-provider-auth = { path = "../provider-auth" }
+firemage-webui-component-controls = { path = "../component-controls" }
+firemage-webui-routes = { path = "../routes" }

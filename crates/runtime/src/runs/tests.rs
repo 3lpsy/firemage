@@ -10,9 +10,9 @@ use std::{
 fn job(extra: serde_json::Value) -> VmSpec {
     let mut spec = json!({
         "name":"job","kind":"job","security":{"mode":"trusted"},
-        "rootfs":{"kind":"oci","image":"example/runner:stable","size_mib":128},
+        "rootfs":{"kind":"oci","connection":{"route":{"mode":"direct"},"dns":"server"},"image":"example/runner:stable","size_mib":128},
         "workload":{"command":["/bin/sh","-c","exit 3"]},
-        "drives":[{"id":"data","asset":{"kind":"oci","image":"example/data:1"}}]
+        "drives":[{"id":"data","asset":{"kind":"oci","connection":{"route":{"mode":"direct"},"dns":"server"},"image":"example/data:1"}}]
     });
     for (key, value) in extra.as_object().unwrap() {
         spec[key] = value.clone();
@@ -99,9 +99,9 @@ fn stamp_follows_base_inputs_only() {
     }
     for changed in [
         json!({"workload":{"command":["/bin/sh","-c","exit 4"]}}),
-        json!({"rootfs":{"kind":"oci","image":"example/runner:next","size_mib":128}}),
+        json!({"rootfs":{"kind":"oci","connection":{"route":{"mode":"direct"},"dns":"server"},"image":"example/runner:next","size_mib":128}}),
         json!({"drives":[]}),
-        json!({"drives":[{"id":"data","asset":{"kind":"oci","image":"example/data:1"},"read_only":true}]}),
+        json!({"drives":[{"id":"data","asset":{"kind":"oci","connection":{"route":{"mode":"direct"},"dns":"server"},"image":"example/data:1"},"read_only":true}]}),
     ] {
         assert_ne!(
             base_stamp(&job(changed.clone())).unwrap(),
@@ -241,4 +241,46 @@ async fn finalize_records_why_an_exit_code_could_not_be_read() {
     assert_eq!(finished.exit_code, None);
     let error = finished.error.unwrap_or_default();
     assert!(error.starts_with("exit code unreadable: "), "{error}");
+}
+
+#[tokio::test]
+async fn history_measures_existing_disks_and_scopes_measurements_to_the_owner() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = firemage_queries::connect("sqlite::memory:").await.unwrap();
+    let owner = firemage_queries::add_user(&db, "disk-owner".into(), None, true, None)
+        .await
+        .unwrap();
+    let other = firemage_queries::add_user(&db, "other-owner".into(), None, true, None)
+        .await
+        .unwrap();
+    let runtime = runtime(directory.path(), db.clone());
+    let vm = runtime.define(&owner.id, job(json!({}))).await.unwrap();
+    let run = firemage_queries::insert_run(&db, &owner.id, &vm.id, None)
+        .await
+        .unwrap();
+    let path = runtime.run_directory(&vm.id, &run.id);
+    std::fs::create_dir_all(&path).unwrap();
+    let mut file = std::fs::File::create(path.join("disk.ext4")).unwrap();
+    file.set_len(8 * 1024 * 1024 * 1024).unwrap();
+    file.write_all(&[1; 4096]).unwrap();
+    file.sync_all().unwrap();
+    let history = runtime.runs(&owner.id, &vm.id).await.unwrap();
+    let usage = history.runs[0].disk_usage.as_ref().unwrap();
+    assert_eq!(usage.capacity_bytes, 8 * 1024 * 1024 * 1024);
+    assert_eq!(
+        usage.allocated_bytes,
+        file.metadata().unwrap().blocks() * 512
+    );
+    assert!(runtime.runs(&other.id, &vm.id).await.is_err());
+    assert!(runtime.run(&other.id, &vm.id, &run.id).await.is_err());
+    file.set_len(0).unwrap();
+    file.sync_all().unwrap();
+    let refreshed = runtime
+        .run(&owner.id, &vm.id, &run.id)
+        .await
+        .unwrap()
+        .disk_usage
+        .unwrap();
+    assert_eq!(refreshed.capacity_bytes, 0);
+    assert_eq!(refreshed.allocated_bytes, 0);
 }

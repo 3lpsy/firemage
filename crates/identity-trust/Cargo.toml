@@ -1,0 +1,22 @@
+[package]
+name = "firemage-identity-trust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio.workspace = true
+firemage-ssh-probe = { path = "../ssh-probe" }
+anyhow.workspace = true
+base64 = "0.22"
+sha2.workspace = true
+ssh-key = { version = "0.6.7", features = ["crypto"] }
+x509-parser = "0.18"
+openssl = "0.10.81"
+firemage-managed-identity-types = { path = "../managed-identity-types" }
+firemage-identity-ssh = { path = "../identity-ssh" }
+
+[dev-dependencies]
+russh = { version = "=0.63.3", default-features = false, features = ["ring", "rsa"] }
+rand = "0.8"
+tempfile = "3"

@@ -1,4 +1,4 @@
-use firemage_webui_provider_api::{get, request};
+use firemage_webui_provider_api::{get, update_vm};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -110,6 +110,6 @@ pub(crate) async fn save(id: &str, change: Change, csrf: &str) -> Result<(), Str
         return Err("Stop the VM before changing its environment.".into());
     }
     let spec = apply(&current["spec"], change)?;
-    request("PUT", &path, Some(spec), csrf).await?;
+    update_vm(&current, spec, csrf).await?;
     Ok(())
 }

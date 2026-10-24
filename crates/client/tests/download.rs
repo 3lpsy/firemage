@@ -38,3 +38,45 @@ async fn binary_download_checks_declared_and_streamed_limits() {
         server.join().unwrap();
     }
 }
+
+// Large transfers stream between the socket and a file; a download over its limit leaves
+// no partial file behind.
+#[tokio::test]
+async fn file_transfers_stream_and_clean_up_partial_downloads() {
+    use axum::{Router, body::Bytes, extract::DefaultBodyLimit, routing::get};
+    let payload: Vec<u8> = (0..3 * 1024 * 1024).map(|index| index as u8).collect();
+    let served = payload.clone();
+    let app = Router::new().route(
+        "/blob",
+        get(move || async move { served.clone() }).post(|body: Bytes| async move {
+            axum::Json(serde_json::json!({ "size": body.len(), "sum": body.iter().map(|b| *b as u64).sum::<u64>() }))
+        }),
+    ).layer(DefaultBodyLimit::disable());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let client = firemage_client::Client::new(&base, None, None).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("blob");
+    let size = client
+        .download_to("/blob", &output, payload.len() as u64)
+        .await
+        .unwrap();
+    assert_eq!(size, payload.len() as u64);
+    assert_eq!(std::fs::read(&output).unwrap(), payload);
+    let reply: serde_json::Value = client
+        .post_file("/blob", &output, payload.len() as u64)
+        .await
+        .unwrap();
+    assert_eq!(reply["size"], payload.len());
+    assert_eq!(reply["sum"], payload.iter().map(|b| *b as u64).sum::<u64>());
+    assert!(
+        client
+            .post_file::<serde_json::Value>("/blob", &output, 10)
+            .await
+            .is_err()
+    );
+    let small = directory.path().join("small");
+    assert!(client.download_to("/blob", &small, 10).await.is_err());
+    assert!(!small.exists());
+}

@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use firemage_webui_e2e::Harness;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -9,11 +9,20 @@ pub async fn catalog_switching(h: &Harness) -> Result<()> {
     h.driver
         .execute(include_str!("egress_loading_fixture.js"), vec![])
         .await?;
-    h.button("Egress policies").await?;
+    h.tab("Egress policies").await?;
     pending(h, "/v1/egress/policies").await?;
     loading(h, "Egress policies").await?;
+    tokio::time::sleep(Duration::from_millis(5500)).await;
+    let count = h.driver.execute(
+        "return window.__egressFetch.pending.filter(request => request.path === '/v1/egress/policies').length",
+        vec![],
+    ).await?;
+    ensure!(
+        count.json() == &json!(1),
+        "polling must not restart a slow pending catalog request"
+    );
 
-    h.button("Upstream proxies").await?;
+    h.tab("Upstream proxies").await?;
     pending(h, "/v1/egress/proxies").await?;
     release(
         h,
@@ -29,13 +38,19 @@ pub async fn catalog_switching(h: &Harness) -> Result<()> {
         .click()
         .await?;
     let proxies = h.api("/v1/egress/proxies").await?;
-    let id = proxies[0]["id"].as_str().expect("proxy id");
+    let id = proxies
+        .as_array()
+        .context("proxy catalog")?
+        .iter()
+        .find(|proxy| proxy["alias"] == "shared-exit")
+        .and_then(|proxy| proxy["id"].as_str())
+        .context("selected proxy id")?;
     let detail = format!("/v1/egress/proxies/{id}");
     pending(h, &detail).await?;
     ensure!(
         h.driver
             .find_all(By::Css(
-                ".egress-catalog-drawer button:not([aria-label='Close egress details'])"
+                ".catalog-drawer button:not([aria-label='Close egress details'])"
             ))
             .await?
             .is_empty(),
@@ -44,7 +59,7 @@ pub async fn catalog_switching(h: &Harness) -> Result<()> {
     release(h, &detail, Value::Null, 200).await?;
     h.text("System trust").await?;
 
-    h.button("Egress policies").await?;
+    h.tab("Egress policies").await?;
     pending(h, "/v1/egress/policies").await?;
     loading(h, "Egress policies").await?;
     release(
@@ -57,7 +72,7 @@ pub async fn catalog_switching(h: &Harness) -> Result<()> {
     h.text("Policy list unavailable").await?;
     ensure!(
         h.driver
-            .find_all(By::Css(".egress-catalog-table, .egress-catalog-drawer"))
+            .find_all(By::Css(".catalog-table, .catalog-drawer"))
             .await?
             .is_empty(),
         "failed policy request retained upstream content"
@@ -93,7 +108,7 @@ async fn pending(h: &Harness, path: &str) -> Result<()> {
 
 async fn release(h: &Harness, path: &str, body: Value, status: u16) -> Result<()> {
     h.driver.execute(
-        "const pending = window.__egressFetch.pending; const index = pending.findIndex(request => request.path === arguments[0]); if (index < 0) throw Error('No pending request'); pending.splice(index, 1)[0].release(arguments[1], arguments[2]);",
+        "const pending = window.__egressFetch.pending; const matches = pending.filter(request => request.path === arguments[0]); if (!matches.length) throw Error('No pending request'); for (const request of matches) { pending.splice(pending.indexOf(request), 1); request.release(arguments[1], arguments[2]); }",
         vec![json!(path), body, json!(status)],
     ).await?;
     Ok(())
@@ -102,7 +117,7 @@ async fn release(h: &Harness, path: &str, body: Value, status: u16) -> Result<()
 async fn loading(h: &Harness, tab: &str) -> Result<()> {
     // Two rendered frames also let an incorrectly retained request commit its result.
     let state = h.driver.execute_async(
-        "const done = arguments[arguments.length - 1]; requestAnimationFrame(() => requestAnimationFrame(() => done({tab: document.querySelector('.egress-catalog-page .tabs .active')?.textContent, content: document.querySelector('.egress-catalog')?.textContent, stale: document.querySelectorAll('.egress-catalog-table, .egress-catalog-drawer, [role=dialog]').length})));",
+        "const done = arguments[arguments.length - 1]; requestAnimationFrame(() => requestAnimationFrame(() => done({tab: document.querySelector('.catalog-page .tabs .active')?.firstChild?.textContent?.trim(), content: document.querySelector('.catalog')?.textContent, stale: document.querySelectorAll('.catalog-table, .catalog-drawer, [role=dialog]').length})));",
         vec![],
     ).await?;
     ensure!(

@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+firemage-asset-http = { path = "../asset-http" }
+firemage-outbound = { path = "../outbound" }
+firemage-request-signing = { path = "../request-signing" }
 anyhow.workspace = true
 libc.workspace = true
 tempfile.workspace = true
@@ -12,3 +15,10 @@ reqwest.workspace = true
 sha2.workspace = true
 hex.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+async-trait = "0.1"
+firemage-wire = { path = "../wire" }
+hmac = "0.12"
+rcgen = "0.13"
+tokio-rustls.workspace = true

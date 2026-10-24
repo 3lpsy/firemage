@@ -27,10 +27,14 @@ impl Runtime {
     ) -> anyhow::Result<()> {
         spec.validate()?;
         self.validate_dependencies(&row.owner_id, spec).await?;
+        self.ensure_hardware_spec(&row.id, &row.owner_id, spec)
+            .await?;
         let inputs = self.stage_inputs(row, spec, disks).await?;
         for call in firecracker_calls(spec, &inputs) {
             fc.call(&call.method, &call.path, call.body).await?;
         }
+        self.record_guest_boot(row, spec).await?;
+        self.adopt_guest_environment(&row.owner_id, &row.id).await;
         Ok(())
     }
     // Side effects live here: jail hard links, TAP creation and egress registration.
@@ -54,15 +58,24 @@ impl Runtime {
                 .await?;
             drives.push((drive.id.clone(), path, drive.read_only));
         }
+        // Volumes follow user drives as writable disks of this Persistent VM.
+        for volume in &spec.volumes {
+            let name = volume.file_name();
+            let path = self
+                .resource_path_from(row, spec, &dir.join(&name), &name, true)
+                .await?;
+            drives.push((volume.drive_id(), path, false));
+        }
         let network = if let Some(net) = &spec.network {
             let definition =
                 firemage_queries::network(&self.db, &row.owner_id, &net.network).await?;
             let definition: firemage_wire::NetworkSpec = serde_json::from_str(&definition.spec)?;
             Some(ResolvedNetwork {
                 attachment: net.clone(),
+                mac: net.mac()?.to_owned(),
                 gateway: definition.gateway,
-                netmask: definition.subnet.netmask(),
-                tap: self.network_tap(row, net, &spec.monitoring).await?,
+                netmask: definition.subnet.map(|net| net.netmask()),
+                tap: self.network_tap(row, net, &spec.monitoring, None).await?,
             })
         } else {
             None
@@ -83,10 +96,8 @@ impl Runtime {
                 None
             },
             drives,
-            vsock: spec
-                .web_terminal
-                .as_ref()
-                .map(|_| self.shell_device_path(row, spec)),
+            vsock: crate::guest_control::is_provisioned(spec)
+                .then(|| self.shell_device_path(row, spec)),
             network,
         })
     }

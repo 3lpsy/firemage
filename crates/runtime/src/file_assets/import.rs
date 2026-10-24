@@ -1,15 +1,20 @@
 use crate::Runtime;
+use anyhow::Context;
 use firemage_wire::{FileAsset, FileAssetImport};
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, io::Read};
 
 impl Runtime {
-    pub async fn import_file_asset(
+    pub(super) async fn import_file_asset_owned(
         &self,
         owner: &str,
         input: FileAssetImport,
     ) -> anyhow::Result<FileAsset> {
         input.validate()?;
+        anyhow::ensure!(
+            input.connection.is_some(),
+            "import connection must explicitly select Direct or an owned proxy"
+        );
         firemage_queries::user(&self.db, owner).await?;
         {
             let _guard = self.lock("file-assets").await;
@@ -17,12 +22,52 @@ impl Runtime {
                 .await?;
         }
         let catalog = self.file_catalog()?;
+        let source =
+            input
+                .connection
+                .clone()
+                .map(|connection| firemage_wire::RemoteResourceSource {
+                    auth: input.auth.clone(),
+                    git: None,
+                    resolved_commit: None,
+                    url: input.url.clone(),
+                    sha256: input.sha256.clone(),
+                    connection,
+                });
+        let (client, credentials, publication) = match &source {
+            Some(source) => {
+                let (client, credentials, publication) = self
+                    .resource_client_captured(
+                        owner,
+                        &source.connection,
+                        None,
+                        None,
+                        &source.auth.secret_names(),
+                    )
+                    .await?;
+                (Some(client), Some(credentials), Some(publication))
+            }
+            None => (None, None, None),
+        };
+        let auth = firemage_asset_http::AssetRequestAuth::new(
+            &input.url,
+            input.auth.clone(),
+            credentials.context("missing source credentials")?,
+        )?;
         let downloaded = catalog
-            .download(&input.url, input.sha256.as_deref())
+            .download_authenticated(
+                &input.url,
+                input.sha256.as_deref(),
+                client.as_ref().context("missing source route")?,
+                Some(&auth),
+            )
             .await?;
         let _guard = self.lock("file-assets").await;
         self.ensure_asset_alias_available(owner, &input.alias, None)
             .await?;
+        if let Some(client) = &client {
+            client.ensure_authorized().await?;
+        }
         let id = uuid::Uuid::new_v4().to_string();
         let row = firemage_orm::file_assets::Model {
             id: id.clone(),
@@ -35,12 +80,22 @@ impl Runtime {
             created_at: firemage_queries::now(),
             updated_at: firemage_queries::now(),
         };
+        let publication_journal = crate::catalog_publication::Publication::begin(
+            self,
+            crate::catalog_publication::Catalog::Assets,
+            vec![id.clone()],
+        )?;
         let name = id.clone();
-        tokio::task::spawn_blocking(move || catalog.publish(&name, downloaded.file)).await??;
-        if let Err(error) = firemage_queries::insert_file_asset(&self.db, row).await {
-            let _ = self.file_catalog()?.remove(&id);
-            return Err(error);
-        }
+        crate::spawn_blocking_operation(move || catalog.publish(&name, downloaded.file)).await??;
+        let recorded = firemage_queries::insert_file_asset_with_source(
+            &self.db,
+            row,
+            source.as_ref(),
+            publication.as_ref(),
+        )
+        .await;
+        publication_journal.cleanup(self).await;
+        recorded?;
         self.file_asset(owner, &id).await
     }
 
@@ -53,7 +108,7 @@ impl Runtime {
         self.file_assets(owner).await
     }
 
-    async fn discover_file_assets(&self, owner: &str) -> anyhow::Result<()> {
+    pub(super) async fn discover_file_assets(&self, owner: &str) -> anyhow::Result<()> {
         let catalog = self.file_catalog()?;
         let known: HashSet<_> = firemage_queries::all_file_asset_storage_names(&self.db)
             .await?
@@ -72,7 +127,7 @@ impl Runtime {
             let file = catalog.file(&entry.name)?;
             let maximum = self.config.asset_max_bytes();
             let (size, hash) =
-                tokio::task::spawn_blocking(move || fingerprint(file, maximum)).await??;
+                crate::spawn_blocking_operation(move || fingerprint(file, maximum)).await??;
             let alias = crate::catalog_alias::available_alias(&entry.name, &aliases);
             let row = firemage_orm::file_assets::Model {
                 id: uuid::Uuid::new_v4().to_string(),

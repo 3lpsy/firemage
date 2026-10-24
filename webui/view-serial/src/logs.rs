@@ -10,6 +10,7 @@ pub fn LogOutput(
     #[props(default)] tabs: Option<Element>,
     #[props(default)] run: Option<String>,
     #[props(default = true)] live: bool,
+    #[props(default)] tools: Option<Element>,
 ) -> Element {
     // A run-scoped log names its run in the page header; the VM-dir log covers the latest launch.
     let title = match (stream.as_str(), run.is_some()) {
@@ -54,7 +55,9 @@ pub fn LogOutput(
         }
         loop {
             gloo_timers::future::TimeoutFuture::new(2000).await;
-            refresh += 1;
+            if !output.pending() {
+                refresh += 1;
+            }
         }
     });
     use_effect(move || {
@@ -68,6 +71,7 @@ pub fn LogOutput(
             if let Some(tabs) = tabs.clone() { {tabs} }
             else { h3 { if legacy() { "Legacy combined output" } else { "{title}" } } }
             div { class: "serial-actions",
+                if let Some(tools) = tools.clone() { {tools} }
                 if tabs.is_some() {
                     Info { title: "Serial output", "Captured guest ttyS0 output, refreshed automatically. Programs must write to the guest console to appear here. Firecracker diagnostics have their own tab." }
                 }

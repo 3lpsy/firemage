@@ -1,89 +1,85 @@
 use crate::{fields, model};
 use dioxus::prelude::*;
-use firemage_webui_component_controls::{Editor, Info};
+use firemage_webui_component_controls::{Editor, Icon, SectionHeading};
+use firemage_webui_component_layout::{FormSection, SectionSpec};
 
-pub const SECTIONS: &[(&str, &str)] = &[
-    ("identity", "Identity"),
-    ("http", "HTTP rules"),
-    ("tunnels", "TCP tunnels"),
-    ("upstream", "Upstream proxy"),
-    ("tls", "Destination TLS"),
-];
+pub const IDENTITY: SectionSpec = SectionSpec::open("policy-section-identity", "Identity");
+pub const HTTP: SectionSpec = SectionSpec::open("policy-section-http", "HTTP rules");
+pub const TUNNELS: SectionSpec = SectionSpec::closed("policy-section-tunnels", "TCP tunnels");
+pub const SOCKS: SectionSpec =
+    SectionSpec::closed("policy-section-socks", "SOCKS destination rules");
+pub const TLS: SectionSpec = SectionSpec::closed("policy-section-tls", "Destination TLS");
+pub const SECTIONS: &[SectionSpec] = &[IDENTITY, HTTP, SOCKS, TUNNELS, TLS];
 
 #[component]
-pub fn Section(
-    id: &'static str,
-    title: &'static str,
-    summary: String,
-    #[props(default)] open: bool,
-    children: Element,
-) -> Element {
-    rsx! { details { id: "policy-section-{id}", class: "vm-form-section", open,
-        summary { strong { "{title}" } span { "{summary}" } }
-        div { class: "vm-form-section-body", {children} }
-    } }
+pub fn HttpSection(draft: Signal<model::Draft>) -> Element {
+    rsx! { ProtocolSection { draft } }
 }
+
 #[component]
-pub fn Index() -> Element {
-    rsx! { nav { class: "vm-form-index", "aria-label": "Policy configuration sections",
-        for &(id,title) in SECTIONS {
-            button { r#type: "button", "aria-controls": "policy-section-{id}", onclick: move |_| {
-                if let Some(element) = web_sys::window().and_then(|w|w.document()).and_then(|d|d.get_element_by_id(&format!("policy-section-{id}"))) {
-                    let _ = element.set_attribute("open", ""); element.scroll_into_view();
-                }
-            }, "{title}" }
-        }
-        p { class: "small muted", "All changes save together." }
-    } }
+pub fn SocksSection(draft: Signal<model::Draft>) -> Element {
+    rsx! { ProtocolSection { draft, socks: true } }
 }
+
 #[component]
-pub fn HttpSection(mut draft: Signal<model::Draft>) -> Element {
-    let enabled = draft.read().http;
-    let rules = draft.read().rules.len();
+fn ProtocolSection(mut draft: Signal<model::Draft>, #[props(default)] socks: bool) -> Element {
+    let enabled = if socks {
+        draft.read().socks_enabled
+    } else {
+        draft.read().http
+    };
+    let rules = if socks {
+        draft.read().socks.len()
+    } else {
+        draft.read().rules.len()
+    };
+    let protocol = if socks { "SOCKS" } else { "HTTP" };
+    let id = if socks {
+        "egress-socks-enabled"
+    } else {
+        "egress-http-enabled"
+    };
+    let help = if socks {
+        "SOCKS allows destination connections. HTTP paths, methods and headers cannot be checked inside them. Explicit denies win across all attached policies. Allow rules enable the VM listener for their TCP or UDP transports. Guest environment variables update on the next boot."
+    } else {
+        "Deny rules take precedence. The first matching allow rule selects the upstream. Hosts and methods accept * wildcards (*.example.com, P*). A rule covers HTTP and HTTPS unless narrowed; HTTPS is inspected using the Firemage CA. Empty destination CIDRs allow public IPs only, or let an upstream proxy resolve the name."
+    };
     rsx! {
-        div { class: "egress-http-section",
-            Section { id: "http", title: "HTTP rules", summary: format!("{rules} rules"), open: true,
-                Http { draft }
-            }
-            label { class: "switch-row egress-http-toggle",
-                span { if enabled { "Enabled" } else { "Disabled" } }
-                input {
-                    id: "egress-http-enabled", class: "toggle-switch", r#type: "checkbox", role: "switch",
-                    "aria-label": "Enable HTTP proxy", checked: enabled,
-                    onchange: move |event| draft.write().http = event.checked(),
+        FormSection { spec: if socks { SOCKS } else { HTTP }, summary: format!("{rules} rules"),
+            actions: rsx! {
+                label { class: "switch-row egress-protocol-toggle", r#for: id,
+                    span { if enabled { "Enabled" } else { "Disabled" } }
+                    input { id, class: "toggle-switch", r#type: "checkbox", role: "switch",
+                        "aria-label": "Enable {protocol} proxy", checked: enabled,
+                        onchange: move |event| { if socks { draft.write().socks_enabled = event.checked(); } else { draft.write().http = event.checked(); } }
+                    }
                 }
-            }
+            },
+            if enabled {
+                SectionHeading { title: "Rules", help_title: "{protocol} rules", help: rsx! { p { "{help}" } },
+                    button { r#type: "button", "aria-label": "Add {protocol} rule", onclick: move |_| {
+                        if socks { draft.write().socks.push(crate::socks_rules::new_rule()); }
+                        else { draft.write().rules.push(model::new_rule()); }
+                    }, Icon { name: "plus", size: 14 } "Add rule" }
+                }
+                if socks { crate::socks_rules::SocksRules { draft } } else { fields::HttpRules { draft } }
+                if rules == 0 { p { class: "small muted", "No {protocol} destinations are allowed." } }
+            } else { p { class: "small muted", "{protocol} proxy is disabled. Rules stay in this draft." } }
         }
     }
 }
 
-#[component]
-fn Http(mut draft: Signal<model::Draft>) -> Element {
-    rsx! {
-        if draft.read().http {
-            p { class: "small muted", "Deny rules override allow rules; anything no allow rule matches is denied. The VM keeps its existing guest-facing proxy port." }
-            div { class: "heading compact", h3 { "Rules"
-                Info { title: "HTTP rules", "Hosts and methods accept * wildcards (*.example.com, P*). A rule covers HTTP and HTTPS unless narrowed; HTTPS is inspected using the Firemage CA. Empty destination CIDRs allow public IPs only, or let an upstream proxy resolve the name." }
-            }
-                button { r#type: "button", onclick: move |_| draft.write().rules.push(model::new_rule()), "+ Add HTTP rule" }
-            }
-            fields::HttpRules { draft }
-            if draft.read().rules.is_empty() { p { class: "small muted", "No HTTP destinations are allowed." } }
-        } else {
-            p { class: "small muted", "HTTP proxy is disabled. Rules stay in this draft." }
-        }
-    }
-}
 #[component]
 pub fn Tunnels(mut draft: Signal<model::Draft>) -> Element {
     rsx! {
-        div { class: "heading compact", p { class: "small muted", "Map a gateway port to a fixed TCP destination. Guest clients use gateway:port." }
+        SectionHeading { title: "Tunnels", help: rsx! { p { "Map a gateway port to a TCP destination or an approved host Unix socket. Guest clients use gateway:port." } },
             button { r#type: "button", onclick: move |_| draft.write().tunnels.push(model::new_tunnel()), "+ Add TCP tunnel" }
         }
-        fields::Tunnels { draft }
+        crate::tunnels::Tunnels { draft }
         if draft.read().tunnels.is_empty() { p { class: "small muted", "No TCP tunnels configured." } }
     }
 }
+
 #[component]
 pub fn Tls(ca: Signal<String>) -> Element {
     rsx! {

@@ -27,8 +27,19 @@ pub async fn materialize_with_registry(
     command_override: Option<&[String]>,
 ) -> anyhow::Result<PathBuf> {
     asset.validate()?;
+    anyhow::ensure!(
+        asset.connection().is_none() || registry.routed_client.is_some(),
+        "asset connection must be resolved before materialization"
+    );
     let partial = destination.with_extension("partial");
-    let result = materialize_inner(asset, &partial, registry, command_override).await;
+    let result = async {
+        materialize_inner(asset, &partial, registry, command_override).await?;
+        if let Some(client) = &registry.routed_client {
+            client.ensure_authorized().await?;
+        }
+        anyhow::Ok(())
+    }
+    .await;
     if result.is_err() {
         let _ = tokio::fs::remove_file(&partial).await;
     }
@@ -53,7 +64,7 @@ async fn materialize_inner(
                 .await
                 .context("copying local asset")?;
         }
-        Asset::Remote { url, sha256 } => {
+        Asset::Remote { url, sha256, .. } => {
             anyhow::ensure!(
                 sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()),
                 "remote asset requires SHA-256 digest"
@@ -63,11 +74,21 @@ async fn materialize_inner(
                 url.scheme() == "https" && url.username().is_empty() && url.password().is_none(),
                 "asset URL must be HTTPS without credentials"
             );
-            let client = reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(std::time::Duration::from_secs(600))
-                .build()?;
-            let mut response = client.get(url).send().await?.error_for_status()?;
+            let client = match &registry.http_client {
+                Some(client) => client.clone(),
+                None => {
+                    firemage_outbound::client(
+                        &firemage_outbound::ClientPolicy {
+                            timeout: std::time::Duration::from_secs(600),
+                            ..Default::default()
+                        },
+                        &firemage_outbound::NoSecrets,
+                    )
+                    .await?
+                }
+            };
+            let mut response =
+                crate::remote::get_following_redirects(&client, url, registry).await?;
             let tmp = destination.with_extension("download");
             let result = async {
                 let mut file = tokio::fs::File::create(&tmp).await?;
@@ -109,8 +130,8 @@ pub async fn ext4(
     label: &str,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
-        (16..=32768).contains(&size_mib),
-        "disk size must be 16-32768 MiB"
+        (16..=firemage_wire::MAX_OCI_DISK_MIB).contains(&size_mib),
+        "disk size must be 16-65536 MiB"
     );
     let file = tokio::fs::OpenOptions::new()
         .write(true)

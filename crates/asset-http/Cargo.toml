@@ -1,0 +1,11 @@
+[package]
+name = "firemage-asset-http"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+firemage-wire = { path = "../wire" }
+firemage-request-signing = { path = "../request-signing" }
+anyhow.workspace = true
+reqwest.workspace = true
+base64 = "0.22"

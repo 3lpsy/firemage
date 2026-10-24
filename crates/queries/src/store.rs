@@ -8,6 +8,7 @@ pub async fn connect(url: &str) -> anyhow::Result<sea_orm::DatabaseConnection> {
     options.max_connections(1).sqlx_logging(false);
     let db = Database::connect(options).await?;
     Migrator::up(&db, None).await?;
+    crate::backfill_run_monitoring(&db).await?;
     Ok(db)
 }
 pub async fn user_by_name(

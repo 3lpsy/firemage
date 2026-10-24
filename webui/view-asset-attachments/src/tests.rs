@@ -8,7 +8,13 @@ fn forms_preserve_identity_paths_and_unix_permissions() {
     assert_eq!(forms[0].mode, "0755");
     assert_eq!(
         serde_json::to_value(attachments(&forms).unwrap()).unwrap(),
-        spec["attachments"]
+        serde_json::to_value(
+            serde_json::from_value::<Vec<firemage_wire::AssetAttachment>>(
+                spec["attachments"].clone()
+            )
+            .unwrap()
+        )
+        .unwrap()
     );
 }
 #[test]
@@ -41,4 +47,25 @@ fn secret_forms_roundtrip_names_without_becoming_public_asset_references() {
     let mut forms = forms;
     forms[0].destination = "/etc/../private".into();
     assert!(secret_attachments(&forms).is_err());
+}
+
+#[test]
+fn attachment_policies_and_install_identity_survive_editing() {
+    let spec = json!({"attachments":[{"attachment_id":"00000000-0000-0000-0000-000000000002",
+        "asset_id":"00000000-0000-0000-0000-000000000001", "destination":"/workspace/repo",
+        "refresh":"cached", "install":"once", "directory_mode":"overlay"}]});
+    let forms = from_spec(&spec);
+    let output = attachments(&forms).unwrap();
+    assert_eq!(
+        output[0].attachment_id.as_deref(),
+        Some("00000000-0000-0000-0000-000000000002")
+    );
+    assert_eq!(output[0].install, firemage_wire::AssetInstallPolicy::Once);
+    assert_eq!(
+        output[0].directory_mode,
+        firemage_wire::AssetDirectoryMode::Overlay
+    );
+    let mut conflicting = forms;
+    conflicting[0].refresh = firemage_wire::AssetRefreshPolicy::OnStart;
+    assert!(attachments(&conflicting).is_err());
 }

@@ -5,16 +5,22 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+firemage-update = { path = "../update" }
+firemage-outbound-types = { path = "../outbound-types" }
+firemage-hardware-types = { path = "../hardware-types" }
+firemage-unix-tunnel = { path = "../unix-tunnel" }
+firemage-credentials-types = { path = "../credentials-types" }
 anyhow.workspace = true
+ipnet.workspace = true
+libc.workspace = true
 serde.workspace = true
 toml.workspace = true
 clap.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 url.workspace = true
+tempfile.workspace = true
 
 firemage-egress-policy = { path = "../egress-policy" }
+firemage-redact = { path = "../redact" }
 firemage-wire = { path = "../wire" }
-
-[dev-dependencies]
-tempfile.workspace = true

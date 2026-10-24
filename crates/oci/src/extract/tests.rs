@@ -61,9 +61,11 @@ fn tar(items: &[Item<'_>]) -> Vec<u8> {
 fn apply(root: &Path, bytes: &[u8], budget: &mut ExtractionBudget) -> anyhow::Result<()> {
     let mut layer = tempfile::NamedTempFile::new()?;
     layer.write_all(bytes)?;
+    let spool = tempfile::tempdir()?;
     apply_layer(
         root,
-        layer.path(),
+        layer.reopen()?,
+        spool.path(),
         TAR,
         &format!("sha256:{:x}", Sha256::digest(bytes)),
         budget,
@@ -152,6 +154,48 @@ fn whiteouts_through_guest_links_cannot_delete_host_files() {
     )
     .unwrap();
     assert_eq!(fs::read(outside.path().join("sentinel")).unwrap(), b"host");
+}
+
+#[test]
+fn opaque_directory_replacing_a_lower_symlink_keeps_the_link_target() {
+    let root = private_root();
+    let mut budget = budget();
+    apply(
+        root.path(),
+        &tar(&[
+            file("usr/lib/libc.so", b"libc"),
+            link("lib", "usr/lib", b'2'),
+        ]),
+        &mut budget,
+    )
+    .unwrap();
+    let directory = Item {
+        path: "lib/",
+        kind: b'5',
+        target: None,
+        data: b"",
+        mode: 0o755,
+    };
+    apply(
+        root.path(),
+        &tar(&[
+            directory,
+            file("lib/.wh..wh..opq", b""),
+            file("lib/new", b"new"),
+        ]),
+        &mut budget,
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(root.path().join("usr/lib/libc.so")).unwrap(),
+        b"libc"
+    );
+    assert!(
+        fs::symlink_metadata(root.path().join("lib"))
+            .unwrap()
+            .is_dir()
+    );
+    assert_eq!(fs::read(root.path().join("lib/new")).unwrap(), b"new");
 }
 
 #[test]
@@ -306,12 +350,22 @@ fn raw_gzip_and_zstd_use_the_same_verified_content() {
         let mut file = tempfile::NamedTempFile::new().unwrap();
         file.write_all(&content).unwrap();
         let digest = format!("sha256:{:x}", Sha256::digest(&bytes));
-        apply_layer(root.path(), file.path(), media_type, &digest, &mut budget()).unwrap();
+        let spool = tempfile::tempdir().unwrap();
+        apply_layer(
+            root.path(),
+            file.reopen().unwrap(),
+            spool.path(),
+            media_type,
+            &digest,
+            &mut budget(),
+        )
+        .unwrap();
         assert_eq!(fs::read(root.path().join("content")).unwrap(), b"verified");
         assert!(
             apply_layer(
                 root.path(),
-                file.path(),
+                file.reopen().unwrap(),
+                spool.path(),
                 media_type,
                 "sha256:incorrect",
                 &mut budget()

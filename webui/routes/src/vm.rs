@@ -1,35 +1,15 @@
-/// Sub tabs grouped under Overview.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum OverviewTab {
-    #[default]
-    Resources,
-    Isolation,
-    Configuration,
-}
-/// Sub tabs grouped under Network; each selects the event kinds its table lists.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum NetworkTab {
-    #[default]
-    Flows,
-    Proxy,
-    Tunnels,
-    Dns,
-}
-/// Sub tabs grouped under Advanced.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum AdvancedTab {
-    #[default]
-    Metadata,
-    FirecrackerLogs,
-    FirecrackerApi,
-}
+use crate::{AdvancedTab, BootTab, EgressTab, NetworkTab, OverviewTab, StorageTab};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VmTab {
     Overview(OverviewTab),
-    Egress,
+    Egress(EgressTab),
     Environment,
-    Attachments,
-    Boot,
+    Credentials,
+    Storage(StorageTab),
+    Services,
+    Hardware,
+    Boot(BootTab),
     Serial,
     Network(NetworkTab),
     WebShell,
@@ -45,16 +25,19 @@ impl Default for VmTab {
 }
 impl VmTab {
     /// Top-level tab row; grouped entries carry their default sub tab.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 15] = [
         Self::Overview(OverviewTab::Resources),
-        Self::Egress,
-        Self::Environment,
-        Self::Attachments,
-        Self::Boot,
         Self::Serial,
+        Self::Storage(StorageTab::Attachments),
+        Self::Environment,
+        Self::Credentials,
+        Self::Egress(EgressTab::Policy),
         Self::Network(NetworkTab::Flows),
+        Self::Services,
         Self::WebShell,
+        Self::Hardware,
         Self::Files,
+        Self::Boot(BootTab::Userdata),
         Self::Snapshots,
         Self::History,
         Self::Advanced(AdvancedTab::Metadata),
@@ -64,11 +47,32 @@ impl VmTab {
         Self::Overview(OverviewTab::Isolation),
         Self::Overview(OverviewTab::Configuration),
     ];
-    const NETWORK: [Self; 4] = [
+    const STORAGE: [Self; 4] = [
+        Self::Storage(StorageTab::Attachments),
+        Self::Storage(StorageTab::Mounts),
+        Self::Storage(StorageTab::Volumes),
+        Self::Storage(StorageTab::RootDisk),
+    ];
+    const NETWORK: [Self; 5] = [
         Self::Network(NetworkTab::Flows),
         Self::Network(NetworkTab::Proxy),
         Self::Network(NetworkTab::Tunnels),
         Self::Network(NetworkTab::Dns),
+        Self::Network(NetworkTab::Service),
+    ];
+    const EGRESS: [Self; 5] = [
+        Self::Egress(EgressTab::Policy),
+        Self::Egress(EgressTab::Proxy),
+        Self::Egress(EgressTab::Rules),
+        Self::Egress(EgressTab::Socks),
+        Self::Egress(EgressTab::Tunnels),
+    ];
+    const BOOT: [Self; 5] = [
+        Self::Boot(BootTab::Userdata),
+        Self::Boot(BootTab::Configuration),
+        Self::Boot(BootTab::SeedDisk),
+        Self::Boot(BootTab::Files),
+        Self::Boot(BootTab::MemoryManagement),
     ];
     const ADVANCED: [Self; 3] = [
         Self::Advanced(AdvancedTab::Metadata),
@@ -87,7 +91,10 @@ impl VmTab {
     pub fn group(self) -> Self {
         match self {
             Self::Overview(_) => Self::Overview(OverviewTab::default()),
+            Self::Storage(_) => Self::Storage(StorageTab::default()),
             Self::Network(_) => Self::Network(NetworkTab::default()),
+            Self::Egress(_) => Self::Egress(EgressTab::default()),
+            Self::Boot(_) => Self::Boot(BootTab::default()),
             Self::Advanced(_) => Self::Advanced(AdvancedTab::default()),
             other => other,
         }
@@ -95,7 +102,10 @@ impl VmTab {
     pub fn sub_tabs(self) -> &'static [Self] {
         match self {
             Self::Overview(_) => &Self::OVERVIEW,
+            Self::Storage(_) => &Self::STORAGE,
             Self::Network(_) => &Self::NETWORK,
+            Self::Egress(_) => &Self::EGRESS,
+            Self::Boot(_) => &Self::BOOT,
             Self::Advanced(_) => &Self::ADVANCED,
             _ => &[],
         }
@@ -105,15 +115,30 @@ impl VmTab {
             Self::Overview(OverviewTab::Resources) => "Resources",
             Self::Overview(OverviewTab::Isolation) => "Isolation",
             Self::Overview(OverviewTab::Configuration) => "Configuration",
-            Self::Egress => "Egress",
+            Self::Egress(EgressTab::Policy) => "Policy",
+            Self::Egress(EgressTab::Proxy) => "Proxy",
+            Self::Egress(EgressTab::Rules) => "Rules",
+            Self::Egress(EgressTab::Socks) => "SOCKS5",
+            Self::Egress(EgressTab::Tunnels) => "Tunnels",
             Self::Environment => "Environment",
-            Self::Attachments => "Attachments",
-            Self::Boot => "Boot",
+            Self::Credentials => "Credentials",
+            Self::Storage(StorageTab::Attachments) => "Attachments",
+            Self::Storage(StorageTab::Mounts) => "Mounts",
+            Self::Storage(StorageTab::Volumes) => "Volumes",
+            Self::Storage(StorageTab::RootDisk) => "Root Disk",
+            Self::Services => "Services",
+            Self::Hardware => "Hardware",
+            Self::Boot(BootTab::Userdata) => "Userdata",
+            Self::Boot(BootTab::Configuration) => "Resolved configuration",
+            Self::Boot(BootTab::SeedDisk) => "Seed Disk",
+            Self::Boot(BootTab::Files) => "Boot files",
+            Self::Boot(BootTab::MemoryManagement) => "Memory Management",
             Self::Serial => "Serial",
             Self::Network(NetworkTab::Flows) => "Flows",
             Self::Network(NetworkTab::Proxy) => "Proxy",
             Self::Network(NetworkTab::Tunnels) => "Tunnels",
             Self::Network(NetworkTab::Dns) => "DNS",
+            Self::Network(NetworkTab::Service) => "Service",
             Self::WebShell => "Web Shell",
             Self::Files => "Files",
             Self::Snapshots => "Snapshots",
@@ -127,7 +152,10 @@ impl VmTab {
     pub fn group_label(self) -> &'static str {
         match self {
             Self::Overview(_) => "Overview",
+            Self::Storage(_) => "Storage",
             Self::Network(_) => "Network",
+            Self::Egress(_) => "Egress",
+            Self::Boot(_) => "Boot",
             Self::Advanced(_) => "Advanced",
             other => other.label(),
         }
@@ -135,10 +163,13 @@ impl VmTab {
     fn group_slug(self) -> &'static str {
         match self {
             Self::Overview(_) => "overview",
-            Self::Egress => "egress",
+            Self::Egress(_) => "egress",
             Self::Environment => "environment",
-            Self::Attachments => "attachments",
-            Self::Boot => "boot",
+            Self::Credentials => "credentials",
+            Self::Storage(_) => "storage",
+            Self::Services => "services",
+            Self::Hardware => "hardware",
+            Self::Boot(_) => "boot",
             Self::Serial => "serial",
             Self::Network(_) => "network",
             Self::WebShell => "web-shell",
@@ -153,10 +184,25 @@ impl VmTab {
             Self::Overview(OverviewTab::Resources) => return None,
             Self::Overview(OverviewTab::Isolation) => "isolation",
             Self::Overview(OverviewTab::Configuration) => "configuration",
+            Self::Storage(StorageTab::Attachments) => "attachments",
+            Self::Storage(StorageTab::Mounts) => "mounts",
+            Self::Storage(StorageTab::Volumes) => "volumes",
+            Self::Storage(StorageTab::RootDisk) => "root-disk",
             Self::Network(NetworkTab::Flows) => return None,
             Self::Network(NetworkTab::Proxy) => "proxy",
             Self::Network(NetworkTab::Tunnels) => "tunnels",
             Self::Network(NetworkTab::Dns) => "dns",
+            Self::Network(NetworkTab::Service) => "service",
+            Self::Egress(EgressTab::Policy) => "policy",
+            Self::Egress(EgressTab::Proxy) => "proxy",
+            Self::Egress(EgressTab::Rules) => "rules",
+            Self::Egress(EgressTab::Socks) => "socks",
+            Self::Egress(EgressTab::Tunnels) => "tunnels",
+            Self::Boot(BootTab::Userdata) => "userdata",
+            Self::Boot(BootTab::Configuration) => "configuration",
+            Self::Boot(BootTab::SeedDisk) => "seed-disk",
+            Self::Boot(BootTab::Files) => "files",
+            Self::Boot(BootTab::MemoryManagement) => "memory-management",
             Self::Advanced(AdvancedTab::Metadata) => "metadata",
             Self::Advanced(AdvancedTab::FirecrackerLogs) => "firecracker-logs",
             Self::Advanced(AdvancedTab::FirecrackerApi) => "firecracker-api",
@@ -176,8 +222,10 @@ impl VmTab {
         let legacy = match group {
             "configuration" => Some(Self::Overview(OverviewTab::Configuration)),
             "isolation" | "security" => Some(Self::Overview(OverviewTab::Isolation)),
+            "attachments" => Some(Self::Storage(StorageTab::Attachments)),
             "metadata" => Some(Self::Advanced(AdvancedTab::Metadata)),
             "firecracker-logs" => Some(Self::Advanced(AdvancedTab::FirecrackerLogs)),
+            "userdata" => Some(Self::Boot(BootTab::Userdata)),
             _ => None,
         };
         if let Some(tab) = legacy.filter(|_| sub.is_empty()) {
@@ -195,59 +243,7 @@ impl VmTab {
             .unwrap_or(parent)
     }
 }
-#[derive(Debug, PartialEq, Eq)]
-pub enum VmPath {
-    Inventory,
-    Create,
-    Edit(String),
-    /// `run` scopes the tabs to one Job run: `#vms/{id}/runs/{run}/{group}[/{sub}]`.
-    Detail {
-        id: String,
-        tab: VmTab,
-        run: Option<String>,
-    },
-}
-pub fn parse_vm_path(path: &str) -> VmPath {
-    if path.is_empty() {
-        return VmPath::Inventory;
-    }
-    if path == "new" {
-        return VmPath::Create;
-    }
-    let (id, suffix) = path.split_once('/').unwrap_or((path, ""));
-    if id.is_empty() {
-        return VmPath::Inventory;
-    }
-    if suffix == "edit" {
-        return VmPath::Edit(id.into());
-    }
-    let (run, suffix) = match suffix.strip_prefix("runs/") {
-        Some(rest) => {
-            let (run, tab) = rest.split_once('/').unwrap_or((rest, ""));
-            if run.is_empty() {
-                return VmPath::Inventory;
-            }
-            (Some(run.to_owned()), tab)
-        }
-        None => (None, suffix),
-    };
-    if suffix.matches('/').count() > 1 {
-        return VmPath::Inventory;
-    }
-    VmPath::Detail {
-        id: id.into(),
-        tab: VmTab::from_slug(suffix),
-        run,
-    }
-}
-/// Fragment path (without `#`) of a VM tab, optionally scoped to one run.
-pub fn vm_tab_path(id: &str, tab: VmTab, run: Option<&str>) -> String {
-    match run {
-        Some(run) => format!("vms/{id}/runs/{run}/{}", tab.slug()),
-        None => format!("vms/{id}/{}", tab.slug()),
-    }
-}
 
 #[cfg(test)]
-#[path = "vm_tests.rs"]
+#[path = "tests/vm_tests.rs"]
 mod tests;

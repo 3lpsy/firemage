@@ -10,6 +10,9 @@ pub struct Filter {
     /// Comma list of flow, http, tunnel, dns, drop, marker.
     #[arg(long)]
     pub kind: Option<String>,
+    /// HTTP requests or WebSocket attempts and connections: http or websocket.
+    #[arg(long, value_parser = ["http", "websocket"])]
+    pub protocol: Option<String>,
     /// allowed, denied, failed or unknown.
     #[arg(long)]
     pub verdict: Option<String>,
@@ -35,6 +38,15 @@ impl Filter {
         let filter = NetworkEventFilter {
             run,
             kind: self.kind,
+            protocol: self
+                .protocol
+                .as_deref()
+                .map(|value| match value {
+                    "http" => Ok(firemage_wire::NetworkProtocol::Http),
+                    "websocket" => Ok(firemage_wire::NetworkProtocol::WebSocket),
+                    _ => anyhow::bail!("protocol must be http or websocket"),
+                })
+                .transpose()?,
             verdict: self
                 .verdict
                 .as_deref()
@@ -131,8 +143,11 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
         Command::Pcap { id, run, output } => {
             let vm = crate::resolve::vm(backend, &id).await?;
             let run = crate::resolve::run(backend, &vm, run.as_deref()).await?;
-            let bytes = backend.network_pcap(&vm, run.as_deref()).await?;
-            crate::save_new(&output, &bytes)
+            let size = backend
+                .download_network_pcap(&vm, run.as_deref(), &output)
+                .await?;
+            eprintln!("Saved {size} bytes to {}", output.display());
+            Ok(())
         }
     }
 }

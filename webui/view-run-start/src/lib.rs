@@ -3,8 +3,10 @@
 mod environment;
 mod overrides;
 mod tabs;
+mod userdata;
 use dioxus::prelude::*;
-use firemage_webui_component_controls::{Editor, Field, Modal, Notice, ShellEditor};
+use firemage_webui_component_code::{CodeEditor, Syntax};
+use firemage_webui_component_controls::{Editor, Field, Modal, Notice};
 use firemage_webui_provider_api::{encode, request, text};
 use firemage_webui_provider_auth::use_auth;
 use overrides::{Baseline, Draft};
@@ -16,6 +18,7 @@ pub fn StartWithOverrides(
     vm: Value,
     onclose: EventHandler<()>,
     onstarted: EventHandler<()>,
+    onstopped: EventHandler<()>,
 ) -> Element {
     let auth = use_auth();
     let baseline = use_hook(|| Baseline::of(&vm["spec"]));
@@ -30,9 +33,16 @@ pub fn StartWithOverrides(
     // Tab whose fields rejected the last submit; cleared by the next one.
     let mut invalid = use_signal(|| None::<Tab>);
     let mut busy = use_signal(|| false);
+    let mut stopping = use_signal(|| false);
+    let mut generation = use_signal(|| 0u64);
     let mut error = use_signal(String::new);
     let is_oci = vm["spec"]["rootfs"]["kind"] == "oci";
     let has_network = vm["spec"]["network"].is_object();
+    let userdata_asset = vm["spec"]["userdata_asset"].as_str().map(str::to_owned);
+    let path = format!("/v1/vms/{}/actions", encode(&text(&vm, "id")));
+    let start_path = path.clone();
+    let can_stop = !vm["spec"]["socket"].is_string()
+        && matches!(vm["state"].as_str(), Some("starting" | "running"));
     rsx! {
         style { {include_str!("style.css")} }
         Modal { title: "Start with overrides", onclose: move |_| { if !busy() { onclose.call(()); } },
@@ -47,10 +57,16 @@ pub fn StartWithOverrides(
                     Err((tab, message)) => { invalid.set(Some(tab)); active.set(tab); error.set(message); return; }
                 }
                 invalid.set(None);
-                let path = format!("/v1/vms/{}/actions", encode(&text(&vm, "id")));
+                let path = start_path.clone();
+                generation += 1;
+                let attempt = generation();
+                let session = auth.session_revision();
                 busy.set(true); error.set(String::new());
                 spawn(async move {
-                    match request("POST", &path, Some(body), &auth.csrf()).await {
+                    let result = request("POST", &path, Some(body), &auth.csrf()).await;
+                    if generation() != attempt { return; }
+                    if auth.session_revision() != session { busy.set(false); return; }
+                    match result {
                         Ok(_) => onstarted.call(()), Err(message) => error.set(message),
                     }
                     busy.set(false);
@@ -62,7 +78,10 @@ pub fn StartWithOverrides(
                     Notice { message: error() }
                     div { class: "run-start-panel",
                         match active() {
-                            Tab::Userdata => rsx! { ShellEditor { label: "Userdata", show_label: false, id: "run-userdata", value: userdata, rows: 10, disabled: busy() } },
+                            Tab::Userdata => rsx! {
+                                if let Some(id) = userdata_asset.clone() { userdata::AssetNote { id } }
+                                CodeEditor { label: "Userdata", show_label: false, id: "run-userdata", value: userdata, syntax: Syntax::Shell, rows: 10, disabled: busy() }
+                            },
                             Tab::Environment => rsx! { environment::EnvironmentRows { rows: environment } },
                             Tab::Resources => rsx! {
                                 div { class: "run-start-resources",
@@ -89,6 +108,28 @@ pub fn StartWithOverrides(
                     }
                 }
                 div { class: "actions end",
+                    if busy() {
+                        button { r#type: "button", class: "danger subtle", disabled: stopping() || !can_stop,
+                            onclick: move |_| {
+                                if stopping() || !can_stop { return; }
+                                let path = path.clone();
+                                generation += 1;
+                                let attempt = generation();
+                                let session = auth.session_revision();
+                                stopping.set(true); error.set(String::new());
+                                spawn(async move {
+                                    let result = request("POST", &path, Some(json!({"action":"stop"})), &auth.csrf()).await;
+                                    if generation() != attempt { return; }
+                                    stopping.set(false); busy.set(false);
+                                    if auth.session_revision() != session { return; }
+                                    match result {
+                                        Ok(_) => onstopped.call(()), Err(message) => error.set(message),
+                                    }
+                                });
+                            },
+                            if stopping() { "Stopping…" } else { "Force Stop" }
+                        }
+                    }
                     button { r#type: "button", disabled: busy(), onclick: move |_| onclose.call(()), "Cancel" }
                     button { r#type: "submit", class: "primary", disabled: busy(), if busy() { "Starting…" } else { "Start run" } }
                 }

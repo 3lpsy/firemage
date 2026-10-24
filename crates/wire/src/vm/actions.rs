@@ -1,4 +1,4 @@
-use crate::{RunOverrides, VmSpec};
+use crate::{Asset, RunOverrides, VmSpec};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -10,6 +10,7 @@ pub enum VmState {
     Starting,
     Running,
     Paused,
+    Stopping,
     Stopped,
     Failed,
     Unknown,
@@ -19,10 +20,19 @@ pub struct Vm {
     pub id: String,
     pub owner_id: String,
     pub spec: VmSpec,
+    #[serde(default)]
+    pub spec_revision: String,
     pub state: VmState,
     pub error: Option<String>,
+    /// Exact run created by a successful Job Start action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_operation: Option<super::VmStopOperation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shutdown_operation: Option<super::VmShutdownOperation>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum VmAction {
     /// Boots the VM; a Job may carry per-run overrides, a Persistent VM rejects them.
@@ -36,6 +46,10 @@ pub enum VmAction {
     Resume,
     Shutdown,
     Stop,
+    /// Stops only if this run is still active; a later run is left alone.
+    StopRun {
+        run_id: String,
+    },
     Refresh,
     Snapshot {
         snapshot_path: String,
@@ -48,7 +62,54 @@ pub enum VmAction {
     Metadata {
         value: Value,
     },
+    /// Rebuilds a stopped Persistent root disk from its image, or from `rootfs` when given;
+    /// volumes, drives and grants are kept.
+    Rebuild {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rootfs: Option<Asset>,
+    },
 }
+/// `Metadata` carries MMDS values; every other variant prints as derived.
+impl std::fmt::Debug for VmAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Start { overrides } => f
+                .debug_struct("Start")
+                .field("overrides", overrides)
+                .finish(),
+            Self::Snapshot {
+                snapshot_path,
+                memory_path,
+            } => f
+                .debug_struct("Snapshot")
+                .field("snapshot_path", snapshot_path)
+                .field("memory_path", memory_path)
+                .finish(),
+            Self::Restore {
+                snapshot_path,
+                memory_path,
+            } => f
+                .debug_struct("Restore")
+                .field("snapshot_path", snapshot_path)
+                .field("memory_path", memory_path)
+                .finish(),
+            Self::Metadata { .. } => f
+                .debug_struct("Metadata")
+                .field("value", &firemage_redact::Redacted)
+                .finish(),
+            Self::Rebuild { rootfs } => f.debug_struct("Rebuild").field("rootfs", rootfs).finish(),
+            Self::Prepare => f.write_str("Prepare"),
+            Self::Launch => f.write_str("Launch"),
+            Self::Pause => f.write_str("Pause"),
+            Self::Resume => f.write_str("Resume"),
+            Self::Shutdown => f.write_str("Shutdown"),
+            Self::Stop => f.write_str("Stop"),
+            Self::StopRun { run_id } => f.debug_struct("StopRun").field("run_id", run_id).finish(),
+            Self::Refresh => f.write_str("Refresh"),
+        }
+    }
+}
+
 impl VmAction {
     pub fn start() -> Self {
         Self::Start { overrides: None }
@@ -63,10 +124,12 @@ impl VmAction {
             Self::Resume => "resume",
             Self::Shutdown => "shutdown",
             Self::Stop => "stop",
+            Self::StopRun { .. } => "stop-run",
             Self::Refresh => "refresh",
             Self::Snapshot { .. } => "snapshot",
             Self::Restore { .. } => "restore",
             Self::Metadata { .. } => "metadata",
+            Self::Rebuild { .. } => "rebuild",
         }
     }
 }

@@ -7,7 +7,7 @@ use crate::{
 };
 use firemage_wire::{NetworkEvent, NetworkEventKind, Verdict};
 use serde_json::{Map, Value, json};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 
 const TIMEOUT_MS: i64 = DNS_TIMEOUT_SECS * 1000;
 
@@ -16,12 +16,15 @@ struct Pending {
     at: i64,
     qname: String,
     qtype: u16,
+    sequence: u64,
+    verdict: Verdict,
 }
 
 #[derive(Default)]
 pub(super) struct DnsPending {
-    map: HashMap<(u16, u16), Pending>,
-    order: VecDeque<(u16, u16)>,
+    map: HashMap<(FlowKey, u16), Pending>,
+    order: BTreeMap<u64, (FlowKey, u16)>,
+    next_sequence: u64,
 }
 
 impl DnsPending {
@@ -34,15 +37,20 @@ impl DnsPending {
         out: &mut Vec<NetworkEvent>,
         verdict: Verdict,
     ) {
+        let id = (key, message.id);
+        if let Some(previous) = self.map.remove(&id) {
+            self.order.remove(&previous.sequence);
+        }
         while self.map.len() >= DNS_PENDING {
-            let Some(id) = self.order.pop_front() else {
+            let Some((_, id)) = self.order.pop_first() else {
                 break;
             };
             if let Some(pending) = self.map.remove(&id) {
-                out.push(row(&pending, None, at, verdict));
+                out.push(row(&pending, None, at, pending.verdict));
             }
         }
-        let id = (key.guest_port.unwrap_or(0), message.id);
+        let sequence = self.next_sequence;
+        self.next_sequence = self.next_sequence.wrapping_add(1);
         self.map.insert(
             id,
             Pending {
@@ -50,9 +58,11 @@ impl DnsPending {
                 at,
                 qname: message.qname.clone(),
                 qtype: message.qtype,
+                sequence,
+                verdict,
             },
         );
-        self.order.push_back(id);
+        self.order.insert(sequence, id);
     }
 
     pub fn response(
@@ -62,9 +72,13 @@ impl DnsPending {
         at: i64,
         verdict: Verdict,
     ) -> Option<NetworkEvent> {
-        let pending = self
-            .map
-            .remove(&(key.guest_port.unwrap_or(0), message.id))?;
+        let id = (*key, message.id);
+        let pending = self.map.get(&id)?;
+        if pending.qtype != message.qtype || !pending.qname.eq_ignore_ascii_case(&message.qname) {
+            return None;
+        }
+        let pending = self.map.remove(&id)?;
+        self.order.remove(&pending.sequence);
         Some(row(&pending, Some(message), at, verdict))
     }
 
@@ -73,7 +87,7 @@ impl DnsPending {
         &mut self,
         now: i64,
         out: &mut Vec<NetworkEvent>,
-        verdict: impl Fn(&FlowKey) -> Verdict,
+        verdict: impl Fn(&FlowKey) -> Option<Verdict>,
     ) {
         self.drain(|pending| now - pending.at >= TIMEOUT_MS, now, out, &verdict);
     }
@@ -82,7 +96,7 @@ impl DnsPending {
         &mut self,
         now: i64,
         out: &mut Vec<NetworkEvent>,
-        verdict: impl Fn(&FlowKey) -> Verdict,
+        verdict: impl Fn(&FlowKey) -> Option<Verdict>,
     ) {
         self.drain(|_| true, now, out, &verdict);
     }
@@ -92,17 +106,22 @@ impl DnsPending {
         due: impl Fn(&Pending) -> bool,
         now: i64,
         out: &mut Vec<NetworkEvent>,
-        verdict: &dyn Fn(&FlowKey) -> Verdict,
+        verdict: &dyn Fn(&FlowKey) -> Option<Verdict>,
     ) {
-        while let Some(id) = self.order.front().copied() {
+        while let Some((&sequence, &id)) = self.order.first_key_value() {
             match self.map.get(&id) {
                 None => {
-                    self.order.pop_front();
+                    self.order.remove(&sequence);
                 }
                 Some(pending) if due(pending) => {
                     let pending = self.map.remove(&id).expect("checked above");
-                    self.order.pop_front();
-                    out.push(row(&pending, None, now, verdict(&pending.key)));
+                    self.order.remove(&sequence);
+                    out.push(row(
+                        &pending,
+                        None,
+                        now,
+                        verdict(&pending.key).unwrap_or(pending.verdict),
+                    ));
                 }
                 Some(_) => break,
             }
@@ -134,3 +153,7 @@ fn row(
     event.detail = Some(Value::Object(detail));
     event
 }
+
+#[cfg(test)]
+#[path = "tests/dns_tests.rs"]
+mod tests;

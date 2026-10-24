@@ -92,6 +92,8 @@ async fn upgrade_resolves_owner_names_and_preserves_uuid_references_state_and_me
         }
         // The kind migration stores the implied kind; guests without an OCI rootfs are Persistent.
         spec["kind"] = json!("persistent");
+        // The ordered-policy migration makes an absent attachment list explicit.
+        spec["egress_policies"] = json!([]);
         expected.spec = serde_json::to_string(&spec).unwrap();
         let actual = vms::Entity::find_by_id(&expected.id)
             .one(&db)

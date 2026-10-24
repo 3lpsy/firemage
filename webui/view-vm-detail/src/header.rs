@@ -13,18 +13,19 @@ pub fn Header(
     active_tab: VmTab,
     run: Option<Value>,
     latest: Option<Value>,
+    #[props(default = true)] runs_loaded: bool,
     network_name: String,
     actions: Element,
     onclose: EventHandler<()>,
 ) -> Element {
     let id = text(&vm, "id");
-    let state = text(&vm, "state");
+    let state = firemage_webui_component_controls::vm_status(&vm);
     let kind = vm["spec"]["kind"]
         .as_str()
         .unwrap_or("persistent")
         .to_owned();
     let is_job = kind == "job";
-    let run_line = if is_job {
+    let run_line = if is_job && runs_loaded {
         run_line(&id, active_tab, run.as_ref(), latest.as_ref())
     } else {
         rsx! {}
@@ -57,7 +58,11 @@ pub fn Header(
                 span { strong { r#"{vm["spec"]["vcpus"]}"# } " vCPUs" }
                 span { strong { r#"{vm["spec"]["memory_mib"]} MiB"# } " memory" }
                 if vm["spec"]["network"].is_object() { span { strong { "{network_name}" } " network" } } else { span { "{network_name}" } }
-                if let Some(address) = vm["spec"]["network"]["address"].as_str() { span { strong { "{address}" } " guest IP" } }
+                for (field, label) in [("address", "IPv4"), ("address6", "IPv6")] {
+                    if let Some(address) = vm["spec"]["network"][field].as_str() {
+                        span { class: "vm-guest-address", strong { "{address}" } " {label}" }
+                    }
+                }
                 span { strong { "{isolation_label(&vm)}" } " isolation" }
             }
         } else {

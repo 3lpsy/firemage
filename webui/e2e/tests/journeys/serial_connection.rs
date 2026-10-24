@@ -6,7 +6,10 @@ use thirtyfour::prelude::*;
 pub async fn connection(h: &Harness, id: &str, screenshot: &str) -> Result<()> {
     h.driver.execute(
         r#"const original = window.fetch;
-        window.__serialConnection = {original, fail: true};
+        window.__serialConnection = {original, fail: true, OriginalTerminal: window.Terminal};
+        window.Terminal = class extends window.Terminal {
+            constructor(options) { super(options); window.__serialConnection.terminal = this; }
+        };
         const path = arguments[0];
         window.fetch = function(input, init) {
             const url = new URL(typeof input === 'string' ? input : input.url, location.origin);
@@ -14,21 +17,26 @@ pub async fn connection(h: &Harness, id: &str, screenshot: &str) -> Result<()> {
                 window.__serialConnection.fail = false;
                 return Promise.resolve(new Response(JSON.stringify({error: 'Temporary console failure'}), {status: 503, headers: {'Content-Type': 'application/json'}}));
             }
-            return original.call(this, input, init);
+            return original.call(window, input, init);
         };"#,
         vec![json!(format!("/v1/vms/{id}/terminal"))],
     ).await?;
     h.button("TTY Stream").await?;
     h.text("Connection failed").await?;
     h.element(By::XPath(
-        "//button[@aria-label='Copy TTY stream']/following-sibling::button[@aria-label='Reconnect TTY stream']",
+        "//button[@aria-label='Copy output']/following-sibling::button[@aria-label='Reconnect TTY stream']",
     ))
     .await?
     .click()
     .await?;
     h.text("Waiting for the VM to run.").await?;
     h.element(By::Css(".guest-terminal .xterm-fg-1")).await?;
-    super::clipboard::copy(h, "Copy TTY stream", "guest-console-ready\nred guest text").await?;
+    super::clipboard::terminal_copy(
+        h,
+        "window.__serialConnection.terminal",
+        "guest-console-ready\nred guest text",
+    )
+    .await?;
     h.screenshot(screenshot).await?;
 
     h.driver
@@ -42,6 +50,7 @@ pub async fn connection(h: &Harness, id: &str, screenshot: &str) -> Result<()> {
     connection_action(h, "Disconnect").await?;
     h.element(By::Css(".guest-terminal .xterm-fg-1")).await?;
     h.text("Disconnected").await?;
+    super::clipboard::copy(h, "Copy output", "guest-console-ready\nred guest text").await?;
     connection_action(h, "Connect").await?;
     h.text("Waiting for the VM to run.").await?;
     h.button("Serial output").await?;
@@ -61,7 +70,7 @@ pub async fn connection(h: &Harness, id: &str, screenshot: &str) -> Result<()> {
     .await?;
     h.driver
         .execute(
-            "window.fetch = window.__serialConnection.original; delete window.__serialConnection",
+            "window.Terminal = window.__serialConnection.OriginalTerminal; window.fetch = window.__serialConnection.original; delete window.__serialConnection",
             vec![],
         )
         .await?;

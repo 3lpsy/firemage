@@ -1,0 +1,32 @@
+[package]
+name = "firemage-identity-import"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+tokio.workspace = true
+rand.workspace = true
+sha2.workspace = true
+uuid.workspace = true
+base64 = "0.22"
+zeroize = { version = "1", features = ["derive"] }
+openssl = "0.10.81"
+ssh-key = { version = "0.6.7", features = ["crypto", "encryption"] }
+p256 = { version = "0.13", default-features = false, features = ["arithmetic"] }
+p384 = { version = "0.13", default-features = false, features = ["arithmetic"] }
+p521 = { version = "0.13.3", default-features = false, features = ["arithmetic"] }
+x509-parser = "0.18"
+firemage-managed-identity-types = { path = "../managed-identity-types" }
+firemage-redact = { path = "../redact" }
+firemage-worker-sandbox = { path = "../worker-sandbox" }
+firemage-logging = { path = "../logging" }
+firemage-openssh-import = { path = "../openssh-import" }
+
+[dev-dependencies]
+tempfile.workspace = true
+ssh-encoding = { version = "0.2", features = ["alloc"] }

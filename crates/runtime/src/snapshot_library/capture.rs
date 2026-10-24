@@ -10,7 +10,24 @@ impl Runtime {
         id: &str,
         alias: &str,
     ) -> anyhow::Result<Snapshot> {
-        firemage_wire::ensure_asset_alias(alias)?;
+        // Capture and jail cleanup retain VM admission after the requesting client disconnects.
+        let (runtime, owner, id, alias) = (
+            self.clone(),
+            owner.to_owned(),
+            id.to_owned(),
+            alias.to_owned(),
+        );
+        self.spawn_operation(async move { runtime.save_snapshot_owned(&owner, &id, &alias).await })?
+            .await?
+    }
+
+    async fn save_snapshot_owned(
+        &self,
+        owner: &str,
+        id: &str,
+        alias: &str,
+    ) -> anyhow::Result<Snapshot> {
+        firemage_wire::ensure_alias("snapshot alias", alias)?;
         anyhow::ensure!(
             !self
                 .snapshots(owner)
@@ -20,9 +37,10 @@ impl Runtime {
             "snapshot alias already exists"
         );
         let _guard = self.lock(id).await;
-        let row = self
-            .refresh(firemage_queries::vm(&self.db, owner, id).await?)
-            .await?;
+        let row = firemage_queries::vm(&self.db, owner, id).await?;
+        self.ensure_no_pending_update(id)?;
+        self.ensure_no_pending_restore(id)?;
+        let row = self.refresh(row).await?;
         anyhow::ensure!(
             row.state == "paused",
             "pause the VM before saving a snapshot"
@@ -33,6 +51,11 @@ impl Runtime {
             spec.security.mode == IsolationMode::Jailed,
             "portable snapshots require a managed jailed VM"
         );
+        anyhow::ensure!(
+            spec.volumes.is_empty(),
+            "library snapshots do not carry volumes yet; use `vm snapshot export` for raw files"
+        );
+        self.ensure_mounts_frozen(id, &spec)?;
         self.ensure_jail_process(&row, true).await?;
         let fc = firemage_firecracker::Firecracker::new(std::path::Path::new(&row.socket))?;
         let version = fc.call("GET", "/version", serde_json::Value::Null).await?;
@@ -40,7 +63,9 @@ impl Runtime {
             .as_str()
             .context("missing Firecracker version")?
             .to_owned();
-        let devices = super::compatibility::ensure_devices(&fc, &spec).await?;
+        let devices =
+            super::compatibility::ensure_devices(&fc, &spec, self.is_recorded_vsock(id, &spec)?)
+                .await?;
         if spec.network.is_some() {
             anyhow::ensure!(
                 devices["network-interfaces"][0]["host_dev_name"].as_str()
@@ -49,7 +74,7 @@ impl Runtime {
             );
         }
         let mut names = vec!["kernel".to_owned(), "rootfs.ext4".into()];
-        for optional in ["initrd", "oci-init-version", "egress-bootstrap"] {
+        for optional in optional_files(&spec) {
             if self.directory(id).join(optional).try_exists()? {
                 names.push(optional.into());
             }
@@ -116,7 +141,7 @@ impl Runtime {
         let source = self.directory(id);
         let target = stage.path().to_owned();
         let copy_names = names.clone();
-        tokio::task::spawn_blocking(move || {
+        crate::spawn_blocking_operation(move || {
             for name in copy_names {
                 let mut input = firemage_snapshots::open_private(&source.join(&name))?;
                 let mut output = firemage_snapshots::create_private(&target.join(name))?;
@@ -161,11 +186,27 @@ impl Runtime {
         let output = archive.clone();
         let source = stage.path().to_owned();
         let limit = self.config.snapshot_max_bytes();
-        let manifest = tokio::task::spawn_blocking(move || {
+        let manifest = crate::spawn_blocking_operation(move || {
             firemage_snapshots::pack(&source, manifest, &output, limit)
         })
         .await??;
         self.publish_snapshot(owner, alias, Some(id), true, &archive, manifest)
             .await
     }
+}
+
+/// Optional VM files a bundle carries when present; a stale initrd left after the spec
+/// dropped it is not one, since the manifest would reject it.
+pub(super) fn optional_files(spec: &VmSpec) -> Vec<&'static str> {
+    let mut names = vec![
+        "oci-init-version",
+        "egress-bootstrap",
+        "mounts-frozen",
+        "guest-boot.json",
+        "rootfs-generation",
+    ];
+    if spec.initrd.is_some() {
+        names.push("initrd");
+    }
+    names
 }

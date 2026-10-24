@@ -13,15 +13,18 @@ pub async fn oidc(h: &Harness) -> Result<()> {
     sign_in(h, "federated").await?;
     h.element(By::Css(".app-shell")).await?;
     h.element(By::XPath(
-        "//div[contains(@class,'account')]//strong[normalize-space(.)='federated']",
+        "//button[@id='profile-button'][.//*[normalize-space(.)='federated']]",
     ))
     .await?;
-    h.absent(By::XPath("//nav//button[contains(.,'Users')]"))
-        .await?;
+    h.open_profile_menu().await?;
+    anyhow::ensure!(
+        h.profile_menu_items().await? == ["API tokens", "Activity", "Sign out"],
+        "federated member sees administrator menu items"
+    );
     h.screenshot("federated-session").await?;
     h.driver.refresh().await?;
     h.element(By::Css(".app-shell")).await?;
-    h.navigate("API tokens").await?;
+    h.profile_page("API tokens").await?;
     h.text("No API tokens").await?;
     let callback = h.oidc_callback()?;
     h.logout().await?;

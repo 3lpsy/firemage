@@ -19,14 +19,17 @@ async fn fixture() -> (crate::DatabaseConnection, String, String) {
 fn policy(alias: &str, proxy: Option<&str>) -> EgressPolicyInput {
     EgressPolicyInput {
         alias: alias.into(),
-        policy: firemage_wire::EgressPolicy::default(),
-        upstream_proxy_id: proxy.map(str::to_owned),
+        policy: serde_json::from_value(json!({"http":{"rules":[{"host":"example.com", "upstream":proxy.map(|proxy| json!({"mode":"proxy","proxy":proxy}))}]}})).unwrap(),
     }
 }
 fn proxy(alias: &str) -> UpstreamProxyInput {
     UpstreamProxyInput {
         alias: alias.into(),
         proxy: firemage_wire::UpstreamProxy {
+            ca_secret: None,
+            udp: None,
+            delegated_dns_hosts: Default::default(),
+            dns: firemage_wire::DestinationDns::Proxy,
             url: "http://proxy.example:3128".into(),
             username: None,
             password: None,
@@ -227,7 +230,7 @@ async fn create_and_edit_keep_bindings_atomic() {
             &db,
             &owner,
             "bad",
-            json!({"egress_policy":foreign.id}).to_string(),
+            json!({"name":"bad","egress_policy":foreign.id}).to_string(),
             "/tmp/bad".into()
         )
         .await
@@ -239,7 +242,7 @@ async fn create_and_edit_keep_bindings_atomic() {
         &db,
         machine.clone(),
         "edited".into(),
-        json!({"egress_policy":own.id}).to_string(),
+        json!({"name":"edited","egress_policy":own.id}).to_string(),
     )
     .await
     .unwrap();
@@ -252,7 +255,7 @@ async fn create_and_edit_keep_bindings_atomic() {
             &db,
             updated.clone(),
             "failed".into(),
-            json!({"egress_policy":foreign.id}).to_string()
+            json!({"name":"failed","egress_policy":foreign.id}).to_string()
         )
         .await
         .is_err()
@@ -264,4 +267,121 @@ async fn create_and_edit_keep_bindings_atomic() {
     let mut active: vms::ActiveModel = updated.into();
     active.state = Set("stopped".into());
     active.update(&db).await.unwrap();
+}
+
+#[tokio::test]
+async fn mixed_routes_track_all_proxies_once_and_replace_references_atomically() {
+    let (db, owner, other) = fixture().await;
+    let first = insert_upstream_proxy(&db, &owner, &proxy("first"))
+        .await
+        .unwrap();
+    let second = insert_upstream_proxy(&db, &owner, &proxy("second"))
+        .await
+        .unwrap();
+    let foreign = insert_upstream_proxy(&db, &other, &proxy("foreign"))
+        .await
+        .unwrap();
+    let mut input = policy("mixed", Some(&first.id));
+    let mut repeated = input.policy.http.as_ref().unwrap().rules[0].clone();
+    repeated.path_prefix = "/second".into();
+    input.policy.http.as_mut().unwrap().rules.push(repeated);
+    input.policy.tunnels.push(serde_json::from_value(json!({"name":"db","listen_port":5432,"target_host":"db.example.com","target_port":5432,"upstream":{"mode":"proxy","proxy":second.id}})).unwrap());
+    let row = insert_egress_policy(&db, &owner, &input).await.unwrap();
+    let machine = vm(&db, &owner, "machine", Some(&row.id)).await;
+    for proxy in [&first, &second] {
+        assert_eq!(
+            proxy_policies(&db, &owner, &proxy.id).await.unwrap().len(),
+            1
+        );
+        assert_eq!(
+            proxy_vms(&db, &owner, &proxy.id).await.unwrap()[0].id,
+            machine.id
+        );
+        assert!(delete_upstream_proxy(&db, &owner, &proxy.id).await.is_err());
+    }
+    let original = input.clone();
+    input.policy.tunnels[0].upstream =
+        Some(firemage_wire::UpstreamRoute::Proxy { proxy: foreign.id });
+    assert!(
+        update_egress_policy(
+            &db,
+            &owner,
+            &row.id,
+            &EgressPolicyUpdate { revision: 1, input }
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        egress_policy(&db, &owner, &row.id).await.unwrap().spec,
+        row.spec
+    );
+    let mut input = original;
+    input.policy.tunnels[0].upstream = Some(firemage_wire::UpstreamRoute::Direct);
+    update_egress_policy(
+        &db,
+        &owner,
+        &row.id,
+        &EgressPolicyUpdate { revision: 1, input },
+    )
+    .await
+    .unwrap();
+    assert!(
+        proxy_policies(&db, &owner, &second.id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    delete_upstream_proxy(&db, &owner, &second.id)
+        .await
+        .unwrap();
+    assert!(delete_upstream_proxy(&db, &owner, &first.id).await.is_err());
+}
+
+#[tokio::test]
+async fn trust_only_proxy_reference_blocks_deletion_and_is_owner_scoped() {
+    let (db, owner, other) = fixture().await;
+    let upstream = insert_upstream_proxy(&db, &owner, &proxy("ssh-route"))
+        .await
+        .unwrap();
+    let mut trust: firemage_wire::ServerTrust = serde_json::from_value(json!({
+        "id":uuid::Uuid::new_v4().to_string(),"owner_id":owner,"alias":"forge","description":"",
+        "generation":1,"configuration":{"kind":"ssh","host":"forge.example.test","port":22,"mode":"tofu","upstream_proxy_id":upstream.id},
+        "public_material":[],"fingerprints":[],"status":"pending","status_detail":null,
+        "enrolled_at":null,"last_observed_at":null,"observed_fingerprint":null,"binding_count":0
+    })).unwrap();
+    crate::publish_server_trust(&db, &owner, 0, &trust)
+        .await
+        .unwrap();
+    assert_eq!(
+        proxy_server_trusts(&db, &owner, &upstream.id)
+            .await
+            .unwrap()[0]
+            .id,
+        trust.id
+    );
+    assert!(
+        proxy_server_trusts(&db, &other, &upstream.id)
+            .await
+            .is_err()
+    );
+    assert!(
+        delete_upstream_proxy(&db, &owner, &upstream.id)
+            .await
+            .unwrap_err()
+            .is::<CatalogInUse>()
+    );
+    crate::delete_server_trust(&db, &owner, &trust.id)
+        .await
+        .unwrap();
+    delete_upstream_proxy(&db, &owner, &upstream.id)
+        .await
+        .unwrap();
+    trust.id = uuid::Uuid::new_v4().to_string();
+    assert!(
+        crate::publish_server_trust(&db, &owner, 0, &trust)
+            .await
+            .is_err(),
+        "deleted proxy cannot be referenced by later trust publication"
+    );
 }

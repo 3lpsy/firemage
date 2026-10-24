@@ -31,17 +31,10 @@ pub fn ValueSource(
             if is_secret {
                 div { class: "field",
                     SecretFieldLabel { id: secret_id.clone(), label: "Secret name", onrefresh: move |_| secrets.restart() }
-                    select { id: "{secret_id}", value: r#"{text(&value, "secret")}"#,
-                        onchange: move |event| { let mut value = secret_value.clone(); value["secret"] = json!(event.value()); onchange.call(value); },
-                        option { value: "", "Choose a secret" }
-                        if let Some(Ok(rows)) = secrets.read().as_ref() {
-                            for row in rows.as_array().into_iter().flatten() {
-                                option { value: r#"{text(row, "name")}"#, r#"{text(row, "name")}"# }
-                            }
-                            if !text(&value, "secret").is_empty() && !rows.as_array().into_iter().flatten().any(|row| row["name"] == value["secret"]) {
-                                option { value: r#"{text(&value, "secret")}"#, r#"{text(&value, "secret")} (not available to this account)"# }
-                            }
-                        }
+                    firemage_webui_component_controls::ResourceSelect {
+                        id: secret_id.clone(), value: text(&value, "secret"), required: true, placeholder: "Choose a secret",
+                        options: secrets.read().as_ref().and_then(|r| r.as_ref().ok()).and_then(Value::as_array).into_iter().flatten().map(|row| { let name = text(row, "name"); (name.clone(), name) }).collect(),
+                        onchange: move |name| { let mut value = secret_value.clone(); value["secret"] = json!(name); onchange.call(value); },
                     }
                 }
                 if let Some(Err(error)) = secrets.read().as_ref() {

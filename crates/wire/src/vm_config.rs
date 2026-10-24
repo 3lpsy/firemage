@@ -5,12 +5,19 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VmConfigDocument {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<crate::ConfigServiceAttachment>,
     pub version: u32,
     pub kernel_alias: Option<String>,
+    #[serde(default, alias = "egress_policy_alias")]
+    pub egress_policy_aliases: crate::PolicyAttachments,
+    /// Asset whose text is the userdata script; the raw spec holds its ID in `userdata_asset`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub egress_policy_alias: Option<String>,
+    pub userdata_alias: Option<String>,
     #[serde(default)]
     pub attachments: Vec<ConfigAttachment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mounts: Vec<crate::ConfigMount>,
     pub vm: VmSpec,
 }
 
@@ -20,10 +27,13 @@ impl VmConfigDocument {
     pub fn ensure_portable(&self, allow_local: bool) -> anyhow::Result<()> {
         anyhow::ensure!(self.version == 1, "unsupported VM config version");
         anyhow::ensure!(
-            self.vm.kernel.is_none()
+            self.vm.services.is_empty()
+                && self.vm.mounts.is_empty()
+                && self.vm.kernel.is_none()
                 && self.vm.attachments.is_empty()
-                && self.vm.egress_policy.is_none(),
-            "use kernel, asset and egress policy aliases, not catalog filenames or IDs"
+                && self.vm.userdata_asset.is_none()
+                && self.vm.egress_policies.is_empty(),
+            "use kernel, asset, mount and egress policy aliases, not catalog filenames or IDs"
         );
         anyhow::ensure!(
             self.vm.socket.is_none(),
@@ -45,11 +55,37 @@ impl VmConfigDocument {
         if let Some(alias) = &self.kernel_alias {
             crate::ensure_asset_alias(alias)?;
         }
-        if let Some(alias) = &self.egress_policy_alias {
-            crate::ensure_asset_alias(alias)?;
+        self.egress_policy_aliases
+            .ensure_valid(crate::ensure_asset_alias)?;
+        if !self.egress_policy_aliases.is_empty() {
             anyhow::ensure!(
                 self.vm.egress.is_none(),
                 "choose an egress policy alias or legacy inline policy, not both"
+            );
+        }
+        if let Some(alias) = &self.userdata_alias {
+            crate::ensure_asset_alias(alias)?;
+            anyhow::ensure!(
+                self.vm.userdata.is_none(),
+                "choose inline userdata or a userdata asset alias, not both"
+            );
+        }
+        anyhow::ensure!(self.mounts.len() <= 32, "too many mount attachments");
+        let mut names = std::collections::BTreeSet::new();
+        let mut mounts = Vec::with_capacity(self.mounts.len());
+        for (index, mount) in self.mounts.iter().enumerate() {
+            mount.validate()?;
+            anyhow::ensure!(names.insert(&mount.name), "duplicate mount alias");
+            mounts.push(mount.resolve(format!("00000000-0000-4000-8000-{index:012x}")));
+        }
+        crate::validate_mount_attachments(&mounts)?;
+        anyhow::ensure!(self.services.len() <= 32, "too many service attachments");
+        let mut services = std::collections::BTreeSet::new();
+        for service in &self.services {
+            service.ensure_valid()?;
+            anyhow::ensure!(
+                services.insert((&service.name, &service.route)),
+                "duplicate service attachment"
             );
         }
         for attachment in &self.attachments {
@@ -62,6 +98,14 @@ impl VmConfigDocument {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigAttachment {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment_id: Option<String>,
+    #[serde(default)]
+    pub refresh: crate::AssetRefreshPolicy,
+    #[serde(default)]
+    pub install: crate::AssetInstallPolicy,
+    #[serde(default)]
+    pub directory_mode: crate::AssetDirectoryMode,
     pub alias: String,
     pub destination: String,
     #[serde(default)]
@@ -78,6 +122,10 @@ fn default_attachment_mode() -> u32 {
 impl ConfigAttachment {
     pub fn resolve(&self, id: String) -> AssetAttachment {
         AssetAttachment {
+            attachment_id: self.attachment_id.clone(),
+            refresh: self.refresh,
+            install: self.install,
+            directory_mode: self.directory_mode,
             asset_id: id,
             destination: self.destination.clone(),
             uid: self.uid,
@@ -87,7 +135,7 @@ impl ConfigAttachment {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VmConfigImport {
     pub toml: String,
@@ -95,6 +143,17 @@ pub struct VmConfigImport {
     /// Keep the document's guest address instead of taking a suggestion; fails when taken.
     #[serde(default)]
     pub keep_address: bool,
+}
+
+/// The document holds environment values and userdata; only its size prints.
+impl std::fmt::Debug for VmConfigImport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VmConfigImport")
+            .field("toml", &firemage_redact::Len(self.toml.len()))
+            .field("name", &self.name)
+            .field("keep_address", &self.keep_address)
+            .finish()
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -110,5 +169,5 @@ pub struct ConfigReference {
 }
 
 #[cfg(test)]
-#[path = "vm_config_tests.rs"]
+#[path = "tests/vm_config_tests.rs"]
 mod tests;

@@ -6,13 +6,40 @@ pub async fn configuration(h: &Harness) -> Result<()> {
     h.login("admin").await?;
     h.navigate("Host").await?;
     h.text("Runtime").await?;
+    h.text("Disk used").await?;
+    h.text("OCI cache").await?;
     h.screenshot("host").await?;
-    h.navigate("Configuration").await?;
+    h.profile_page("Configuration").await?;
+    super::configuration_editor::editor(h).await?;
     h.element(By::Id("server-toml")).await?;
+    h.element(By::Css(".syntax-paint .tok-section")).await?;
     let original = h.value("server-toml").await?;
     h.fill("server-toml", "[server]\nsession_ttl = 1").await?;
+    h.driver.execute(r#"
+        const originalFetch = window.fetch;
+        window.fetch = async (...args) => {
+            const request = args[0];
+            if (String(request instanceof Request ? request.url : request).endsWith('/v1/config/validate')) {
+                window.fetch = originalFetch;
+                await new Promise(resolve => { window.auditValidationRelease = resolve; });
+            }
+            return originalFetch(...args);
+        };
+    "#, vec![]).await?;
     h.button("Validate & review").await?;
+    h.wait_js(
+        "String(document.querySelector('#server-toml')?.disabled)",
+        "true",
+    )
+    .await?;
+    h.driver
+        .execute("window.auditValidationRelease()", vec![])
+        .await?;
     h.text("session TTL must be 60-2592000 seconds").await?;
+    anyhow::ensure!(
+        h.element(By::Id("server-toml")).await?.is_enabled().await?,
+        "validation failure must unlock the retained draft"
+    );
     anyhow::ensure!(
         std::fs::read_to_string(&h.config_path)?.contains("session_ttl = 600"),
         "invalid configuration changed the file"
@@ -20,9 +47,10 @@ pub async fn configuration(h: &Harness) -> Result<()> {
     h.fill("server-toml", &original).await?;
     h.button("Validate & review").await?;
     h.element(By::Css(
-        "[role='dialog'][aria-label='Review configuration']",
+        "[role='dialog'][aria-label='Review configuration'] #config-review-toml .tok-key",
     ))
     .await?;
+    super::responsive_forms::check(h, "configuration-review").await?;
     let external = format!(
         "{}\n# changed by another administrator\n",
         std::fs::read_to_string(&h.config_path)?
@@ -38,7 +66,8 @@ pub async fn configuration(h: &Harness) -> Result<()> {
     h.screenshot("revision-conflict").await?;
     h.driver.refresh().await?;
     h.element(By::Css(".app-shell")).await?;
-    h.navigate("Configuration").await?;
+    h.profile_page("Configuration").await?;
+    h.button("Server TOML").await?;
     let mut document: toml::Value = toml::from_str(&h.value("server-toml").await?)?;
     let server = document
         .get_mut("server")
@@ -81,6 +110,8 @@ pub async fn configuration(h: &Harness) -> Result<()> {
     );
     h.button("Effective settings").await?;
     h.text("900").await?;
+    h.element(By::Css("#config-effective-active .tok-number"))
+        .await?;
     h.screenshot("effective-and-pending").await?;
     h.element(By::Css(
         "button[aria-label='About Configuration precedence']",
@@ -94,7 +125,7 @@ pub async fn configuration(h: &Harness) -> Result<()> {
         .await?
         .click()
         .await?;
-    h.navigate("Activity").await?;
+    h.profile_page("Activity").await?;
     h.text("config.save").await?;
     Ok(())
 }

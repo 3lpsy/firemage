@@ -11,6 +11,10 @@ impl Runtime {
     ) -> anyhow::Result<RawResponse> {
         let _guard = self.lock(id).await;
         let row = firemage_queries::vm(&self.db, owner, id).await?;
+        if input.method != "GET" {
+            self.ensure_no_pending_restore(id)?;
+            self.ensure_shutdown_not_pending(&row)?;
+        }
         self.ensure_raw_request(&row, &input).await?;
         let (status, body) =
             firemage_firecracker::Firecracker::new(std::path::Path::new(&row.socket))?
@@ -22,3 +26,7 @@ impl Runtime {
         Ok(RawResponse { status, body })
     }
 }
+
+#[cfg(test)]
+#[path = "tests/firecracker_request_tests.rs"]
+mod tests;

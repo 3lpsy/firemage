@@ -1,85 +1,128 @@
 use crate::transport::Target;
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
+use firemage_outbound::{is_host_address, is_public_destination, is_routable_destination};
 use ipnet::IpNet;
 use std::net::{IpAddr, SocketAddr};
 
-/// The connection target for `host:port`. An upstream proxy resolves plain names itself, so
-/// the host only resolves and pins the address when `allowed` asks for it or no upstream is set.
+/// Addresses a destination may resolve to when its rule names no `allowed_ips`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Scope {
+    /// Public unicast only (HTTP rules).
+    Public,
+    /// Public or private networks, never loopback, link-local or the host itself (tunnels).
+    Routable,
+}
+
+impl Scope {
+    pub fn is_allowed(self, ip: IpAddr) -> bool {
+        let ip = ip.to_canonical();
+        let in_scope = match self {
+            Self::Public => is_public_destination(ip),
+            Self::Routable => is_routable_destination(ip),
+        };
+        in_scope && !is_host_address(ip)
+    }
+}
+
+/// Server DNS pins approved addresses; proxy DNS requires a host-owned name delegation.
+/// Explicit CIDR constraints cannot be proven when a proxy resolves the hostname.
 pub(crate) async fn target(
     host: &str,
     port: u16,
     allowed: &[IpNet],
-    public_only: bool,
-    via_upstream: bool,
+    scope: Scope,
+    upstream: Option<&firemage_egress_policy::UpstreamProxy>,
 ) -> Result<Target> {
-    if via_upstream && allowed.is_empty() {
-        return Ok(Target::Name(host.to_owned(), port));
+    ensure!(
+        !host.contains('%'),
+        "scoped addresses are not durable destinations"
+    );
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    if let Some(proxy) = upstream
+        && proxy.dns == firemage_egress_policy::DestinationDns::Proxy
+    {
+        ensure!(
+            allowed.is_empty(),
+            "proxy DNS is incompatible with allowed_ips; select server DNS"
+        );
+        ensure_upstream_name(host, scope)?;
+        if let Ok(address) = host.parse::<IpAddr>() {
+            return Ok(Target::addresses(
+                vec![SocketAddr::new(address.to_canonical(), port)],
+                deadline,
+            ));
+        }
+        ensure!(
+            proxy.delegated_dns_hosts.is_allowed(host),
+            "proxy DNS requires host-authorized destination delegation; select server DNS"
+        );
+        return Ok(Target::name(
+            firemage_network_types::canonical_host(host),
+            port,
+            deadline,
+        ));
     }
-    Ok(Target::Address(
-        destination(host, port, allowed, public_only).await?,
+    Ok(Target::addresses(
+        destination(host, port, allowed, scope, deadline).await?,
+        deadline,
     ))
+}
+
+/// Checks what the host can see of a name it hands to an upstream: IP literals and `localhost`.
+fn ensure_upstream_name(host: &str, scope: Scope) -> Result<()> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        ensure!(scope.is_allowed(ip), "destination address is not allowed");
+    }
+    let name = host.trim_end_matches('.').to_ascii_lowercase();
+    ensure!(
+        name != "localhost"
+            && !name.ends_with(".localhost")
+            && !matches!(
+                name.as_str(),
+                "metadata.google.internal" | "instance-data" | "instance-data.ec2.internal"
+            ),
+        "destination address is not allowed"
+    );
+    Ok(())
 }
 
 pub(crate) async fn destination(
     host: &str,
     port: u16,
     allowed: &[IpNet],
-    public_only: bool,
-) -> Result<SocketAddr> {
-    let addresses = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        tokio::net::lookup_host((host, port)),
-    )
-    .await??;
+    scope: Scope,
+    deadline: tokio::time::Instant,
+) -> Result<Vec<SocketAddr>> {
+    let addresses =
+        tokio::time::timeout_at(deadline, tokio::net::lookup_host((host, port))).await??;
+    let allowed = allowed
+        .iter()
+        .copied()
+        .map(firemage_network_types::canonical_net)
+        .collect::<Result<Vec<_>>>()?;
+    let mut approved = Vec::new();
     for address in addresses {
-        let ip = address.ip();
-        if !allowed.is_empty() {
-            if allowed.iter().any(|net| net.contains(&ip)) {
-                return Ok(address);
-            }
-        } else if !public_only || is_public(ip) {
-            return Ok(address);
+        let ip = address.ip().to_canonical();
+        if matches!(address, SocketAddr::V6(address) if address.scope_id() != 0) {
+            continue;
+        }
+        let address = SocketAddr::new(ip, address.port());
+        let is_allowed = if allowed.is_empty() {
+            scope.is_allowed(ip)
+        } else {
+            allowed.iter().any(|net| net.contains(&ip))
+        };
+        if is_allowed && !approved.contains(&address) {
+            approved.push(address);
         }
     }
-    bail!("destination has no policy-approved IP address")
-}
-
-fn is_public(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => {
-            let [a, b, _, _] = ip.octets();
-            !ip.is_private()
-                && !ip.is_loopback()
-                && !ip.is_link_local()
-                && !ip.is_broadcast()
-                && !ip.is_documentation()
-                && !ip.is_multicast()
-                && a != 0
-                && a < 240
-                && !(a == 100 && (64..128).contains(&b))
-                && !(a == 198 && (18..20).contains(&b))
-                && !(a == 192 && b == 0)
-        }
-        IpAddr::V6(ip) => {
-            let segments = ip.segments();
-            (segments[0] & 0xe000) == 0x2000
-                && !(segments[0] == 0x2001 && (segments[1] == 0xdb8 || segments[1] < 0x200))
-        }
-    }
-}
-
-pub(crate) fn ensure_safe_path(path: &str) -> Result<()> {
     ensure!(
-        path.starts_with('/') && !path.contains('\\') && !path.bytes().any(|b| b <= 32),
-        "invalid request path"
+        !approved.is_empty(),
+        "destination has no policy-approved IP address"
     );
-    let lower = path.to_ascii_lowercase();
     ensure!(
-        !["%2e", "%2f", "%5c", "%25", "%00"]
-            .iter()
-            .any(|s| lower.contains(s))
-            && !path.split('/').any(|s| s == "." || s == ".."),
-        "ambiguous request path"
+        approved.len() <= 64,
+        "destination resolved too many addresses"
     );
-    Ok(())
+    Ok(approved)
 }

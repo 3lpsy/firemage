@@ -1,48 +1,66 @@
+use super::{
+    overlay::Overlay,
+    privileges::Credentials,
+    pty::{self, ChildSetup, open_pty, prepare},
+    user::GuestUser,
+};
 use std::{
+    ffi::OsStr,
     fs::File,
     io,
-    os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
-        unix::process::CommandExt,
-    },
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    os::unix::process::CommandExt,
     process::{Child, Command, Stdio},
     sync::Mutex,
 };
 
 static SPAWN_LOCK: Mutex<()> = Mutex::new(());
+/// Used only when the helper inherited no `PATH`; otherwise the image's own `PATH` applies.
+pub const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExitStatus {
+    pub code: Option<i32>,
+    pub signal: Option<i32>,
+}
+
+/// A PTY and its session leader. `PR_SET_PDEATHSIG` fires when the *thread* that spawned the
+/// leader exits, so a session must be started on the thread that owns it until it is reaped.
 pub struct Shell {
     pub master: File,
     pub child: Child,
+    /// A pidfd that turns readable when the leader exits; `None` on kernels without pidfds.
+    pub exit_fd: Option<OwnedFd>,
+    pub(super) swept: bool,
 }
 
 impl Shell {
-    pub fn start(command: &[String], rows: u16, cols: u16) -> io::Result<Self> {
+    /// Spawns `command` on a new PTY, as `user` when given; relative programs search `PATH`.
+    /// `group` is an open `cgroup.procs` the leader joins before exec.
+    pub fn start(
+        command: &[String],
+        user: Option<&GuestUser>,
+        group: Option<&File>,
+        overlay: &Overlay,
+        rows: u16,
+        cols: u16,
+    ) -> io::Result<Self> {
+        let credentials = user.map(Credentials::new).transpose()?;
+        let admission = group
+            .map(|_| crate::mounts::ShutdownAdmission::open())
+            .transpose()?;
+        if let Some(admission) = &admission {
+            admission.ensure_running()?;
+        }
         // openpty cannot set CLOEXEC atomically; serialize allocation with every shell spawn.
         let _spawn = SPAWN_LOCK
             .lock()
             .map_err(|_| io::Error::other("shell spawn lock poisoned"))?;
-        let mut master = -1;
-        let mut slave = -1;
-        let size = window_size(rows, cols);
-        if unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null(),
-                &size,
-            )
-        } < 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        let master = unsafe { File::from_raw_fd(master) };
-        let slave = unsafe { File::from_raw_fd(slave) };
-        for fd in [master.as_raw_fd(), slave.as_raw_fd()] {
-            if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
-                return Err(io::Error::last_os_error());
-            }
+        let (master, slave) = open_pty(rows, cols)?;
+        // A blocking write of queued input would stall the owner until the program reads.
+        super::framing::nonblocking(&master)?;
+        if let Some(user) = user {
+            super::privileges::own_terminal(&slave, user)?;
         }
         let default = vec!["/bin/sh".to_owned(), "-i".to_owned()];
         let command = if command.is_empty() {
@@ -57,41 +75,40 @@ impl Shell {
             .stdin(Stdio::from(slave.try_clone()?))
             .stdout(Stdio::from(slave.try_clone()?))
             .stderr(Stdio::from(slave));
-        let parent = std::process::id() as libc::pid_t;
-        // Only async-signal-safe calls may run between fork and exec.
-        unsafe {
-            process.pre_exec(move || {
-                for signal in [
-                    libc::SIGINT,
-                    libc::SIGQUIT,
-                    libc::SIGTERM,
-                    libc::SIGHUP,
-                    libc::SIGPIPE,
-                    libc::SIGTSTP,
-                    libc::SIGTTIN,
-                    libc::SIGTTOU,
-                ] {
-                    libc::signal(signal, libc::SIG_DFL);
-                }
-                let mut mask = std::mem::zeroed();
-                libc::sigemptyset(&mut mask);
-                libc::sigprocmask(libc::SIG_SETMASK, &mask, std::ptr::null_mut());
-                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) < 0
-                    || libc::getppid() != parent
-                    || libc::setsid() < 0
-                    || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0
-                {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
+        if let Some(path) = default_path(std::env::var_os("PATH").as_deref()) {
+            process.env("PATH", path);
         }
+        overlay.apply(&mut process);
+        if let Some(user) = user {
+            process
+                .env("HOME", &user.home)
+                .env("USER", &user.name)
+                .env("LOGNAME", &user.name)
+                .env("SHELL", &user.shell);
+        }
+        let setup = ChildSetup {
+            group: group.map(AsRawFd::as_raw_fd),
+            credentials,
+            parent_death: true,
+        };
+        if let Some(admission) = admission {
+            unsafe {
+                process.pre_exec(move || admission.ensure_running());
+            }
+        }
+        prepare(&mut process, setup);
         let child = process.spawn()?;
-        Ok(Self { master, child })
+        let exit_fd = pidfd_open(child.id());
+        Ok(Self {
+            master,
+            child,
+            exit_fd,
+            swept: false,
+        })
     }
 
     /// Keep the exited leader unreaped so its PID cannot be reused before cleanup.
-    pub fn exit_code(&self) -> io::Result<Option<Option<i32>>> {
+    pub fn exit_status(&self) -> io::Result<Option<ExitStatus>> {
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
         if unsafe {
             libc::waitid(
@@ -111,77 +128,50 @@ impl Shell {
         if unsafe { info.si_pid() } == 0 {
             return Ok(None);
         }
-        Ok(Some(
-            (info.si_code == libc::CLD_EXITED).then(|| unsafe { info.si_status() }),
-        ))
+        let status = unsafe { info.si_status() };
+        Ok(Some(ExitStatus {
+            code: (info.si_code == libc::CLD_EXITED).then_some(status),
+            signal: matches!(info.si_code, libc::CLD_KILLED | libc::CLD_DUMPED).then_some(status),
+        }))
     }
 
-    pub fn resize(&self, rows: u16, cols: u16) -> io::Result<()> {
-        if unsafe {
-            libc::ioctl(
-                self.master.as_raw_fd(),
-                libc::TIOCSWINSZ as _,
-                &window_size(rows, cols),
-            )
-        } < 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
+    pub fn signal_foreground(&self, signal: libc::c_int) -> io::Result<()> {
+        pty::signal_foreground(&self.master, signal)
     }
-}
 
-impl Drop for Shell {
-    fn drop(&mut self) {
-        let pid = self.child.id() as i32;
-        // Interactive jobs may have their own process group inside this session.
-        if let Ok(entries) = std::fs::read_dir("/proc") {
-            for entry in entries.flatten() {
-                let Some(candidate) = entry
-                    .file_name()
-                    .to_str()
-                    .and_then(|name| name.parse::<i32>().ok())
-                else {
-                    continue;
-                };
-                if candidate > 0 {
-                    kill_session_member(candidate, pid);
-                }
-            }
-        }
+    /// The hangup a closing terminal would deliver: SIGHUP and SIGCONT to the foreground group,
+    /// and SIGHUP to the leader.
+    pub fn hangup(&self) {
+        let _ = self.signal_foreground(libc::SIGHUP);
+        let _ = self.signal_foreground(libc::SIGCONT);
         unsafe {
-            libc::kill(-pid, libc::SIGKILL);
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-// Pin the task before checking its session so PID reuse cannot redirect the signal.
-fn kill_session_member(candidate: libc::pid_t, session: libc::pid_t) {
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, candidate, 0) };
-    if fd < 0 {
-        return;
-    }
-    let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
-    if unsafe { libc::getsid(candidate) } == session {
-        unsafe {
-            libc::syscall(
-                libc::SYS_pidfd_send_signal,
-                fd.as_raw_fd(),
-                libc::SIGKILL,
-                std::ptr::null::<libc::siginfo_t>(),
-                0,
-            );
+            libc::kill(self.child.id() as libc::pid_t, libc::SIGHUP);
         }
     }
 }
 
-fn window_size(rows: u16, cols: u16) -> libc::winsize {
-    libc::winsize {
-        ws_row: rows,
-        ws_col: cols,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
-    }
+/// `Shell::start` with the program named in errors, so an exec failure is not just ENOENT.
+pub fn start(
+    command: &[String],
+    user: Option<&GuestUser>,
+    group: Option<&File>,
+    overlay: &Overlay,
+    (rows, cols): (u16, u16),
+) -> io::Result<Shell> {
+    Shell::start(command, user, group, overlay, rows, cols).map_err(|error| {
+        let program = command.first().map_or("/bin/sh", String::as_str);
+        io::Error::new(error.kind(), format!("cannot start {program}: {error}"))
+    })
+}
+
+/// A close-on-exec descriptor that turns readable when `pid` exits; `None` without pidfds.
+pub fn pidfd_open(pid: u32) -> Option<OwnedFd> {
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd as i32) })
+}
+
+pub fn default_path(inherited: Option<&OsStr>) -> Option<&'static str> {
+    inherited
+        .is_none_or(OsStr::is_empty)
+        .then_some(DEFAULT_PATH)
 }

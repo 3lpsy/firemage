@@ -1,12 +1,14 @@
 use crate::DatabaseConnection;
 use firemage_orm::vm_runs;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
 };
 
+#[path = "runs/sequence.rs"]
+mod sequence;
+
 /// Every lookup filters by owner and VM, so a run of another VM never resolves by id alone.
-fn scoped(owner: &str, vm_id: &str) -> anyhow::Result<sea_orm::Select<vm_runs::Entity>> {
+pub(crate) fn scoped(owner: &str, vm_id: &str) -> anyhow::Result<sea_orm::Select<vm_runs::Entity>> {
     firemage_wire::ensure_asset_id(owner)?;
     firemage_wire::ensure_asset_id(vm_id)?;
     Ok(vm_runs::Entity::find()
@@ -14,7 +16,7 @@ fn scoped(owner: &str, vm_id: &str) -> anyhow::Result<sea_orm::Select<vm_runs::E
         .filter(vm_runs::Column::VmId.eq(vm_id)))
 }
 
-/// Records a new `starting` run numbered after the VM's latest one.
+/// Records a new `starting` run with a number retained independently of run history.
 pub async fn insert_run(
     db: &DatabaseConnection,
     owner: &str,
@@ -27,23 +29,25 @@ pub async fn insert_run(
         let _: firemage_wire::RunOverrides = serde_json::from_str(overrides)?;
     }
     let tx = db.begin().await?;
-    let latest = vm_runs::Entity::find()
-        .filter(vm_runs::Column::VmId.eq(vm_id))
-        .order_by_desc(vm_runs::Column::Number)
-        .limit(1)
+    let vm = firemage_orm::vms::Entity::find_by_id(vm_id)
+        .filter(firemage_orm::vms::Column::OwnerId.eq(owner))
         .one(&tx)
-        .await?;
+        .await?
+        .ok_or(crate::NotFound("VM"))?;
+    let monitoring = crate::run_monitoring::resolve_run_monitoring(&vm.spec, overrides.as_deref())?;
+    let number = sequence::allocate(&tx, vm_id).await?;
     let row = vm_runs::ActiveModel {
         id: Set(uuid::Uuid::new_v4().to_string()),
         vm_id: Set(vm_id.into()),
         owner_id: Set(owner.into()),
-        number: Set(latest.map_or(1, |run| run.number + 1)),
+        number: Set(number),
         state: Set("starting".into()),
         exit_code: Set(None),
         error: Set(None),
         started_at: Set(crate::now()),
         finished_at: Set(None),
         overrides: Set(overrides),
+        effective_monitoring: Set(Some(serde_json::to_string(&monitoring)?)),
         disk_bytes: Set(0),
         network_rows: Set(0),
         network_bytes: Set(0),
@@ -79,7 +83,7 @@ pub async fn runs(
 }
 /// The run that is not terminal, if any; the runtime lock keeps it to at most one.
 pub async fn active_run(
-    db: &DatabaseConnection,
+    db: &impl sea_orm::ConnectionTrait,
     owner: &str,
     vm_id: &str,
 ) -> anyhow::Result<Option<vm_runs::Model>> {
@@ -130,28 +134,8 @@ pub async fn set_run_network_totals(
         .await?;
     Ok(())
 }
-/// Deletes the listed runs of one VM; ids of other VMs or owners are ignored.
-pub async fn delete_runs(
-    db: &DatabaseConnection,
-    owner: &str,
-    vm_id: &str,
-    ids: &[String],
-) -> anyhow::Result<u64> {
-    for id in ids {
-        firemage_wire::ensure_asset_id(id)?;
-    }
-    firemage_wire::ensure_asset_id(owner)?;
-    firemage_wire::ensure_asset_id(vm_id)?;
-    Ok(vm_runs::Entity::delete_many()
-        .filter(vm_runs::Column::OwnerId.eq(owner))
-        .filter(vm_runs::Column::VmId.eq(vm_id))
-        .filter(vm_runs::Column::Id.is_in(ids.iter().map(String::as_str)))
-        .exec(db)
-        .await?
-        .rows_affected)
-}
 pub async fn delete_vm_runs(
-    db: &DatabaseConnection,
+    db: &impl sea_orm::ConnectionTrait,
     owner: &str,
     vm_id: &str,
 ) -> anyhow::Result<()> {
@@ -180,11 +164,12 @@ pub fn run_view(row: vm_runs::Model) -> firemage_wire::Run {
             .as_deref()
             .and_then(|json| serde_json::from_str(json).ok()),
         disk_bytes: u64::try_from(row.disk_bytes).unwrap_or_default(),
+        disk_usage: None,
         network_rows: u64::try_from(row.network_rows).unwrap_or_default(),
         network_bytes: u64::try_from(row.network_bytes).unwrap_or_default(),
     }
 }
 
 #[cfg(test)]
-#[path = "runs_tests.rs"]
+#[path = "tests/runs_tests.rs"]
 mod tests;

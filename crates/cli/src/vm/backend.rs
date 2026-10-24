@@ -12,7 +12,7 @@ impl Backend {
                 firemage_queries::vms(&direct.runtime().db, Some(&direct.owner))
                     .await?
                     .into_iter()
-                    .map(firemage_runtime::view)
+                    .map(|row| direct.runtime().view_current(row))
                     .collect()
             }
         }
@@ -20,9 +20,9 @@ impl Backend {
     pub async fn vm(&self, id: &str) -> anyhow::Result<Vm> {
         match self {
             Self::Remote(client) => client.get(&format!("/v1/vms/{id}")).await,
-            Self::Direct(direct) => firemage_runtime::view(
-                firemage_queries::vm(&direct.runtime().db, &direct.owner, id).await?,
-            ),
+            Self::Direct(direct) => direct
+                .runtime()
+                .view_current(firemage_queries::vm(&direct.runtime().db, &direct.owner, id).await?),
         }
     }
     pub async fn define(&self, spec: VmSpec) -> anyhow::Result<Vm> {
@@ -183,6 +183,7 @@ impl Backend {
         run: Option<&str>,
         stream: Option<LogStream>,
         offset: Option<u64>,
+        segment: Option<u64>,
     ) -> anyhow::Result<LogPage> {
         match self {
             Self::Remote(client) => {
@@ -202,6 +203,9 @@ impl Backend {
                     if let Some(offset) = offset {
                         pairs.append_pair("offset", &offset.to_string());
                     }
+                    if let Some(segment) = segment {
+                        pairs.append_pair("segment", &segment.to_string());
+                    }
                 }
                 let query = url.query().map(|q| format!("?{q}")).unwrap_or_default();
                 client.get(&format!("/v1/vms/{id}/logs{query}")).await
@@ -209,7 +213,7 @@ impl Backend {
             Self::Direct(direct) => {
                 direct
                     .runtime()
-                    .read_log(&direct.owner, id, run, stream, offset)
+                    .read_log(&direct.owner, id, run, stream, offset, segment)
                     .await
             }
         }

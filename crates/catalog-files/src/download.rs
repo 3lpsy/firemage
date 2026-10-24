@@ -1,4 +1,5 @@
 use crate::Directory;
+use firemage_outbound::{ClientPolicy, PublicResolver};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
@@ -9,7 +10,26 @@ pub struct Download {
 }
 
 impl Directory {
+    /// Direct download that may reach public destinations only.
     pub async fn download(&self, url: &str, sha256: Option<&str>) -> anyhow::Result<Download> {
+        self.download_with_policy(
+            url,
+            sha256,
+            &Default::default(),
+            &PublicResolver::default(),
+            &firemage_outbound::NoSecrets,
+        )
+        .await
+    }
+    /// `destinations` vets the URL and every redirect hop, and each hop pins the vetted addresses.
+    pub async fn download_with_policy(
+        &self,
+        url: &str,
+        sha256: Option<&str>,
+        policy: &ClientPolicy,
+        destinations: &PublicResolver,
+        secrets: &dyn firemage_request_signing::SecretResolver,
+    ) -> anyhow::Result<Download> {
         if let Some(hash) = sha256 {
             anyhow::ensure!(
                 hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -18,7 +38,7 @@ impl Directory {
         }
         tokio::time::timeout(
             std::time::Duration::from_secs(300),
-            fetch_inner(self, url, sha256),
+            fetch_inner(self, url, sha256, policy, destinations, secrets),
         )
         .await
         .map_err(|_| anyhow::anyhow!("catalog download exceeded 300 seconds"))?
@@ -29,21 +49,32 @@ async fn fetch_inner(
     catalog: &Directory,
     source: &str,
     sha256: Option<&str>,
+    policy: &ClientPolicy,
+    destinations: &PublicResolver,
+    secrets: &dyn firemage_request_signing::SecretResolver,
 ) -> anyhow::Result<Download> {
     anyhow::ensure!(source.len() <= 4096, "catalog URL is too long");
     let mut url = reqwest::Url::parse(source)?;
-    ensure_url(&url)?;
+    ensure_url(&url, destinations)?;
     let mut redirects = 0;
     let response = loop {
-        let client = pinned_client(&url).await?;
-        let response = client.get(url.clone()).send().await?;
+        let routing = pinned_policy(&url, policy, destinations).await?;
+        let response = firemage_outbound::send_pinned(
+            &url,
+            reqwest::Method::GET,
+            Default::default(),
+            vec![],
+            &routing,
+            secrets,
+        )
+        .await?;
         if matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
             let location = response
                 .headers()
                 .get(reqwest::header::LOCATION)
                 .ok_or_else(|| anyhow::anyhow!("catalog redirect is missing Location"))?
                 .to_str()?;
-            url = redirect_target(&url, location, redirects)?;
+            url = redirect_target(&url, location, redirects, destinations)?;
             redirects += 1;
             continue;
         }
@@ -97,14 +128,19 @@ pub(crate) fn redirect_target(
     base: &reqwest::Url,
     location: &str,
     followed: usize,
+    destinations: &PublicResolver,
 ) -> anyhow::Result<reqwest::Url> {
     anyhow::ensure!(followed < 5, "catalog download exceeded five redirects");
     anyhow::ensure!(location.len() <= 4096, "catalog redirect URL is too long");
     let target = base.join(location)?;
-    ensure_url(&target)?;
+    ensure_url(&target, destinations)?;
     Ok(target)
 }
-fn ensure_url(url: &reqwest::Url) -> anyhow::Result<()> {
+fn ensure_url(url: &reqwest::Url, destinations: &PublicResolver) -> anyhow::Result<()> {
+    validate_url(url)?;
+    destinations.ensure_url(url)
+}
+fn validate_url(url: &reqwest::Url) -> anyhow::Result<()> {
     anyhow::ensure!(url.as_str().len() <= 4096, "catalog URL is too long");
     anyhow::ensure!(
         url.scheme() == "https"
@@ -113,74 +149,85 @@ fn ensure_url(url: &reqwest::Url) -> anyhow::Result<()> {
             && url.fragment().is_none(),
         "catalog URL must use HTTPS without credentials or fragment"
     );
-    let host = url
-        .host_str()
-        .ok_or_else(|| anyhow::anyhow!("catalog URL requires a host"))?;
-    if let Ok(ip) = host.trim_matches(['[', ']']).parse::<std::net::IpAddr>() {
-        anyhow::ensure!(
-            is_public(ip),
-            "catalog downloads require a public destination"
-        );
-    }
+    anyhow::ensure!(url.host_str().is_some(), "catalog URL requires a host");
     Ok(())
 }
-pub(crate) fn ensure_addresses(addresses: &[std::net::SocketAddr]) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        !addresses.is_empty() && addresses.iter().all(|address| is_public(address.ip())),
-        "catalog downloads require a public destination"
-    );
-    Ok(())
-}
-async fn pinned_client(url: &reqwest::Url) -> anyhow::Result<reqwest::Client> {
-    ensure_url(url)?;
-    let host = url
-        .host_str()
-        .ok_or_else(|| anyhow::anyhow!("catalog URL requires a host"))?;
+// Resolves the hop once and pins its vetted addresses so the connection cannot be rebound.
+pub(crate) async fn pinned_policy(
+    url: &reqwest::Url,
+    policy: &ClientPolicy,
+    destinations: &PublicResolver,
+) -> anyhow::Result<ClientPolicy> {
+    ensure_url(url, destinations)?;
+    let host = url.host_str().unwrap_or_default();
     let port = url.port_or_known_default().unwrap_or(443);
-    let addresses: Vec<_> =
-        if let Ok(ip) = host.trim_matches(['[', ']']).parse::<std::net::IpAddr>() {
-            vec![std::net::SocketAddr::new(ip, port)]
-        } else {
-            tokio::time::timeout(
-                std::time::Duration::from_secs(15),
-                tokio::net::lookup_host((host, port)),
-            )
-            .await??
-            .collect()
-        };
-    ensure_addresses(&addresses)?;
-    Ok(reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(std::time::Duration::from_secs(15))
-        .timeout(std::time::Duration::from_secs(300))
-        .resolve_to_addrs(host, &addresses)
-        .build()?)
+    let addresses = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        destinations.addresses(host, port),
+    )
+    .await??;
+    let mut policy = policy.clone();
+    policy.timeout = std::time::Duration::from_secs(300);
+    policy
+        .resolved
+        .insert(host.trim_matches(['[', ']']).to_owned(), addresses);
+    Ok(policy)
 }
-fn is_public(ip: std::net::IpAddr) -> bool {
-    match ip {
-        std::net::IpAddr::V4(ip) => {
-            let [a, b, _, _] = ip.octets();
-            !(ip.is_private()
-                || ip.is_loopback()
-                || ip.is_link_local()
-                || ip.is_unspecified()
-                || ip.is_broadcast()
-                || ip.is_documentation()
-                || ip.is_multicast()
-                || a == 0
-                || a >= 240
-                || (a == 100 && (64..=127).contains(&b))
-                || (a == 198 && (b == 18 || b == 19))
-                || (a == 192 && b == 0))
+
+impl Directory {
+    /// Explicit resource routing revalidates each redirect and keeps one authorization deadline.
+    pub async fn download_routed(
+        &self,
+        source: &str,
+        sha256: Option<&str>,
+        client: &firemage_outbound::RoutedClient,
+    ) -> anyhow::Result<Download> {
+        self.download_authenticated(source, sha256, client, None)
+            .await
+    }
+
+    pub async fn download_authenticated(
+        &self,
+        source: &str,
+        sha256: Option<&str>,
+        client: &firemage_outbound::RoutedClient,
+        auth: Option<&firemage_asset_http::AssetRequestAuth>,
+    ) -> anyhow::Result<Download> {
+        if let Some(hash) = sha256 {
+            anyhow::ensure!(
+                hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()),
+                "invalid SHA-256 digest"
+            );
         }
-        std::net::IpAddr::V6(ip) => {
-            let segments = ip.segments();
-            // Only native public unicast; exclude mapped, NAT64, transition and documentation ranges.
-            segments[0] & 0xe000 == 0x2000
-                && segments[0] != 0x2002
-                && !(segments[0] == 0x2001 && (segments[1] < 0x200 || segments[1] == 0xdb8))
-                && segments[0] != 0x3fff
+        let mut url = reqwest::Url::parse(source)?;
+        validate_url(&url)?;
+        for followed in 0..=5 {
+            let mut request = reqwest::Request::new(reqwest::Method::GET, url.clone());
+            if let Some(auth) = auth {
+                auth.apply(&mut request, &[]).await?;
+            }
+            let response = client.execute(request).await?;
+            if matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+                let location = response
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .ok_or_else(|| anyhow::anyhow!("catalog redirect is missing Location"))?
+                    .to_str()?;
+                anyhow::ensure!(
+                    followed < 5 && location.len() <= 4096,
+                    "catalog redirect limit exceeded"
+                );
+                url = url.join(location)?;
+                validate_url(&url)?;
+                continue;
+            }
+            anyhow::ensure!(
+                response.status().is_success(),
+                "catalog download failed with HTTP {}",
+                response.status()
+            );
+            return save_response(self, response, sha256).await;
         }
+        anyhow::bail!("catalog download exceeded five redirects")
     }
 }

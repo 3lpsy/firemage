@@ -93,6 +93,7 @@ impl LimitsDraft {
 }
 
 #[cfg(test)]
+#[path = "tests/model_tests.rs"]
 mod tests;
 
 pub(crate) fn is_editable(vm: &Value, is_draft: bool) -> bool {

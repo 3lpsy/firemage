@@ -1,16 +1,17 @@
 use super::capture::CaptureActive;
 use crate::Runtime;
 use firemage_orm::vms;
-use firemage_wire::{
-    NetworkClearResult, NetworkEventFilter, NetworkEventList, NetworkSummary, NetworkTraffic,
-    RunState, VmSpec,
-};
+use firemage_wire::{NetworkClearResult, NetworkSummary, NetworkTraffic, RunState, VmSpec};
 
 /// Read and clear API shared by the server routes and the CLI's direct arm. Every method
 /// resolves the VM under `owner` first, so a foreign id is "not found".
 impl Runtime {
     /// The run a read targets: the named one, a Job's latest, or none for a Persistent VM.
-    async fn scope(&self, row: &vms::Model, run: Option<&str>) -> anyhow::Result<Option<String>> {
+    pub(super) async fn scope(
+        &self,
+        row: &vms::Model,
+        run: Option<&str>,
+    ) -> anyhow::Result<Option<String>> {
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
         if !spec.kind().is_job() {
             anyhow::ensure!(run.is_none(), "Persistent VMs have no runs");
@@ -29,21 +30,6 @@ impl Runtime {
                 .map(|run| run.id)),
         }
     }
-    pub async fn network_events(
-        &self,
-        owner: &str,
-        id: &str,
-        filter: &NetworkEventFilter,
-    ) -> anyhow::Result<NetworkEventList> {
-        filter.validate()?;
-        let row = firemage_queries::vm(&self.db, owner, id).await?;
-        let mut filter = filter.clone();
-        filter.run = self.scope(&row, filter.run.as_deref()).await?;
-        if filter.run.is_none() && serde_json::from_str::<VmSpec>(&row.spec)?.kind().is_job() {
-            return Ok(NetworkEventList::default());
-        }
-        firemage_queries::network_events(&self.db, owner, id, &filter).await
-    }
     /// Stored totals plus, while capturing, the live session and rule counters.
     pub async fn network_summary(
         &self,
@@ -59,8 +45,13 @@ impl Runtime {
         } else {
             firemage_queries::network_summary(&self.db, owner, id, scope.as_deref()).await?
         };
-        summary.enabled = !spec.monitoring.is_off();
-        summary.level = summary.enabled.then_some(spec.monitoring.level);
+        let mut monitoring = spec.monitoring.clone();
+        if let Some(run_id) = &scope {
+            let run = firemage_queries::run(&self.db, owner, id, run_id).await?;
+            monitoring = firemage_queries::run_monitoring(&run)?;
+        }
+        summary.enabled = !monitoring.is_off();
+        summary.level = summary.enabled.then_some(monitoring.level);
         summary.row_cap = self.config.network_max_rows();
         summary.pcap_cap = self.config.network_pcap_max_bytes();
         summary.pcap_bytes = self.pcap_bytes(id, scope.as_deref());
@@ -75,9 +66,11 @@ impl Runtime {
         let capture = self.capture(id).filter(|capture| capture.run == scope);
         if let Some(capture) = capture {
             let live = capture.live();
-            summary.active = true;
-            summary.enabled = true;
-            summary.level = Some(capture.level);
+            summary.active = !capture.admission_closed.is_cancelled();
+            if summary.active {
+                summary.enabled = true;
+                summary.level = Some(capture.level);
+            }
             summary.rows = summary.rows.max(live.rows);
             summary.pcap_bytes = summary.pcap_bytes.max(capture.pcap_bytes());
             summary.allowed_bytes = summary
@@ -105,7 +98,7 @@ impl Runtime {
         }
         Ok(summary)
     }
-    /// Clears one run or a Persistent VM's history and pcap; refused while that scope is live.
+    /// Clears scoped history and pcap; refuses active runs and overlapping retained captures.
     pub async fn clear_network(
         &self,
         owner: &str,
@@ -115,6 +108,7 @@ impl Runtime {
         let row = firemage_queries::vm(&self.db, owner, id).await?;
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
         let _guard = self.lock(id).await;
+        let _history = self.lock_network_history().await;
         let scope = if spec.kind().is_job() {
             let run = run.map(str::to_owned);
             if let Some(run_id) = &run {
@@ -131,11 +125,15 @@ impl Runtime {
             run
         } else {
             anyhow::ensure!(run.is_none(), "Persistent VMs have no runs");
-            if self.capture(id).is_some() {
-                return Err(CaptureActive.into());
-            }
             None
         };
+        // A failed final checkpoint keeps a stopped capture registered for retry.
+        if self
+            .capture(id)
+            .is_some_and(|capture| scope.is_none() || capture.run == scope)
+        {
+            return Err(CaptureActive.into());
+        }
         let deleted = if spec.kind().is_job() && scope.is_none() {
             // A Job without a run selector clears every finished run.
             firemage_queries::delete_vm_events(&self.db, owner, id).await?
@@ -156,13 +154,14 @@ impl Runtime {
             pcap_removed,
         })
     }
-    /// Administrator clear: every row, plus the pcap of every VM that is not capturing.
+    /// Administrator clear of all history and pcaps; refused until every capture has drained.
     pub async fn clear_all_network_events(&self) -> anyhow::Result<u64> {
+        let _history = self.lock_network_history().await;
+        if !self.captures.lock().expect("captures").is_empty() {
+            return Err(CaptureActive.into());
+        }
         let deleted = firemage_queries::delete_all_events(&self.db).await?;
         for row in firemage_queries::vms(&self.db, None).await? {
-            if self.capture(&row.id).is_some() {
-                continue;
-            }
             self.remove_pcap(&row.id, None);
             for run in firemage_queries::runs(&self.db, &row.owner_id, &row.id).await? {
                 self.remove_pcap(&row.id, Some(&run.id));

@@ -1,13 +1,33 @@
 //! `manifest add`: one entry per subcommand, file references stored relative to the manifest.
 use anyhow::Context;
 use firemage_manifest::{
-    AssetEntry, Entry, KernelEntry, Manifest, Output, RelPath, SecretEntry, VmEntry,
+    AssetEntry, Entry, KernelEntry, Manifest, Output, PolicySource, RelPath, VmConfig, VmEntry,
 };
 use std::path::{Path, PathBuf};
 
+mod secret;
+
 #[derive(clap::Subcommand)]
 pub enum Add {
+    /// A service map TOML file, with secret names and named VM route references.
+    ServiceMap {
+        path: PathBuf,
+        #[arg(long)]
+        inline: bool,
+    },
+    Mount {
+        path: PathBuf,
+        #[arg(long)]
+        inline: bool,
+    },
+    CredentialProvider {
+        path: PathBuf,
+        #[arg(long)]
+        inline: bool,
+    },
     Kernel {
+        #[command(flatten)]
+        connection: crate::outbound_args::OutboundArgs,
         #[arg(long)]
         name: String,
         #[arg(long)]
@@ -21,6 +41,8 @@ pub enum Add {
         sha256: Option<String>,
     },
     Asset {
+        #[command(flatten)]
+        connection: crate::outbound_args::OutboundArgs,
         #[arg(long)]
         alias: String,
         /// Display filename; defaults to the file's basename.
@@ -29,7 +51,7 @@ pub enum Add {
         #[arg(long, conflicts_with = "url", required_unless_present = "url")]
         path: Option<PathBuf>,
         /// Fetch from this HTTPS URL at apply time instead of a local file.
-        #[arg(long = "download", requires = "sha256")]
+        #[arg(long = "download")]
         url: Option<String>,
         #[arg(long)]
         sha256: Option<String>,
@@ -46,16 +68,33 @@ pub enum Add {
         #[arg(long)]
         inline: bool,
     },
-    /// A policy TOML file (`alias`, `policy`, optional `upstream_proxy` alias).
+    /// A policy TOML file (`alias`, `policy`, with per-rule upstream proxy aliases).
     Egress {
         path: PathBuf,
         #[arg(long)]
         inline: bool,
     },
+    /// NAME with its value from `--env` or `--value-file` on every apply, or from neither
+    /// (it must already exist); or `--file`, a secrets declaration file.
     Secret {
-        name: String,
-        #[arg(long)]
-        env: String,
+        #[arg(
+            required_unless_present = "declarations",
+            conflicts_with = "declarations"
+        )]
+        name: Option<String>,
+        /// Environment variable holding the value.
+        #[arg(long, value_name = "VAR", conflicts_with = "value_file")]
+        env: Option<String>,
+        /// File holding the value, read verbatim; kept as written when absolute or `${VAR}`.
+        #[arg(long, value_name = "PATH")]
+        value_file: Option<String>,
+        /// A declaration file (`secrets = [...]`) to reference, or to copy with --inline.
+        #[arg(long = "file", value_name = "FILE", conflicts_with_all = ["env", "value_file"])]
+        declarations: Option<PathBuf>,
+        /// Copy the --file declarations into the manifest instead of referencing the file.
+        // clap waives `requires` when the required arg conflicts with a present one.
+        #[arg(long, requires = "declarations", conflicts_with = "name")]
+        inline: bool,
     },
     /// A portable VM document with declared outputs.
     Vm {
@@ -101,13 +140,22 @@ fn reference<T: serde::de::DeserializeOwned>(
 
 pub(super) fn add(manifest: &mut Manifest, base: &Path, entry: Add) -> anyhow::Result<()> {
     match entry {
+        Add::ServiceMap { path, inline } => {
+            manifest.add_service_map(reference(base, &path, inline)?)
+        }
+        Add::Mount { path, inline } => manifest.add_mount(reference(base, &path, inline)?),
+        Add::CredentialProvider { path, inline } => {
+            manifest.add_credential_provider(reference(base, &path, inline)?)
+        }
         Add::Kernel {
+            connection,
             name,
             alias,
             path,
             url,
             sha256,
         } => manifest.add_kernel(KernelEntry {
+            connection: connection.for_remote_source(url.is_some())?,
             name,
             alias,
             file: path.as_deref().map(|p| relative(base, p)).transpose()?,
@@ -115,6 +163,7 @@ pub(super) fn add(manifest: &mut Manifest, base: &Path, entry: Add) -> anyhow::R
             sha256,
         }),
         Add::Asset {
+            connection,
             alias,
             filename,
             path,
@@ -131,6 +180,9 @@ pub(super) fn add(manifest: &mut Manifest, base: &Path, entry: Add) -> anyhow::R
                 (None, None) => anyhow::bail!("--filename is required with --url"),
             };
             manifest.add_asset(AssetEntry {
+                auth: Default::default(),
+                git: None,
+                connection: connection.for_remote_source(url.is_some())?,
                 alias,
                 filename,
                 file: path.as_deref().map(|p| relative(base, p)).transpose()?,
@@ -142,8 +194,26 @@ pub(super) fn add(manifest: &mut Manifest, base: &Path, entry: Add) -> anyhow::R
         Add::UpstreamProxy { path, inline } => {
             manifest.add_upstream_proxy(reference(base, &path, inline)?)
         }
-        Add::Egress { path, inline } => manifest.add_egress(reference(base, &path, inline)?),
-        Add::Secret { name, env } => manifest.add_secret(SecretEntry { name, env }),
+        Add::Egress { path, inline } => {
+            let entry = reference::<PolicySource>(base, &path, inline)?;
+            anyhow::ensure!(
+                !matches!(&entry, Entry::Inline(source) if source.is_ca_file()),
+                "{}: upstream_ca_pem = {{ file }} is relative to this file; add it without --inline",
+                path.display()
+            );
+            manifest.add_egress(entry)
+        }
+        Add::Secret {
+            name,
+            env,
+            value_file,
+            declarations,
+            inline,
+        } => match (name, declarations) {
+            (_, Some(path)) => secret::add_file(manifest, base, &path, inline),
+            (Some(name), None) => secret::add(manifest, base, name, env, value_file),
+            (None, None) => anyhow::bail!("give NAME or --file"),
+        },
         Add::Vm {
             path,
             inline,
@@ -152,14 +222,17 @@ pub(super) fn add(manifest: &mut Manifest, base: &Path, entry: Add) -> anyhow::R
             overrides,
         } => {
             let (file, config) = if inline {
-                (None, Some(crate::toml_file(&path)?))
+                let document = crate::toml_file(&path)?;
+                (None, Some(VmConfig::Document(Box::new(document))))
             } else {
                 (Some(relative(base, &path)?), None)
             };
             manifest.add_vm(VmEntry {
                 userdata_file: None,
                 file,
+                base: None,
                 config,
+                append: None,
                 outputs: output
                     .into_iter()
                     .map(|path| Output {

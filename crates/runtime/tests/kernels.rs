@@ -30,13 +30,32 @@ async fn catalog_aliases_and_vm_references_preserve_kernel_identity() {
         .alias_kernel(
             "vmlinux",
             &KernelAlias {
-                alias: Some("Linux stable".into()),
+                alias: Some("linux-stable".into()),
             },
         )
         .await
         .unwrap();
     assert_eq!(kernel.vm_count, 1);
-    assert_eq!(kernel.alias.as_deref(), Some("Linux stable"));
+    assert_eq!(kernel.alias.as_deref(), Some("linux-stable"));
+    // An alias stored before the 0.23 rule can be kept, never newly chosen.
+    firemage_queries::set_kernel_alias(&runtime.db, "vmlinux", Some("Linux stable"))
+        .await
+        .unwrap();
+    let alias = |value: &str| KernelAlias {
+        alias: Some(value.into()),
+    };
+    runtime
+        .alias_kernel("vmlinux", &alias("Linux stable"))
+        .await
+        .unwrap();
+    let error = runtime
+        .alias_kernel("vmlinux", &alias("Linux 6.1"))
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().starts_with("kernel alias must be"),
+        "{error}"
+    );
     assert!(runtime.delete_kernel("vmlinux").await.is_err());
     let mut spec = vm.spec;
     spec.kernel = Some(Asset::Local {

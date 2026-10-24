@@ -4,9 +4,10 @@ FROM ${BASE_IMAGE}
 USER root
 RUN dnf -y install --setopt=install_weak_deps=False \
         rust cargo rustfmt clippy sccache just gcc gcc-c++ glibc-static make pkgconf-pkg-config \
-        python3 nodejs jq curl openssl ca-certificates git tar gzip util-linux \
+        python3 nodejs jq curl openssl ca-certificates git tar gzip util-linux shadow-utils openssh-clients openssh-server \
         findutils diffutils shellcheck chromium chromedriver rust-std-static-wasm32-unknown-unknown lld \
-        e2fsprogs \
+        e2fsprogs bubblewrap dbus-daemon dbus-devel expat-devel golang \
+        flex bison bc elfutils-libelf-devel openssl-devel xz skopeo python3-pyyaml \
     && dnf clean all
 
 ARG DEPENDENCY_INDEX
@@ -16,6 +17,7 @@ ARG WASM_BINDGEN_VERSION=0.2.125
 ENV CARGO_HOME=/opt/firemage/cargo RUSTC_WRAPPER=""
 ENV PATH=/usr/local/bin:${PATH}
 COPY ci/build/cargo.sh /opt/firemage/cargo-proxy.sh
+COPY ci/build/cargo-paths.py /opt/firemage/cargo-paths.py
 COPY ci/build/configure-cargo.py /opt/firemage/configure-cargo.py
 
 # Persist source replacement so cargo-chef's Cargo subprocesses use the proxy too.

@@ -34,19 +34,9 @@ pub(crate) async fn bind(
         "shared socket requires a group"
     );
     let filename = path.file_name().context("socket path needs a filename")?;
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let parent = std::fs::canonicalize(parent)
-        .context("create the socket directory before starting Firemage")?;
-    let metadata = std::fs::metadata(&parent)?;
+    let parent = firemage_config::ensure_socket_directory(path)?;
     // SAFETY: geteuid has no arguments or memory safety preconditions.
     let uid = unsafe { libc::geteuid() };
-    anyhow::ensure!(
-        metadata.is_dir() && metadata.uid() == uid && metadata.mode() & 0o022 == 0,
-        "socket directory must belong to the Firemage service user and must not be group/world writable"
-    );
     let path = parent.join(filename);
     let mut lock_name = filename.to_os_string();
     lock_name.push(".lock");

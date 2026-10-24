@@ -150,6 +150,16 @@ async fn api_tokens_are_expiring_owned_and_act_as_their_user() {
         .0,
         StatusCode::BAD_REQUEST
     );
+    // A session cannot mint a token past the server's maximum lifetime (default 365 days).
+    let (status, result) = f
+        .request(
+            "POST",
+            "/v1/apitokens",
+            Some(&alice),
+            json!({"name":"forever","expires_at":firemage_queries::now() + 400 * 86400}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{result}");
     let (status, result) = f
         .request("POST", "/v1/apitokens", Some(&alice), input.clone())
         .await;
@@ -352,6 +362,43 @@ async fn management_rejects_readers_and_edits_defined_vms() {
             .iter()
             .any(|event| event["action"] == "vm.update")
     );
+}
+
+#[tokio::test]
+async fn image_cache_routes_are_admin_only_and_prunes_are_recorded() {
+    let f = Fixture::new().await;
+    let alice = f.login("alice").await;
+    let reader = f.login("reader").await;
+    let usage = "/v1/host/image-cache";
+    let prune = "/v1/host/image-cache/prune";
+    for (method, path) in [("GET", usage), ("POST", prune)] {
+        let (status, body) = f
+            .request(method, path, Some(&reader), json!({"all": true}))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
+    let (status, body) = f.request("GET", usage, Some(&alice), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let max_bytes = 32u64 * 1024 * 1024 * 1024;
+    let empty = json!({"max_bytes": max_bytes, "used_bytes": 0, "blobs": 0, "sources": []});
+    assert_eq!(body, empty);
+    let (status, body) = f
+        .request("POST", prune, Some(&alice), json!({"all": true}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let nothing = json!({"removed_blobs": 0, "removed_bytes": 0, "remaining_bytes": 0});
+    assert_eq!(body, nothing);
+    let (_, activity) = f
+        .request("GET", "/v1/activity", Some(&alice), Value::Null)
+        .await;
+    let recorded: Vec<_> = activity
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["resource"] == "image-cache")
+        .map(|event| (event["action"].as_str().unwrap(), event["actor"].as_str()))
+        .collect();
+    assert_eq!(recorded, [("image-cache.prune", Some("alice"))]);
 }
 
 #[tokio::test]
@@ -742,6 +789,65 @@ async fn log_streams_keep_legacy_separate_and_resume_by_byte_offset() {
 }
 
 #[tokio::test]
+async fn log_segments_are_selected_by_number_and_counted_on_every_page() {
+    let f = Fixture::new().await;
+    let alice = f.login("alice").await;
+    let (_, vm) = f
+        .request("POST", "/v1/vms", Some(&alice), json!({"name":"rotated"}))
+        .await;
+    let id = vm["id"].as_str().unwrap();
+    let directory = f._directory.path().join("vms").join(id);
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("serial.log"), "live").unwrap();
+    std::fs::write(directory.join("serial.log.1"), "rotated history").unwrap();
+    let path = format!("/v1/vms/{id}/logs");
+    let (status, live) = f.request("GET", &path, Some(&alice), Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        (&live["text"], &live["segments"]),
+        (&json!("live"), &json!(1))
+    );
+    let (status, segment) = f
+        .request(
+            "GET",
+            &format!("{path}?segment=1&offset=8"),
+            Some(&alice),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(segment["text"], "history");
+    assert_eq!(segment["offset"], 15);
+    let (status, zero) = f
+        .request(
+            "GET",
+            &format!("{path}?segment=0"),
+            Some(&alice),
+            Value::Null,
+        )
+        .await;
+    assert_eq!((status, &zero["text"]), (StatusCode::OK, &json!("live")));
+    let (status, _) = f
+        .request(
+            "GET",
+            &format!("{path}?segment=2"),
+            Some(&alice),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = f
+        .request(
+            "GET",
+            &format!("{path}?segment=abc"),
+            Some(&alice),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn attachment_listing_exposes_only_names_and_guest_metadata_to_owner_or_admin() {
     let f = Fixture::new().await;
     let admin = f.login("alice").await;
@@ -779,6 +885,8 @@ async fn attachment_listing_exposes_only_names_and_guest_metadata_to_owner_or_ad
         "files":[{"path":"setup-data", "content":"inline-content-not-returned", "destination":"/workspace/setup-data"}]
     })).unwrap();
     let vm = f.runtime.define(&owner.id, spec).await.unwrap();
+    let attachment_id = vm.spec.attachments[0].attachment_id.as_deref().unwrap();
+    firemage_wire::ensure_asset_id(attachment_id).unwrap();
     let path = format!("/v1/vms/{}/attachments", vm.id);
     for token in [&reader, &admin] {
         let (status, files) = f.request("GET", &path, Some(token), Value::Null).await;
@@ -786,9 +894,9 @@ async fn attachment_listing_exposes_only_names_and_guest_metadata_to_owner_or_ad
         assert_eq!(
             files,
             json!([
-                {"kind":"Asset", "name":"source-archive", "destination":"/workspace/source.tar.gz", "uid":1000, "gid":1001, "mode":416},
-                {"kind":"Secret", "name":"private-config", "destination":"/root/.config/service.json", "uid":0, "gid":0, "mode":384},
-                {"kind":"Boot file", "name":"setup-data", "destination":"/workspace/setup-data", "uid":0, "gid":0, "mode":420}
+                {"kind":"Asset", "name":"source-archive", "destination":"/workspace/source.tar.gz", "uid":1000, "gid":1001, "mode":416, "attachment_id":attachment_id, "refresh":"cached", "install":"every_start", "directory_mode":"replace"},
+                {"kind":"Secret", "name":"private-config", "destination":"/root/.config/service.json", "uid":0, "gid":0, "mode":384, "attachment_id":null, "refresh":null, "install":null, "directory_mode":null},
+                {"kind":"Boot file", "name":"setup-data", "destination":"/workspace/setup-data", "uid":0, "gid":0, "mode":420, "attachment_id":null, "refresh":null, "install":null, "directory_mode":null}
             ])
         );
         let encoded = files.to_string();
@@ -871,7 +979,7 @@ async fn run_routes_are_owner_scoped_and_only_jobs_take_overrides() {
     let reader = f.login("reader").await;
     let (_, me) = f.request("GET", "/v1/me", Some(&reader), Value::Null).await;
     let owner = me["id"].as_str().unwrap();
-    let oci = json!({"kind":"oci","image":"example/runner:stable"});
+    let oci = json!({"kind":"oci","image":"example/runner:stable","connection":{"route":{"mode":"direct"}}});
     let job = f
         .runtime
         .define(
@@ -1009,5 +1117,152 @@ async fn run_routes_are_owner_scoped_and_only_jobs_take_overrides() {
             )
             .await;
         assert_eq!(value["error"], "Job VMs run only through start");
+    }
+}
+
+#[tokio::test]
+async fn concurrent_api_token_issuance_respects_the_user_limit() {
+    let f = Fixture::new().await;
+    let token = f.login("reader").await;
+    let owner = firemage_queries::user_by_name(&f.runtime.db, "reader")
+        .await
+        .unwrap()
+        .unwrap();
+    let expires_at = firemage_queries::now() + 3600;
+    for index in 0..255 {
+        firemage_queries::insert_credential(
+            &f.runtime.db,
+            &owner.id,
+            format!("seed-{index}"),
+            "api",
+            "existing",
+            expires_at,
+        )
+        .await
+        .unwrap();
+    }
+    let input = json!({"name":"last-slot", "expires_at":expires_at});
+    let (left, right) = tokio::join!(
+        f.request("POST", "/v1/apitokens", Some(&token), input.clone()),
+        f.request("POST", "/v1/apitokens", Some(&token), input)
+    );
+    assert_ne!(left.0.is_success(), right.0.is_success());
+    let rejected = if left.0.is_success() { right } else { left };
+    assert_eq!(rejected.0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        rejected.1["error"],
+        "a user may hold at most 256 live API tokens"
+    );
+    assert_eq!(
+        firemage_queries::api_tokens(&f.runtime.db, &owner.id)
+            .await
+            .unwrap()
+            .len(),
+        256
+    );
+}
+
+#[tokio::test]
+async fn updater_routes_require_admin_and_a_checked_release() {
+    let f = Fixture::new().await;
+    let reader = f.login("reader").await;
+    let admin = f.login("alice").await;
+    for (method, path, body) in [
+        ("GET", "/v1/host/updates/status", Value::Null),
+        ("POST", "/v1/host/updates/check", json!({})),
+        (
+            "POST",
+            "/v1/host/updates/install",
+            json!({"release_id":"a".repeat(64)}),
+        ),
+    ] {
+        assert_eq!(
+            f.request(method, path, None, body.clone()).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            f.request(method, path, Some(&reader), body).await.0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    let (status, body) = f
+        .request("GET", "/v1/host/updates/status", Some(&admin), Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["available"], false);
+    let (status, body) = f
+        .request(
+            "POST",
+            "/v1/host/updates/install",
+            Some(&admin),
+            json!({"release_id":"a".repeat(64)}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("check for updates")
+    );
+}
+
+#[tokio::test]
+async fn browser_updater_install_requires_origin_and_csrf() {
+    let f = Fixture::new().await;
+    let mut runtime = f.runtime.clone();
+    runtime.config.public_url = Some("https://console.example.test".into());
+    let router = firemage_server::router(firemage_server::App::new(runtime).unwrap());
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/browser/login")
+                .header("origin", "https://console.example.test")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"username":"alice","password":"test-password-123"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let cookie = response.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let session: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
+    for (origin, csrf) in [
+        ("https://console.example.test", ""),
+        (
+            "https://other.example.test",
+            session["csrf_token"].as_str().unwrap(),
+        ),
+    ] {
+        for path in ["/v1/host/updates/check", "/v1/host/updates/install"] {
+            let response = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(path)
+                        .header("cookie", &cookie)
+                        .header("origin", origin)
+                        .header("x-csrf-token", csrf)
+                        .header("content-type", "application/json")
+                        .body(Body::from(json!({"release_id":"a".repeat(64)}).to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+        }
     }
 }

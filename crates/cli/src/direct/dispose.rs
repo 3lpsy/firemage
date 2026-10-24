@@ -17,12 +17,19 @@ pub async fn dispose(flags: Server, yes: bool, force: bool) -> anyhow::Result<()
         dir.display()
     );
     let dir = std::fs::canonicalize(&dir)?;
-    ensure_safe(&dir)?;
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let cwd = std::env::current_dir().context("current directory")?;
+    ensure_safe(&dir, home.as_deref(), &cwd)?;
     let marker = dir.join("firemage.toml").is_file();
     let is_empty = std::fs::read_dir(&dir)?.next().is_none();
     anyhow::ensure!(
         marker || is_empty || force,
         "{} has no firemage.toml; use --force",
+        dir.display()
+    );
+    anyhow::ensure!(
+        marker || is_empty || is_layout(&dir),
+        "{} has no firemage.db or server.lock; refusing to dispose it even with --force",
         dir.display()
     );
     if !yes {
@@ -41,12 +48,15 @@ pub async fn dispose(flags: Server, yes: bool, force: bool) -> anyhow::Result<()
     let config = if marker {
         super::open::settings(&dir, flags)?
     } else {
-        Server::direct_defaults(&dir)
+        flags.merge(Server::direct_defaults(&dir)).pinned_to(&dir)
     };
+    config.validate()?;
     for (label, path) in outside_paths(&config, &dir) {
         eprintln!("leaving {label} outside the data directory untouched: {path}");
     }
     let mut issues = Vec::new();
+    let mut routing_cleanup =
+        config.network_route_table.is_some() || config.network_rule_priority.is_some();
     match firemage_engine::Engine::open(config.clone()).await {
         Ok(engine) => {
             engine.refresh_all().await;
@@ -61,14 +71,32 @@ pub async fn dispose(flags: Server, yes: bool, force: bool) -> anyhow::Result<()
                 {
                     issues.push(format!("stop {}: {error}", row.id));
                 }
+                routing_cleanup |= serde_json::from_str::<firemage_wire::VmSpec>(&row.spec)
+                    .is_ok_and(|spec| {
+                        spec.network.is_some()
+                            && spec.socket.is_none()
+                            && spec.security.mode != firemage_wire::IsolationMode::External
+                    });
                 ids.push(row.id);
             }
             ids.extend(vm_directories(&dir));
             ids.sort();
             ids.dedup();
-            issues.extend(runtime.stop_orphans().await);
+            match runtime.owned_network_ids().await {
+                Ok(owned) => {
+                    routing_cleanup |= !owned.is_empty();
+                    ids.extend(owned);
+                }
+                Err(error) => issues.push(format!("network inventory: {error:#}")),
+            }
+            ids.sort();
+            ids.dedup();
             for id in &ids {
                 issues.extend(runtime.dispose_host_state(id).await);
+            }
+            issues.extend(runtime.stop_orphans().await);
+            if routing_cleanup && let Err(error) = runtime.cleanup_network_routing().await {
+                issues.push(format!("shared routing cleanup: {error:#}"));
             }
         }
         Err(error) => {
@@ -82,13 +110,28 @@ pub async fn dispose(flags: Server, yes: bool, force: bool) -> anyhow::Result<()
                 firemage_queries::connect("sqlite::memory:").await?,
                 config,
             );
-            issues.extend(runtime.stop_orphans().await);
-            for id in vm_directories(&dir) {
+            let mut ids = vm_directories(&dir);
+            match runtime.owned_network_ids().await {
+                Ok(owned) => {
+                    routing_cleanup |= !owned.is_empty();
+                    ids.extend(owned);
+                }
+                Err(error) => issues.push(format!("network inventory: {error:#}")),
+            }
+            ids.sort();
+            ids.dedup();
+            for id in ids {
                 issues.extend(runtime.dispose_host_state(&id).await);
+            }
+            issues.extend(runtime.stop_orphans().await);
+            if routing_cleanup && let Err(error) = runtime.cleanup_network_routing().await {
+                issues.push(format!("shared routing cleanup: {error:#}"));
             }
         }
     }
-    if let Err(error) = std::fs::remove_dir_all(&dir) {
+    if issues.is_empty()
+        && let Err(error) = std::fs::remove_dir_all(&dir)
+    {
         issues.push(format!("remove {}: {error}", dir.display()));
     }
     for issue in &issues {
@@ -102,20 +145,28 @@ pub async fn dispose(flags: Server, yes: bool, force: bool) -> anyhow::Result<()
     Ok(())
 }
 
-fn ensure_safe(dir: &Path) -> anyhow::Result<()> {
-    anyhow::ensure!(dir != Path::new("/"), "refusing to dispose /");
-    if let Some(home) = std::env::var_os("HOME") {
-        anyhow::ensure!(
-            dir != Path::new(&home),
-            "refusing to dispose the home directory"
-        );
-    }
-    let cwd = std::env::current_dir().context("current directory")?;
+/// Refuses `/`, top-level directories, the home directory and its ancestors, and the
+/// current directory and its ancestors.
+pub(super) fn ensure_safe(dir: &Path, home: Option<&Path>, cwd: &Path) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        dir.parent().is_some_and(|parent| parent != Path::new("/")),
+        "refusing to dispose / or a top-level directory"
+    );
+    anyhow::ensure!(
+        home.is_none_or(|home| !home.starts_with(dir)),
+        "refusing to dispose the home directory or its parent"
+    );
     anyhow::ensure!(
         !cwd.starts_with(dir),
         "refusing to dispose the current directory or its parent"
     );
     Ok(())
+}
+/// A data directory that lost `firemage.toml` still holds the database or the lock.
+pub(super) fn is_layout(dir: &Path) -> bool {
+    ["firemage.db", "server.lock"]
+        .iter()
+        .any(|name| dir.join(name).is_file())
 }
 fn vm_directories(dir: &Path) -> Vec<String> {
     std::fs::read_dir(dir.join("vms"))

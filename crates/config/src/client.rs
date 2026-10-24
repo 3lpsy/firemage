@@ -6,6 +6,13 @@ use std::path::PathBuf;
 #[derive(Debug, Default, Clone, Args, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Client {
+    /// May carry a literal proxy username; never echoed in errors or `--help`.
+    #[arg(long, env = "FIREMAGE_CLIENT_UPSTREAM", global = true, hide_env_values = true, value_parser = crate::unechoed::Unechoed(parse_client_upstream))]
+    pub upstream: Option<firemage_wire::UpstreamProxy>,
+    #[arg(long, env = "FIREMAGE_CLIENT_UPSTREAM_SECRETS", global = true)]
+    pub upstream_secrets: Option<PathBuf>,
+    #[arg(long, env = "FIREMAGE_CLIENT_OIDC", global = true, hide_env_values = true, value_parser = crate::unechoed::Unechoed(crate::client_oidc::parse))]
+    pub client_oidc: Option<crate::ClientOidc>,
     #[arg(long, env = "FIREMAGE_PASSWORD_STDIN", global = true, num_args = 0..=1, default_missing_value = "true")]
     pub password_stdin: Option<bool>,
     /// Its id differs from the flag: subcommands have their own `username` arguments.
@@ -41,14 +48,17 @@ pub struct Client {
         hide_env_values = true
     )]
     #[serde(skip_serializing)]
-    pub authtoken: Option<String>,
+    pub authtoken: Option<crate::Secret<String>>,
     #[arg(long, env = "FIREMAGE_APITOKEN", global = true, hide_env_values = true)]
     #[serde(skip_serializing)]
-    pub apitoken: Option<String>,
+    pub apitoken: Option<crate::Secret<String>>,
 }
 impl Client {
     pub fn merge(self, file: Self) -> Self {
         Self {
+            upstream: self.upstream.or(file.upstream),
+            upstream_secrets: self.upstream_secrets.or(file.upstream_secrets),
+            client_oidc: self.client_oidc.or(file.client_oidc),
             password_stdin: self.password_stdin.or(file.password_stdin),
             username: self.username.or(file.username),
             oidc: self.oidc.or(file.oidc),
@@ -66,4 +76,11 @@ impl Client {
 pub struct Config {
     pub server: Server,
     pub client: Client,
+}
+
+fn parse_client_upstream(value: &str) -> Result<firemage_wire::UpstreamProxy, String> {
+    let proxy: firemage_wire::UpstreamProxy = toml::from_str(value)
+        .map_err(|_| "client upstream requires TOML proxy fields".to_owned())?;
+    proxy.validate().map_err(|error| error.to_string())?;
+    Ok(proxy)
 }

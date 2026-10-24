@@ -27,11 +27,7 @@ pub fn settings(dir: &Path, flags: Server) -> anyhow::Result<Server> {
             dir.display()
         )
     })?;
-    let mut config = flags.merge(file.server);
-    let defaults = Server::direct_defaults(dir);
-    config.data_dir = defaults.data_dir;
-    config.kernel_dir = defaults.kernel_dir;
-    config.asset_dir = defaults.asset_dir;
+    let config = flags.merge(file.server).pinned_to(dir);
     config.validate()?;
     Ok(config)
 }
@@ -39,6 +35,18 @@ pub fn settings(dir: &Path, flags: Server) -> anyhow::Result<Server> {
 /// Opens the directory (lock, database, egress recovery) as the fixed direct owner.
 pub async fn open(flags: Server) -> anyhow::Result<Backend> {
     let backend = open_readonly(flags).await?;
+    backend
+        .direct()
+        .expect("direct backend")
+        .runtime()
+        .stop_orphaned_mounts()
+        .await?;
+    backend
+        .direct()
+        .expect("direct backend")
+        .runtime()
+        .recover_live_updates()
+        .await?;
     backend
         .direct()
         .expect("direct backend")
@@ -52,8 +60,10 @@ pub async fn open(flags: Server) -> anyhow::Result<Backend> {
 pub async fn open_readonly(flags: Server) -> anyhow::Result<Backend> {
     let dir = data_dir(&flags)?;
     let config = settings(&dir, flags)?;
-    let engine = firemage_engine::Engine::open(config).await?;
+    crate::logging::attach(&config)?;
+    let mut engine = firemage_engine::Engine::open(config).await?;
     let owner = firemage_queries::ensure_direct_owner(&engine.runtime.db).await?;
+    engine.authorize_direct_resources(&owner.id).await?;
     Ok(Backend::Direct(Box::new(DirectBackend {
         engine,
         owner: owner.id,

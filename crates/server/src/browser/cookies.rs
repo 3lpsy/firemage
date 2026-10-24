@@ -34,14 +34,21 @@ pub(super) fn origin(app: &App) -> Result<String> {
             } else {
                 "http"
             },
-            config.listen.as_deref().unwrap_or("127.0.0.1:8080")
+            config
+                .listen
+                .as_deref()
+                .unwrap_or(firemage_config::DEFAULT_LISTEN)
         )
     });
     let url = reqwest::Url::parse(&value).map_err(anyhow::Error::from)?;
     crate::ensure!(
         url.scheme() == "https"
             || (url.scheme() == "http"
-                && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))),
+                && url.host_str().is_some_and(|host| host == "localhost"
+                    || host
+                        .trim_matches(['[', ']'])
+                        .parse::<std::net::IpAddr>()
+                        .is_ok_and(|ip| ip.to_canonical().is_loopback()))),
         "browser login requires an HTTPS public URL or loopback HTTP"
     );
     Ok(url.origin().ascii_serialization())
