@@ -30,16 +30,6 @@ fi
 if [[ "$operation" == publish ]]; then args+=(--pull); fi
 "$engine" "${args[@]}" .
 [[ "$operation" == publish ]] || exit 0
-digest_file="$(mktemp)"
-trap 'rm -f "$digest_file"' EXIT
-if [[ "$(basename "$engine")" == podman ]]; then
-    "$engine" push --compression-format gzip --force-compression --digestfile "$digest_file" "$image"
-else
-    "$engine" push "$image"
-    "$engine" image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" \
-        | sed -n "s#^${image%:*}@##p" | head -n1 > "$digest_file"
-fi
-digest="$(cat "$digest_file")"
-[[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo 'The registry returned no toolchain digest.' >&2; exit 1; }
-# `just ci-pin-toolchain <run>` reads this line from the job log.
-printf 'toolchain-digest=%s\n' "$digest"
+push_args=(push)
+if [[ "$(basename "$engine")" == podman ]]; then push_args+=(--compression-format gzip --force-compression); fi
+"$engine" "${push_args[@]}" "$image"

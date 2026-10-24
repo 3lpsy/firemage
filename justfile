@@ -148,10 +148,6 @@ docker-toolchain-publish:
 ci-toolchain ref="master":
     just ci-workflow toolchain.yml "$1"
 
-# Pin the Vault and candidate jobs to the digest a successful toolchain.yml run on master pushed.
-ci-pin-toolchain run:
-    bash ci/internal/build/pin-toolchain.sh "$1"
-
 ci-workflow workflow ref="master" inputs="{}":
     @bash ci/internal/fj.sh dispatch "$1" "$2" "$3"
 
@@ -205,6 +201,18 @@ ci-tagged-release candidate="":
 # Full build and all standard gates; prints an exact candidate identifier.
 ci-build ref="master":
     just ci-workflow ci-build.yml "$1"
+
+ci-release tag="" candidate="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tag="$1"
+    if [[ -z "$tag" ]]; then
+        version="$(sed -n '/^\[workspace.package\]/,/^\[/p' Cargo.toml | sed -n 's/^version = "\([^"]*\)"/\1/p' | head -n1)"
+        tag="v$version"
+    fi
+    [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+    inputs="$(jq -nc --arg candidate "$2" '{candidate: $candidate}')"
+    just ci-workflow release.yml "$tag" "$inputs"
 
 ci-test-tier tier="check-all":
     bash ci/docker/testing/run-tests.sh "$1"
@@ -284,6 +292,13 @@ ci-mirror ref="master":
 
 ci-mirror-publish-release ref="master":
     just ci-workflow mirror-publish-release.yml "$1"
+
+ci-storage-publish tag ref="master":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 2
+    inputs="$(jq -nc --arg tag "$1" '{tag: $tag}')"
+    just ci-workflow storage-publish.yml "$2" "$inputs"
 
 docker-ui-build:
     bash ci/build/docker.sh recipe release ui-build

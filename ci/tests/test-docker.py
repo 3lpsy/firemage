@@ -23,9 +23,6 @@ with open(os.environ["ENGINE_LOG"], "a") as output:
 failure = os.environ.get("ENGINE_FAIL", "")
 if failure and (failure == args[0] or failure in args):
     sys.exit(42)
-# A podman push reports the pushed manifest's digest here, which toolchain.sh prints for the pin.
-if "--digestfile" in args:
-    Path(args[args.index("--digestfile") + 1]).write_text("sha256:" + "d" * 64)
 '''
 
 
@@ -109,7 +106,6 @@ class DockerCommands(unittest.TestCase):
                         FIREMAGE_TOOLCHAIN_CACHE="example.invalid/cache/toolchain")
         calls = self.invoke("docker-toolchain-publish")
         self.assertEqual([call["args"][0] for call in calls], ["build", "push"])
-        self.assertIn("--digestfile", calls[1]["args"])
         build = calls[0]["args"]
         self.assertIn("--pull", build)
         self.assertIn("--layers", build)
