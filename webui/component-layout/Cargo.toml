@@ -5,9 +5,12 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-dioxus.workspace = true
-firemage-webui-component-controls = { path = "../component-controls" }
-wasm-bindgen.workspace = true
-web-sys = { workspace = true, features = ["Document", "Element", "HtmlElement"] }
+dioxus = { workspace = true }
+firemage-webui-component-controls = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = ["Document", "Element", "HtmlElement", "Location", "RequestCredentials"] }
 
-firemage-webui-routes = { path = "../routes" }
+firemage-webui-routes = { workspace = true }
+
+[lints]
+workspace = true

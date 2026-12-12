@@ -1,10 +1,9 @@
-use anyhow::ensure;
 use url::Url;
 
 pub fn ensure_https(value: &str) -> anyhow::Result<Url> {
-    ensure!(value.len() <= 4096, "updater URL is too long");
+    firemage_errors::ensure_valid!(value.len() <= 4096, "updater URL is too long");
     let url = Url::parse(value)?;
-    ensure!(
+    firemage_errors::ensure_valid!(
         url.scheme() == "https"
             && url.host_str().is_some()
             && url.username().is_empty()
@@ -18,7 +17,7 @@ pub fn artifact_url(template: &str, version: &str, artifact: &str) -> anyhow::Re
     let value = template
         .replace("{version}", version)
         .replace("{artifact}", artifact);
-    ensure!(
+    firemage_errors::ensure_valid!(
         !value.contains(['{', '}']),
         "unsupported updater URL placeholder"
     );
@@ -29,4 +28,13 @@ pub fn signature_url(manifest: &str) -> anyhow::Result<Url> {
     let path = format!("{}.sig", url.path());
     url.set_path(&path);
     Ok(url)
+}
+
+pub fn release_manifest_url(template: &str, version: &str) -> anyhow::Result<Url> {
+    crate::ensure_release_version(version)?;
+    firemage_errors::ensure_valid!(
+        template.contains("{version}"),
+        "exact updates require a versioned artifact template"
+    );
+    artifact_url(template, version, "update.json")
 }

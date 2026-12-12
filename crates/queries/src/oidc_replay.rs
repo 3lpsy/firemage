@@ -12,7 +12,7 @@ pub async fn consume_oidc_token(
         "invalid OIDC token hash"
     );
     let now = crate::now();
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         expires_at > now && expires_at <= now + 361,
         "OIDC identity token must be freshly issued"
     );
@@ -21,17 +21,18 @@ pub async fn consume_oidc_token(
         .filter(oidc_replay::Column::ExpiresAt.lte(now))
         .exec(&tx)
         .await?;
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         oidc_replay::Entity::find_by_id(token_hash)
             .one(&tx)
             .await?
             .is_none(),
         "OIDC identity token was already used"
     );
-    anyhow::ensure!(
-        oidc_replay::Entity::find().count(&tx).await? < 4096,
-        "too many recent OIDC logins; retry in a few minutes"
-    );
+    if !(oidc_replay::Entity::find().count(&tx).await? < 4096) {
+        return Err(firemage_errors::too_many!(
+            "too many recent OIDC logins; retry in a few minutes"
+        ));
+    };
     oidc_replay::ActiveModel {
         token_hash: Set(token_hash.into()),
         expires_at: Set(expires_at),
@@ -43,5 +44,4 @@ pub async fn consume_oidc_token(
 }
 
 #[cfg(test)]
-#[path = "tests/oidc_replay_tests.rs"]
 mod tests;

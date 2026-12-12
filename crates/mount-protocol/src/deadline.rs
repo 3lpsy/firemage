@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use std::io::{self, Read, Write};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -176,7 +177,6 @@ fn interrupted(error: Arc<io::Error>) -> io::Error {
 }
 
 #[cfg(test)]
-#[path = "tests/deadline_tests.rs"]
 mod tests;
 
 #[cfg(unix)]

@@ -77,5 +77,4 @@ impl crate::GuestAttachmentConfig {
 }
 
 #[cfg(test)]
-#[path = "tests/filter_tests.rs"]
 mod tests;

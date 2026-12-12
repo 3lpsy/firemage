@@ -1,0 +1,15 @@
+[package]
+name = "firemage-server-kernels"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+axum = { workspace = true }
+firemage-runtime = { workspace = true }
+firemage-server-extractors = { workspace = true }
+firemage-wire = { workspace = true }
+
+[lints]
+workspace = true

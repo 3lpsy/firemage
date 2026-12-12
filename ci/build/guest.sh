@@ -17,5 +17,5 @@ fi
 CARGO_TARGET_DIR="$build_dir" FIREMAGE_BUILDING_GUEST=1 \
     CARGO_ENCODED_RUSTFLAGS=$'-C\x1ftarget-feature=+crt-static' RUSTFLAGS='-C target-feature=+crt-static' \
     bash ci/build/cargo.sh build --locked --release --target "$target" -p firemage-guest --bin firemage-guest >&2
-python3 ci/build/validate-guest.py "$build_dir/$target/release/firemage-guest"
+bash ci/build/validate-guest.sh "$build_dir/$target/release/firemage-guest"
 realpath "$build_dir/$target/release/firemage-guest"

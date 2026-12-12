@@ -22,13 +22,16 @@ impl Runtime {
     ) -> anyhow::Result<CatalogServiceMap> {
         let _catalog = self.lock("egress-catalog").await;
         let _services = self.lock("service-maps").await;
-        input.definition.normalize().map_err(anyhow::Error::msg)?;
+        input
+            .definition
+            .normalize()
+            .map_err(|error| firemage_errors::invalid!("{error}"))?;
         super::references::ensure_service_names(&input.definition, None)?;
         self.validate_service_definition(owner, &input.definition)
             .await?;
         self.preflight_service_definition(owner, &input.definition)
             .await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             firemage_queries::service_maps_all(&self.db).await?.len()
                 < self.config.service_map_policy().max_maps as usize,
             "host service map limit reached"
@@ -83,7 +86,10 @@ impl Runtime {
         let pending = self
             .pending_unbound_service_update(owner, id, input.revision)
             .await?;
-        input.definition.normalize().map_err(anyhow::Error::msg)?;
+        input
+            .definition
+            .normalize()
+            .map_err(|error| firemage_errors::invalid!("{error}"))?;
         let stored = firemage_queries::service_map(&self.db, owner, id).await?;
         let stored: ServiceMapDefinition = serde_json::from_str(&stored.spec)?;
         super::references::ensure_service_names(&input.definition, Some(&stored))?;
@@ -162,7 +168,7 @@ impl Runtime {
         let row = firemage_queries::vm(&self.db, owner, id).await?;
         let mut spec: VmSpec = serde_json::from_str(&row.spec)?;
         if let Some(expected) = input.expected {
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 expected == spec.services,
                 "VM services changed; reload before saving"
             );

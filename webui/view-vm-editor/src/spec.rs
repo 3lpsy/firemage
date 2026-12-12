@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 #[derive(Clone, PartialEq)]
 pub struct Form {
     pub name: String,
+    pub description: String,
     pub mode: String,
     pub isolation: String,
     pub socket: String,
@@ -17,7 +18,7 @@ pub struct Form {
     pub terminal: bool,
     pub web_terminal: bool,
     pub shell_command: String,
-    pub shell_sessions: firemage_webui_view_web_shell::TerminalForm,
+    pub shell_sessions: firemage_webui_component_web_shell::TerminalForm,
     pub metadata: String,
     pub registry: crate::registry::RegistryForm,
     pub vcpus: String,
@@ -55,6 +56,16 @@ impl Form {
             { "name" : self.name, "vcpus" : vcpus, "memory_mib" : memory, "boot_args" :
             self.boot_args, "files" : [], "drives" : [] }
         );
+        let description = self.description.trim();
+        if description.chars().count() > firemage_wire::MAX_DESCRIPTION_CHARS && !is_draft {
+            return Err(format!(
+                "Keep the description to {} characters.",
+                firemage_wire::MAX_DESCRIPTION_CHARS
+            ));
+        }
+        if !description.is_empty() {
+            spec["description"] = json!(description);
+        }
         let isolation = if self.mode == "socket" {
             "external"
         } else {
@@ -185,7 +196,7 @@ impl Form {
                 spec["monitoring"] = json!({"network": true, "level": self.monitoring});
             }
         }
-        firemage_webui_view_boot::apply_userdata(
+        firemage_webui_component_boot::apply_userdata(
             &mut spec,
             self.userdata_from_asset,
             &self.userdata,

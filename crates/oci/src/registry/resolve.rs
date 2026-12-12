@@ -2,7 +2,7 @@ use super::{
     download::{Kind, MAX_DOCUMENT},
     pull::Pull,
 };
-use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use sha2::{Digest, Sha256};
 
 impl Pull {
@@ -36,7 +36,7 @@ impl Pull {
             .registry
             .reference
             .tag()
-            .context("missing OCI tag")?
+            .expected(firemage_errors::Kind::Upstream, "missing OCI tag")?
             .to_owned();
         let url = self.registry.tag_url(&tag)?;
         let head = self.registry.head(&url).await?;

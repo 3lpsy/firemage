@@ -385,3 +385,5 @@ async fn trust_only_proxy_reference_blocks_deletion_and_is_owner_scoped() {
         "deleted proxy cannot be referenced by later trust publication"
     );
 }
+
+mod migration;

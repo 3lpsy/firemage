@@ -1,32 +1,37 @@
 [package]
 name = "firemage-hardware-worker"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-firemage-logging = { path = "../logging" }
-anyhow.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-tokio.workspace = true
-tokio-util = "0.7"
-libc.workspace = true
-firemage-hardware-types = { path = "../hardware-types" }
-firemage-hardware-usbmuxd = { path = "../hardware-usbmuxd" }
-firemage-hardware-broker = { path = "../hardware-broker" }
-firemage-worker-sandbox = { path = "../worker-sandbox" }
-firemage-usbip-protocol = { path = "../usbip-protocol" }
-firemage-usbfs-adapter = { path = "../usbfs-adapter" }
+firemage-logging = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+libc = { workspace = true }
+firemage-hardware-types = { workspace = true }
+firemage-hardware-usbmuxd = { workspace = true }
+firemage-hardware-broker = { workspace = true }
+firemage-worker-sandbox = { workspace = true }
+firemage-usbip-protocol = { workspace = true }
+firemage-usbfs-adapter = { workspace = true }
 
-firemage-hardware-bluetooth = { path = "../hardware-bluetooth" }
+firemage-hardware-bluetooth = { workspace = true }
 
 [dev-dependencies]
-libtest-mimic = "0.8"
+libtest-mimic = { workspace = true }
 
-uuid.workspace = true
-zbus = { version = "5.19", default-features = false, features = ["tokio"] }
+uuid = { workspace = true }
+zbus = { workspace = true }
 
 [[test]]
 name = "confinement"
+path = "tests/confinement/main.rs"
 harness = false
+
+[lints]
+workspace = true

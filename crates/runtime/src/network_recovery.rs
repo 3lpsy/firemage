@@ -1,7 +1,11 @@
-#[path = "network_recovery/admission.rs"]
 mod admission;
+mod cause;
+mod grace;
+mod heal;
 mod receipt;
+mod unreadable;
 use crate::Runtime;
+pub(crate) use cause::{QuarantineCause, Unanswered, Unreadable, is_graced};
 use firemage_wire::VmSpec;
 pub(crate) use receipt::NetworkReceipt;
 
@@ -29,10 +33,10 @@ impl Runtime {
                 && row
                     .pid
                     .zip(row.process_start.as_deref())
-                    .is_none_or(|(pid, start)| !crate::process::is_alive(pid, start))
+                    .is_none_or(|(pid, start)| !firemage_runtime_process::is_alive(pid, start))
             {
                 if self.ensure_stopped_process(&row).await.is_ok()
-                    && let Err(error) = self.teardown_network(&row.id).await
+                    && let Err(error) = self.netmon().teardown_network(&row.id).await
                 {
                     tracing::warn!(vm = %row.id, error = %format_args!("{error:#}"), "stopped network cleanup incomplete");
                 }
@@ -104,22 +108,23 @@ impl Runtime {
         Ok(())
     }
 
+    /// Fences the VM's network and records why, so only an unproven cause may heal itself.
+    #[tracing::instrument(name = "vm", skip_all, fields(vm = %row.id, log_source = "network"))]
     pub(crate) async fn quarantine_network(
         &self,
         row: &firemage_orm::vms::Model,
         error: &anyhow::Error,
     ) -> anyhow::Result<()> {
         self.forget_network_receipt(&row.id).await;
-        tracing::error!(vm = %row.id, error = %format_args!("{error:#}"), "vm quarantined: network recovery failed");
-        let marker = self.mark_egress_pending(&row.id);
-        self.fence_failed_network_update(std::slice::from_ref(row))
-            .await;
+        self.vmm_tolerance.admissions.clear(&row.id);
+        let cause = self.next_quarantine_cause(row, error);
+        tracing::error!(vm = %row.id, ?cause, error = %format_args!("{error:#}"), "vm quarantined: network recovery failed");
+        let marker = self.mark_egress_pending_as(&row.id, cause.marker());
+        self.fence_network(row, cause::spare(error)).await;
         self.services_vm_network_stopped(&row.id).await;
         self.unregister_egress(&row.id).await;
-        self.stop_capture(&row.id).await;
-        let mut message = format!(
-            "VM network recovery failed; access is quarantined: {error}. Repair the VM configuration or host networking, then Refresh or restart the VM."
-        );
+        self.netmon().stop_capture(&row.id).await;
+        let mut message = cause.message(error);
         if marker.is_err() {
             message.push_str(" The recovery marker could not be saved.");
         }
@@ -130,8 +135,4 @@ impl Runtime {
 }
 
 #[cfg(test)]
-#[path = "tests/network_receipt_tests.rs"]
-mod receipt_tests;
-#[cfg(test)]
-#[path = "tests/network_recovery_tests.rs"]
 mod tests;

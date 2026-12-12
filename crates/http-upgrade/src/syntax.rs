@@ -66,10 +66,12 @@ pub(super) fn extensions(headers: &HeaderMap) -> Result<Vec<String>> {
         ensure!(!quoted && !escaped, "invalid extension quote");
         items.push(&value[start..]);
         for item in items {
-            let mut parts = item.trim().splitn(2, ';');
-            let name = parts.next().unwrap().trim();
+            let (name, params) = item
+                .split_once(';')
+                .map_or((item, None), |(name, rest)| (name, Some(rest)));
+            let name = name.trim();
             ensure!(is_token(name), "invalid extension name");
-            if let Some(params) = parts.next() {
+            if let Some(params) = params {
                 validate_params(params)?;
             }
             output.push(name.to_owned());

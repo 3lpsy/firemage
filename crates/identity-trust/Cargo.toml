@@ -1,22 +1,28 @@
 [package]
 name = "firemage-identity-trust"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-tokio.workspace = true
-firemage-ssh-probe = { path = "../ssh-probe" }
-anyhow.workspace = true
-base64 = "0.22"
-sha2.workspace = true
-ssh-key = { version = "0.6.7", features = ["crypto"] }
-x509-parser = "0.18"
-openssl = "0.10.81"
-firemage-managed-identity-types = { path = "../managed-identity-types" }
-firemage-identity-ssh = { path = "../identity-ssh" }
+firemage-errors = { workspace = true }
+tokio = { workspace = true }
+firemage-ssh-probe = { workspace = true }
+anyhow = { workspace = true }
+base64 = { workspace = true }
+sha2 = { workspace = true }
+ssh-key = { workspace = true }
+x509-parser = { workspace = true }
+openssl = { workspace = true }
+firemage-managed-identity-types = { workspace = true }
+firemage-identity-ssh = { workspace = true }
 
 [dev-dependencies]
-russh = { version = "=0.63.3", default-features = false, features = ["ring", "rsa"] }
-rand = "0.8"
-tempfile = "3"
+firemage-test-support = { workspace = true }
+russh = { workspace = true }
+rand = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

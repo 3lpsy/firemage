@@ -1,5 +1,8 @@
 use firemage_mount_types::{Entry, EntryKind, Manifest, RelativePath};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+};
 
 /// Model proven effects with an inode-group index; ordinary replacements never scan the tree.
 pub(super) struct MutationTree {
@@ -27,10 +30,9 @@ impl MutationTree {
             topology,
         }
     }
-    pub fn apply(&mut self, path: &RelativePath, entry: Option<Entry>) {
+    pub fn apply(&mut self, path: &RelativePath, entry: Option<Entry>) -> io::Result<()> {
         if self.topology == crate::SourceTopology::Objects {
-            self.apply_object(path, entry);
-            return;
+            return self.apply_object(path, entry);
         }
         if let Some(old) = self
             .manifest
@@ -41,16 +43,18 @@ impl MutationTree {
                 .remove_entry(old.hardlink.as_ref().unwrap_or(path))
         {
             group.remove(path);
-            if !group.is_empty() {
+            if let Some(first) = group.first() {
                 let next = if group.contains(&leader) {
                     leader.clone()
                 } else {
-                    group.first().unwrap().clone()
+                    first.clone()
                 };
                 if next != leader {
                     for member in &group {
-                        self.manifest.get_mut(member).unwrap().hardlink =
-                            (member != &next).then(|| next.clone());
+                        let entry = self.manifest.get_mut(member).ok_or_else(|| {
+                            io::Error::other("mount hardlink member missing from manifest")
+                        })?;
+                        entry.hardlink = (member != &next).then(|| next.clone());
                     }
                 }
                 if group.len() > 1 {
@@ -72,9 +76,10 @@ impl MutationTree {
                 self.manifest.remove(path);
             }
         }
+        Ok(())
     }
 
-    fn apply_object(&mut self, path: &RelativePath, entry: Option<Entry>) {
+    fn apply_object(&mut self, path: &RelativePath, entry: Option<Entry>) -> io::Result<()> {
         if let Some(leader) = self
             .manifest
             .get(path)
@@ -85,22 +90,26 @@ impl MutationTree {
         }
         if let Some(mut followers) = self.groups.remove(path) {
             followers.remove(path);
-            followers.retain(|member| {
-                let follower = self.manifest.get_mut(member).unwrap();
+            let mut surviving = BTreeSet::new();
+            for member in followers {
+                let follower = self.manifest.get_mut(&member).ok_or_else(|| {
+                    io::Error::other("mount hardlink follower missing from manifest")
+                })?;
                 let valid = entry.as_ref().is_some_and(|leader| {
                     leader.hardlink.is_none()
                         && leader.kind == follower.kind
                         && leader.mode == follower.mode
                         && leader.xattrs == follower.xattrs
                 });
-                if !valid {
+                if valid {
+                    surviving.insert(member);
+                } else {
                     follower.hardlink = None;
                 }
-                valid
-            });
-            if !followers.is_empty() {
-                followers.insert(path.clone());
-                self.groups.insert(path.clone(), followers);
+            }
+            if !surviving.is_empty() {
+                surviving.insert(path.clone());
+                self.groups.insert(path.clone(), surviving);
             }
         }
         if let Some(entry) = entry {
@@ -114,9 +123,9 @@ impl MutationTree {
         } else {
             self.manifest.remove(path);
         }
+        Ok(())
     }
 }
 
 #[cfg(test)]
-#[path = "tests/tree_tests.rs"]
 mod tests;

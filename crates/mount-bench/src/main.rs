@@ -2,19 +2,15 @@ mod command;
 mod config;
 mod endpoint;
 mod engine;
-#[cfg(test)]
-#[path = "tests/engine_tests.rs"]
-mod engine_tests;
 mod fault;
 mod input;
 mod json;
 mod object_source;
-#[cfg(test)]
-#[path = "tests/object_source_tests.rs"]
-mod object_source_tests;
 mod process;
 mod progress;
 mod session;
+#[cfg(test)]
+mod tests;
 mod timer;
 mod timing;
 mod worker;

@@ -1,7 +1,7 @@
 //! One reader for egress policy files, shared by manifests and `egress create|update --file`.
 use crate::read::{parse_toml_file, read_text};
 use crate::{Entry, PolicyEntry, RelPath};
-use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_wire::EgressPolicy;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -44,7 +44,7 @@ impl PolicySource {
         };
         Ok(PolicyEntry {
             alias: self.alias.clone(),
-            policy: lowered().with_context(|| format!("egress {}", self.alias))?,
+            policy: lowered().context_invalid(format!("egress {}", self.alias))?,
         })
     }
     /// Whether the CA comes from `{ file }`, which resolves only next to the source file.
@@ -64,8 +64,10 @@ pub(crate) fn resolve(base: &Path, entry: &Entry<PolicySource>) -> anyhow::Resul
         Entry::File { file } => {
             let path = file.resolve(base)?;
             let source: PolicySource = parse_toml_file(&path, file.as_str())?;
-            let dir = path.parent().context("policy file has no directory")?;
-            source.lower(dir).with_context(|| file.as_str().to_owned())
+            let dir = path
+                .parent()
+                .context_invalid("policy file has no directory")?;
+            source.lower(dir).context_invalid(file.as_str().to_owned())
         }
     }
 }
@@ -88,10 +90,14 @@ fn read_ca(http: &mut Table, dir: &Path) -> anyhow::Result<()> {
     };
     let file = match source.get("file") {
         Some(Value::String(file)) if source.len() == 1 => RelPath::new(file.clone())?,
-        _ => anyhow::bail!("upstream_ca_pem takes PEM text or {{ file = \"PATH\" }}"),
+        _ => {
+            return Err(firemage_errors::invalid!(
+                "upstream_ca_pem takes PEM text or {{ file = \"PATH\" }}"
+            ));
+        }
     };
     let pem = read_text(&file.resolve(dir)?, CA_MAX_BYTES)
-        .with_context(|| format!("upstream_ca_pem file {}", file.as_str()))?;
+        .context_invalid(format!("upstream_ca_pem file {}", file.as_str()))?;
     http.insert("upstream_ca_pem".into(), Value::String(pem));
     Ok(())
 }
@@ -104,7 +110,9 @@ fn inherit_allowed_ips(http: &mut Table) -> anyhow::Result<()> {
         return Ok(());
     };
     let Value::Array(list) = &default else {
-        anyhow::bail!("[policy.http] allowed_ips must be a list of CIDRs");
+        return Err(firemage_errors::invalid!(
+            "[policy.http] allowed_ips must be a list of CIDRs"
+        ));
     };
     if list.is_empty() {
         return Ok(());
@@ -120,7 +128,7 @@ fn inherit_allowed_ips(http: &mut Table) -> anyhow::Result<()> {
             continue;
         }
         let host = rule.get("host").and_then(Value::as_str).unwrap_or_default();
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !host.contains('*'),
             "rule {}: wildcard hosts need their own allowed_ips when [policy.http] allowed_ips is not empty",
             index + 1

@@ -92,6 +92,7 @@ async fn launch_plan_resolves_calls_and_commands_without_creating_files() {
                 "firemage/terminal.json",
                 "firemage/control.json",
                 "firemage/mount-workload.sh",
+                "firemage/mount-audit-seconds",
                 "firemage/control-required",
                 "firemage/workload.sh",
                 "firemage/network.sh"
@@ -210,6 +211,7 @@ async fn launch_plan_keeps_install_policy_per_attachment_of_the_same_asset() {
     let mut runtime = runtime(dir.path(), db);
     runtime.config.asset_dir = Some(dir.path().join("assets"));
     let asset = runtime
+        .assets()
         .upload_file_asset(
             &user.id,
             firemage_wire::FileAssetUpload {

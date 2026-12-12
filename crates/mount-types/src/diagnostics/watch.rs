@@ -122,5 +122,4 @@ pub(super) fn legacy_path(display: &str) -> Option<RelativePath> {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
 mod tests;

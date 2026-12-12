@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 pub const MAX_OCI_DISK_MIB: u64 = 65536;
 
 /// Registry credentials stay in the owner's vault; VM documents carry references only.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RegistryAccess {
     pub auth: Option<RegistryAuth>,
@@ -11,7 +11,7 @@ pub struct RegistryAccess {
     pub ca_secret: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum RegistryAuth {
     Basic {
@@ -26,7 +26,7 @@ pub enum RegistryAuth {
 impl RegistryAccess {
     pub fn validate(&self) -> anyhow::Result<()> {
         if let Some(RegistryAuth::Basic { username, .. }) = &self.auth {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 !username.is_empty()
                     && username.len() <= 256
                     && username.bytes().all(|b| b.is_ascii_graphic() && b != b':'),
@@ -37,13 +37,13 @@ impl RegistryAccess {
             crate::ensure_name(name)?;
         }
         if let Some(realm) = &self.token_realm {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 realm.len() <= 2048 && !realm.chars().any(|c| c.is_whitespace() || c.is_control()),
                 "registry token realm is invalid or exceeds 2048 bytes"
             );
             let url = url::Url::parse(realm)
-                .map_err(|_| anyhow::anyhow!("invalid registry token realm"))?;
-            anyhow::ensure!(
+                .map_err(|_| firemage_errors::invalid!("invalid registry token realm"))?;
+            firemage_errors::ensure_valid!(
                 url.scheme() == "https"
                     && url.host_str().is_some()
                     && url.username().is_empty()
@@ -74,6 +74,38 @@ impl RegistryAccess {
     }
 }
 
+impl crate::VmSpec {
+    /// Pull credentials affect the next fetch, while the remaining OCI settings identify the disk.
+    pub fn is_rootfs_auth_edit(&self, next: &Self) -> bool {
+        if self.rootfs == next.rootfs
+            || self.kind().is_job()
+            || next.kind().is_job()
+            || !self.is_managed_oci()
+            || !next.is_managed_oci()
+        {
+            return false;
+        }
+        let (Some(mut previous), Some(mut candidate)) = (self.rootfs.clone(), next.rootfs.clone())
+        else {
+            return false;
+        };
+        take_registry_auth(&mut previous) != take_registry_auth(&mut candidate)
+            && previous == candidate
+    }
+}
+
+fn take_registry_auth(asset: &mut crate::Asset) -> Option<RegistryAuth> {
+    let crate::Asset::Oci { registry, .. } = asset else {
+        return None;
+    };
+    let access = registry.as_mut()?;
+    let auth = access.auth.take();
+    if access.is_anonymous() {
+        *registry = None;
+    }
+    auth
+}
+
 impl crate::Asset {
     pub fn validate(&self) -> anyhow::Result<()> {
         if let Some(connection) = self.connection() {
@@ -83,12 +115,13 @@ impl crate::Asset {
             crate::ensure_kernel_name(name)?;
         }
         if let Self::Remote { url, sha256, .. } = self {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()),
                 "remote asset requires a 64-character hexadecimal SHA-256 digest"
             );
-            let parsed = url::Url::parse(url).map_err(|_| anyhow::anyhow!("invalid asset URL"))?;
-            anyhow::ensure!(
+            let parsed =
+                url::Url::parse(url).map_err(|_| firemage_errors::invalid!("invalid asset URL"))?;
+            firemage_errors::ensure_valid!(
                 url.len() <= 4096
                     && parsed.scheme() == "https"
                     && parsed.host_str().is_some()
@@ -104,7 +137,7 @@ impl crate::Asset {
             ..
         } = self
         {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 (16..=MAX_OCI_DISK_MIB).contains(size_mib),
                 "OCI disk size must be 16-65536 MiB"
             );
@@ -113,7 +146,7 @@ impl crate::Asset {
                 .map_or((image.as_str(), None), |(name, digest)| {
                     (name, Some(digest))
                 });
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 !name.is_empty()
                     && image.len() <= 2048
                     && !name.starts_with('-')
@@ -124,7 +157,7 @@ impl crate::Asset {
                 "invalid OCI image reference"
             );
             if let Some(digest) = digest {
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     digest
                         .strip_prefix("sha256:")
                         .is_some_and(|hex| hex.len() == 64
@@ -135,9 +168,9 @@ impl crate::Asset {
                 );
             }
             let last = name.rsplit('/').next().unwrap_or_default();
-            anyhow::ensure!(!last.is_empty(), "OCI repository name is missing");
+            firemage_errors::ensure_valid!(!last.is_empty(), "OCI repository name is missing");
             if let Some((repository, tag)) = last.split_once(':') {
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     !repository.is_empty()
                         && !tag.is_empty()
                         && tag.len() <= 128
@@ -157,5 +190,4 @@ impl crate::Asset {
 }
 
 #[cfg(test)]
-#[path = "tests/registry_tests.rs"]
 mod tests;

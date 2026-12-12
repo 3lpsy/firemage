@@ -5,19 +5,20 @@ pub enum VmPath {
     Inventory,
     Create,
     Edit(String),
-    /// `run` scopes the tabs to one Job run: `#vms/{id}/runs/{run}/{group}[/{sub}]`.
+    /// `run` scopes the tabs to one Job run: `/vms/{id}/runs/{run}/{group}[/{sub}]`.
     Detail {
         id: String,
         tab: VmTab,
         run: Option<String>,
     },
-    /// The full-screen Web Shell, `#vms/{id}/shell[/{session}]`; `main` is the main process.
+    /// The full-screen Web Shell, `/vms/{id}/shell[/{session}]`; `main` is the main process.
     Shell {
         id: String,
         session: Option<String>,
     },
 }
 pub fn parse_vm_path(path: &str) -> VmPath {
+    let path = crate::split_route_query(path).0;
     if path.is_empty() {
         return VmPath::Inventory;
     }
@@ -63,7 +64,7 @@ pub fn parse_vm_path(path: &str) -> VmPath {
         run,
     }
 }
-/// Fragment path (without `#`) of a VM tab, optionally scoped to one run.
+/// Relative route path (without leading `/`) of a VM tab, optionally scoped to one run.
 pub fn vm_tab_path(id: &str, tab: VmTab, run: Option<&str>) -> String {
     match run {
         Some(run) => format!("vms/{id}/runs/{run}/{}", tab.slug()),

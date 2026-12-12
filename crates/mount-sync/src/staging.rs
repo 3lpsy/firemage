@@ -11,7 +11,11 @@ impl Coordinator {
         guest: &mut dyn Endpoint,
         trees: (&Manifest, &Manifest),
     ) -> io::Result<(Manifest, Manifest)> {
-        let context = self.operation.as_ref().unwrap().clone();
+        let context = self
+            .operation
+            .as_ref()
+            .ok_or_else(|| io::Error::other("missing mount operation context"))?
+            .clone();
         context.set_phase(firemage_mount_types::SyncPhase::Staging);
         if let Err(error) = self.stage(source, guest, trees) {
             if crate::work_interruption_kind(&error)
@@ -41,9 +45,7 @@ impl Coordinator {
         // Keep non-file positions because trailing metadata affects the staging yield boundary.
         let writes: Vec<_> = self
             .progress
-            .active
-            .as_ref()
-            .unwrap()
+            .active()?
             .plan
             .operations
             .iter()
@@ -51,11 +53,11 @@ impl Coordinator {
             .filter_map(|(index, operation)| operation.desired.is_some().then_some(index))
             .collect();
         if let Some(context) = &self.operation {
-            let plan = &self.progress.active.as_ref().unwrap().plan;
+            let plan = &self.progress.active()?.plan;
             let blobs: std::collections::BTreeMap<_, _> = writes
                 .iter()
                 .filter_map(|index| {
-                    let entry = plan.operations[*index].desired.as_ref().unwrap();
+                    let entry = plan.operations.get(*index)?.desired.as_ref()?;
                     if let EntryKind::File { size, digest } = entry.kind {
                         Some((digest, size))
                     } else {
@@ -76,16 +78,18 @@ impl Coordinator {
         let mut accounted = std::collections::BTreeSet::new();
         let mut prepared_bytes = 0u64;
         for (index, operation_index) in writes.iter().enumerate() {
-            let operation =
-                &self.progress.active.as_ref().unwrap().plan.operations[*operation_index];
-            let desired = operation.desired.as_ref().unwrap();
+            let operation = &self.progress.active()?.plan.operations[*operation_index];
+            let desired = operation
+                .desired
+                .as_ref()
+                .ok_or_else(|| io::Error::other("mount write has no desired entry"))?;
             let EntryKind::File { digest, size } = desired.kind else {
                 continue;
             };
             if accounted.contains(&digest) {
                 continue;
             }
-            let id = &self.progress.active.as_ref().unwrap().plan.attachment;
+            let id = &self.progress.active()?.plan.attachment;
             let already_staged = self
                 .journal
                 .staging
@@ -152,10 +156,10 @@ impl Coordinator {
         }
         // Revalidate reused objects once when the complete capture barrier is ready.
         for index in &writes {
-            let desired = self.progress.active.as_ref().unwrap().plan.operations[*index]
+            let desired = self.progress.active()?.plan.operations[*index]
                 .desired
                 .as_ref()
-                .unwrap();
+                .ok_or_else(|| io::Error::other("mount write has no desired entry"))?;
             if let EntryKind::File { size, digest } = desired.kind {
                 self.verify_content(digest, size)?;
             }

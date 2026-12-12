@@ -34,8 +34,8 @@ impl Transactions {
         kind: TransferType,
         interval: u32,
     ) -> Result<Option<Vec<u8>>> {
-        let sequence = number(frame, 4);
-        let bytes = number(frame, 24) as usize;
+        let sequence = number(frame, 4)?;
+        let bytes = number(frame, 24)? as usize;
         ensure!(
             !self.groups.contains_key(&sequence)
                 && self.groups.len() < MAX_PENDING
@@ -45,7 +45,7 @@ impl Transactions {
         if kind == TransferType::Interrupt {
             let error = if interval == 0 {
                 Some(libc::EINVAL)
-            } else if number(frame, 36) != interval {
+            } else if number(frame, 36)? != interval {
                 Some(libc::EOPNOTSUPP)
             } else {
                 None
@@ -54,10 +54,11 @@ impl Transactions {
                 return Ok(Some(response(3, sequence, -error)));
             }
         }
-        self.groups
-            .insert(sequence, Group::new(frame, kind, interval)?);
+        let group = self
+            .groups
+            .entry(sequence)
+            .or_insert(Group::new(frame, kind, interval)?);
         self.bytes += bytes;
-        let group = self.groups.get_mut(&sequence).unwrap();
         for index in 0..group.parts.len() {
             let pointer = group.parts[index].pointer();
             ensure!(
@@ -101,7 +102,10 @@ impl Transactions {
             .pointers
             .remove(&pointer)
             .ok_or_else(|| anyhow::anyhow!("USBFS returned unknown URB pointer"))?;
-        let group = self.groups.get_mut(&sequence).unwrap();
+        let group = self
+            .groups
+            .get_mut(&sequence)
+            .ok_or_else(|| anyhow::anyhow!("USBFS completion group missing"))?;
         ensure!(
             group.submitted[index] && group.remaining > 0,
             "USBFS duplicate child completion"
@@ -112,10 +116,14 @@ impl Transactions {
     }
 
     fn finish(&mut self, sequence: u32) -> Result<Option<Vec<u8>>> {
-        if self.groups[&sequence].remaining != 0 {
+        let std::collections::btree_map::Entry::Occupied(group) = self.groups.entry(sequence)
+        else {
+            anyhow::bail!("USBFS transfer group missing");
+        };
+        if group.get().remaining != 0 {
             return Ok(None);
         }
-        let group = self.groups.remove(&sequence).unwrap();
+        let group = group.remove();
         self.bytes -= group.requested;
         Ok(Some(group.complete()?))
     }
@@ -136,5 +144,4 @@ fn cancel(device: &impl UrbIo, group: &mut Group) -> Result<()> {
 }
 
 #[cfg(test)]
-#[path = "tests/transaction_tests.rs"]
 mod tests;

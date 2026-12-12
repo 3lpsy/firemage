@@ -103,7 +103,12 @@ pub(crate) fn spawn(
 fn set_session(event: &mut ProxyEvent, session: &WebSocketSession) {
     let detail = event.detail.get_or_insert_with(|| serde_json::json!({}));
     detail["protocol"] = serde_json::json!("websocket");
-    detail["websocket"] = serde_json::to_value(session).expect("session serializes");
+    match serde_json::to_value(session) {
+        Ok(value) => detail["websocket"] = value,
+        Err(error) => {
+            tracing::warn!(vm = %event.vm, %error, "could not serialize WebSocket capture")
+        }
+    }
 }
 fn snapshot(event: &mut ProxyEvent, session: &mut WebSocketSession, progress: &Progress) {
     session.revision += 1;
@@ -147,5 +152,4 @@ async fn pump<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
 }
 
 #[cfg(test)]
-#[path = "tests/relay_tests.rs"]
 mod tests;

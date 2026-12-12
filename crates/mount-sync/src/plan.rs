@@ -65,21 +65,19 @@ fn align_hardlink_metadata(manifest: &mut Manifest) {
 /// Followers whose leader a side leaves out (skipped there, or kept on the other side only)
 /// regroup under their first member, as surviving links do when a leader is removed.
 fn reanchor(manifest: &mut Manifest) {
-    let mut orphans = BTreeMap::<RelativePath, Vec<RelativePath>>::new();
+    let mut leaders = BTreeMap::new();
     for (path, entry) in manifest.iter() {
         if let Some(leader) = &entry.hardlink
             && !manifest.contains_key(leader)
         {
-            orphans
+            leaders
                 .entry(leader.clone())
-                .or_default()
-                .push(path.clone());
+                .or_insert_with(|| path.clone());
         }
     }
-    for members in orphans.into_values() {
-        for (index, path) in members.iter().enumerate() {
-            manifest.get_mut(path).expect("orphaned member").hardlink =
-                (index > 0).then(|| members[0].clone());
+    for (path, entry) in manifest.iter_mut() {
+        if let Some(leader) = entry.hardlink.as_ref().and_then(|old| leaders.get(old)) {
+            entry.hardlink = (path != leader).then(|| leader.clone());
         }
     }
 }
@@ -97,5 +95,4 @@ fn is_parent_directory(manifest: &Manifest, path: &RelativePath) -> bool {
 }
 
 #[cfg(test)]
-#[path = "tests/plan_tests.rs"]
 mod tests;

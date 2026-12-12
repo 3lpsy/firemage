@@ -12,6 +12,7 @@ pub(crate) async fn networks(
     owner: &str,
     document: &ManifestDocument,
     applied: &mut ManifestApplied,
+    mode: crate::Mode<'_>,
 ) -> Result<(), Failure> {
     for spec in &document.networks {
         let key = spec.name.as_str();
@@ -19,6 +20,8 @@ pub(crate) async fn networks(
             Ok(row) => {
                 if is_same(&row.spec, spec) {
                     (row.id, AppliedAction::Unchanged)
+                } else if mode.is_plan() {
+                    (row.id, AppliedAction::Updated)
                 } else {
                     runtime
                         .update_network(owner, key, spec.clone())
@@ -26,6 +29,12 @@ pub(crate) async fn networks(
                         .map_err(at(key))?;
                     (row.id, AppliedAction::Updated)
                 }
+            }
+            Err(error) if error.is::<firemage_queries::NotFound>() && mode.is_plan() => {
+                applied
+                    .networks
+                    .push(AppliedResource::new(key, None, AppliedAction::Created));
+                continue;
             }
             Err(error) if error.is::<firemage_queries::NotFound>() => {
                 let network = runtime

@@ -2,8 +2,10 @@ use super::{compatibility, restore_files::DiskSwap};
 use crate::{Runtime, view};
 use anyhow::Context;
 use firemage_firecracker::Firecracker;
+use firemage_vm_log_layer::vm_span;
 use firemage_wire::{SnapshotManifest, Vm, VmSpec};
 use serde_json::{Value, json};
+use tracing::Instrument;
 
 impl Runtime {
     pub async fn restore_snapshot(
@@ -31,11 +33,20 @@ impl Runtime {
             snapshot_owner.to_owned(),
             snapshot_id.to_owned(),
         );
-        self.spawn_operation(async move {
-            runtime
-                .restore_snapshot_owned(&owner, &id, &snapshot_owner, &snapshot_id)
-                .await
-        })?
+        let span = vm_span!(id, Snapshot, snapshot = %snapshot_id);
+        let unit = firemage_trace_context::Unit::new(firemage_trace_context::Operation::VmRestore);
+        self.spawn_operation(
+            unit.with_vm(&id)
+                .run_result(async move {
+                    let started = std::time::Instant::now();
+                    let result = runtime
+                        .restore_snapshot_owned(&owner, &id, &snapshot_owner, &snapshot_id)
+                        .await;
+                    crate::outcome::log_outcome("snapshot restore", started, &result);
+                    result
+                })
+                .instrument(span),
+        )?
         .await?
     }
 
@@ -47,18 +58,18 @@ impl Runtime {
         snapshot_id: &str,
     ) -> anyhow::Result<Vm> {
         let _guard = self.lock(id).await;
-        let row = self
-            .refresh(firemage_queries::vm(&self.db, owner, id).await?)
-            .await?;
-        anyhow::ensure!(
+        let row = firemage_queries::vm(&self.db, owner, id).await?;
+        self.ensure_maintenance_available(id, None)?;
+        let row = self.refresh(row).await?;
+        firemage_errors::ensure_state!(
             matches!(row.state.as_str(), "defined" | "stopped" | "failed"),
             "snapshot restore requires a stopped VM"
         );
         self.ensure_stopped_process(&row).await?;
         self.ensure_no_pending_restore(id)?;
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
-        anyhow::ensure!(!spec.kind().is_job(), "snapshots require a Persistent VM");
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(!spec.kind().is_job(), "snapshots require a Persistent VM");
+        firemage_errors::ensure_valid!(
             spec.volumes.is_empty(),
             "library snapshots cannot restore onto a VM with volumes"
         );
@@ -81,6 +92,11 @@ impl Runtime {
         self.ensure_mount_snapshot_file(&spec, &stage.path().join("guest-boot.json"))?;
         let _resize = firemage_assets::lock_ext4_resize(&directory.join("rootfs.ext4"))?;
         let mut swap = DiskSwap::install(&directory, stage.path(), &manifest)?;
+        tracing::debug!(
+            vm = id,
+            files = manifest.files.len(),
+            "snapshot verified and disks swapped in"
+        );
         let attempt = async {
             self.mounts_preflight(owner, id, &spec).await?;
             self.ensure_mounts_frozen(id, &spec)?;
@@ -109,7 +125,7 @@ impl Runtime {
                 anyhow::ensure!(actual["network-interfaces"][0]["host_dev_name"] == firemage_network::identifiers(id)?.0, "restored network did not use assigned TAP");
             }
             crate::snapshot_restore::reseed_metadata(&fc, &spec).await?;
-            anyhow::ensure!(fc.state().await? == "Paused", "snapshot did not restore paused");
+            if fc.state().await? != "Paused" { return Err(firemage_errors::upstream!("snapshot did not restore paused")); }
             self.ensure_jail_process(&starting, true).await?;
             self.adopt_restored_guest_boot(&starting).await?;
             let current = firemage_queries::vm(&self.db, owner, id).await?;
@@ -126,16 +142,20 @@ impl Runtime {
                     .unwrap_or_else(|_| row.clone());
                 // Nothing launched: the rolled-back VM keeps its prior state.
                 let launched = current.pid.is_some() || self.children.lock().await.contains_key(id);
+                if launched {
+                    crate::lifecycle_failure::log_vmm_stderr(id, &directory);
+                }
                 let stopped = self.stop_process(&current).await.is_ok();
                 if stopped {
                     self.unregister_egress(id).await;
                     if spec.network.is_some() {
-                        let _ = self.teardown_network(id).await;
+                        let _ = self.netmon().teardown_network(id).await;
                     }
                     let _ = self.cleanup_cgroup(&current).await;
                     if !swap.is_committed()
                         && let Err(rollback) = swap.rollback()
                     {
+                        tracing::error!(vm = id, error = %rollback, "snapshot restore disk rollback failed");
                         self.set_state(
                             current,
                             "unknown",
@@ -154,7 +174,10 @@ impl Runtime {
                 };
                 self.set_state(current, state, Some(error.to_string()), retained_pid)
                     .await?;
-                if !stopped {
+                if stopped {
+                    tracing::warn!(vm = id, launched, "snapshot restore rolled back");
+                } else {
+                    tracing::error!(vm = id, backup = %swap.backup.display(), "snapshot restore could not stop the VMM; original disks retained");
                     anyhow::bail!(
                         "{error}; process cleanup failed, original resources retained at {}",
                         swap.backup.display()
@@ -186,7 +209,7 @@ impl Runtime {
             let attachment = target.network.as_ref().context("missing target network")?;
             let current = firemage_queries::network(&self.db, owner, &attachment.network).await?;
             let current: firemage_wire::NetworkSpec = serde_json::from_str(&current.spec)?;
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 current.is_same_topology(network)
                     && serde_json::to_value(&current.policy)?
                         == serde_json::to_value(&network.policy)?,

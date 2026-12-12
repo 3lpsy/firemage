@@ -114,7 +114,7 @@ async fn stage(
         setup += &format!("{helper} --install-files /firemage/input/{FILE_MANIFEST_PATH}\n");
     }
     let mut total = userdata.map_or(0, |value| value.len() as u64);
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         total <= maximum,
         "combined guest boot inputs exceed {maximum} bytes"
     );
@@ -142,7 +142,7 @@ async fn stage(
         total = total
             .checked_add(bytes.len() as u64)
             .context("combined guest boot inputs are too large")?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             total <= maximum,
             "combined guest boot inputs exceed {maximum} bytes"
         );
@@ -231,5 +231,4 @@ async fn private_file(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
-#[path = "tests/seed_tests.rs"]
 mod tests;

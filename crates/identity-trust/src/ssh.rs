@@ -4,7 +4,7 @@ use ssh_key::{Algorithm, PublicKey};
 
 pub(super) fn validate(host: &str, port: u16, bytes: &[u8]) -> anyhow::Result<ValidatedTrust> {
     let text = std::str::from_utf8(bytes).map_err(|_| {
-        anyhow::anyhow!("SSH server trust must be UTF-8 public keys or known_hosts lines")
+        firemage_errors::invalid!("SSH server trust must be UTF-8 public keys or known_hosts lines")
     })?;
     let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
     let endpoint = if port == 22 {
@@ -22,10 +22,10 @@ pub(super) fn validate(host: &str, port: u16, bytes: &[u8]) -> anyhow::Result<Va
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
     {
-        anyhow::ensure!(line.len() <= 65536, "SSH host key line exceeds 64 KiB");
+        firemage_errors::ensure_valid!(line.len() <= 65536, "SSH host key line exceeds 64 KiB");
         let parts: Vec<_> = line.split_whitespace().collect();
         let is_ca = parts.first() == Some(&"@cert-authority");
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !parts[0].starts_with('@') || is_ca,
             "unsupported known_hosts marker; revoked keys cannot be trusted"
         );
@@ -45,39 +45,43 @@ pub(super) fn validate(host: &str, port: u16, bytes: &[u8]) -> anyhow::Result<Va
         } else {
             let names = parts
                 .get(offset)
-                .ok_or_else(|| anyhow::anyhow!("missing known_hosts endpoint"))?;
-            anyhow::ensure!(
+                .ok_or_else(|| firemage_errors::invalid!("missing known_hosts endpoint"))?;
+            firemage_errors::ensure_valid!(
                 names.split(',').all(|name| is_endpoint(name, &endpoint)),
                 "known_hosts entry must name exactly {endpoint}; wildcards and unrelated hosts are not allowed"
             );
             offset + 1
         };
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             parts.len() >= key_offset + 2,
             "SSH server trust requires a public key"
         );
         let key =
             PublicKey::from_openssh(&format!("{} {}", parts[key_offset], parts[key_offset + 1]))
-                .map_err(|_| anyhow::anyhow!("invalid SSH host public key"))?;
+                .map_err(|_| firemage_errors::invalid!("invalid SSH host public key"))?;
         match key.algorithm() {
             Algorithm::Ed25519 | Algorithm::Ecdsa { .. } => {}
             Algorithm::Rsa { .. } => {
                 let rsa = key
                     .key_data()
                     .rsa()
-                    .ok_or_else(|| anyhow::anyhow!("invalid RSA host key"))?;
+                    .ok_or_else(|| firemage_errors::invalid!("invalid RSA host key"))?;
                 let n = rsa
                     .n
                     .as_positive_bytes()
-                    .ok_or_else(|| anyhow::anyhow!("invalid RSA host modulus"))?;
+                    .ok_or_else(|| firemage_errors::invalid!("invalid RSA host modulus"))?;
                 let bits =
                     n.len() * 8 - n.first().map_or(0, |value| value.leading_zeros() as usize);
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     (2048..=4096).contains(&bits),
                     "SSH RSA host keys and certificate authorities must be 2048 to 4096 bits"
                 );
             }
-            _ => anyhow::bail!("unsupported SSH host key algorithm"),
+            _ => {
+                return Err(firemage_errors::invalid!(
+                    "unsupported SSH host key algorithm"
+                ));
+            }
         }
         let encoded = key.to_bytes()?;
         if result
@@ -87,7 +91,7 @@ pub(super) fn validate(host: &str, port: u16, bytes: &[u8]) -> anyhow::Result<Va
         {
             continue;
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             result.ssh_keys.len() < 32,
             "server trust permits at most 32 host keys or CAs"
         );
@@ -106,7 +110,7 @@ pub(super) fn validate(host: &str, port: u16, bytes: &[u8]) -> anyhow::Result<Va
             is_ca,
         });
     }
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         !result.ssh_keys.is_empty(),
         "preapproved SSH trust requires at least one host key or CA"
     );

@@ -1,19 +1,23 @@
 [package]
 name = "firemage-hardware-bluetooth"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-tokio.workspace = true
-tokio-util = "0.7"
-zbus = { version = "5.19", default-features = false, features = ["tokio"] }
-futures-util = "0.3"
-firemage-hardware-types = { path = "../hardware-types" }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+zbus = { workspace = true }
+futures-util = { workspace = true }
+firemage-hardware-types = { workspace = true }
 
 [dev-dependencies]
-tempfile.workspace = true
-libc.workspace = true
+tempfile = { workspace = true }
+libc = { workspace = true }
+
+[lints]
+workspace = true

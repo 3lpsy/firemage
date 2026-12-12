@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use firemage_orm::{credential_restrictions as restrictions, vms};
 use sea_orm::{Condition, ConnectionTrait, Set, TransactionTrait, prelude::*};
 
@@ -60,7 +61,10 @@ pub async fn set_credential_restrictions(
     let mut ids = std::collections::BTreeSet::new();
     for update in updates {
         firemage_wire::ensure_identity_id(&update.vm_id)?;
-        anyhow::ensure!(ids.insert(update.vm_id.clone()), "duplicate VM restriction");
+        firemage_errors::ensure_valid!(
+            ids.insert(update.vm_id.clone()),
+            "duplicate VM restriction"
+        );
         anyhow::ensure!(
             update.process_start.len() <= 128 && !update.process_start.contains('\0'),
             "invalid VM process identity"
@@ -71,7 +75,7 @@ pub async fn set_credential_restrictions(
                 "unlock requires a VM process identity"
             );
             firemage_wire::ensure_identity_id(&unlock.token)?;
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 unlock.expires_at_ns.is_none_or(|value| value >= 0),
                 "invalid unlock deadline"
             );
@@ -87,13 +91,13 @@ pub async fn set_credential_restrictions(
     crate::managed_identity(&tx, owner, identity).await?;
     for update in updates {
         let vm = owned_vm(&tx, owner, &update.vm_id).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             vm.process_start.as_deref().unwrap_or_default() == update.process_start
                 && (update.unlock.is_none() || vm.state == "running"),
             "VM changed while setting its credential restriction"
         );
         let (_, bindings) = crate::identity_bindings(&tx, owner, &vm.id).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             bindings
                 .iter()
                 .any(|binding| binding.identity_id == identity),

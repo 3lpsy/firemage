@@ -167,7 +167,7 @@ pub async fn forbidden(
         );
         for properties in objects
             .get(&OwnedObjectPath::try_from(path.as_str())?)
-            .unwrap()
+            .ok_or_else(|| anyhow::anyhow!("missing managed object {path}"))?
             .values()
         {
             ensure!(

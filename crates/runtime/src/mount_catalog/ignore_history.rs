@@ -101,7 +101,7 @@ impl Runtime {
 }
 
 fn ensure_size(entries: &[Transition]) -> anyhow::Result<()> {
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         entries.len() <= MAX_TRANSITIONS && serde_json::to_vec(entries)?.len() <= MAX_BYTES,
         "too many pending mount filter changes; start an attached VM to apply them before editing again"
     );

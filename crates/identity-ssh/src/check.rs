@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{Policy, SshWorker};
 use std::{
     os::{fd::AsRawFd, unix::fs::MetadataExt},
@@ -168,14 +169,14 @@ where
     let mut child = Child(Some(command.spawn()?));
     let result = tokio::time::timeout(Duration::from_secs(15), async {
         loop {
-            if child.0.as_mut().unwrap().try_wait()?.is_some() { anyhow::bail!("SSH authentication failed; check the granted username, server authorization, certificate and host-bound support"); }
+            if child.0.as_mut().ok_or_else(|| anyhow::anyhow!("SSH authentication process already stopped"))?.try_wait()?.is_some() { anyhow::bail!("SSH authentication failed; check the granted username, server authorization, certificate and host-bound support"); }
             if file("control.sock").exists() {
                 let mut verify = tokio::process::Command::new(format!("/proc/self/fd/{descriptor}"));
                 verify.env_clear().args(["-F","/dev/null","-S"]).arg(file("control.sock")).args(["-O","check","ignored"])
                     .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
                 unsafe { verify.pre_exec(move || { if libc::fcntl(descriptor, libc::F_SETFD, 0) < 0 { return Err(std::io::Error::last_os_error()); } Ok(()) }); }
                 let mut probe = Child(Some(verify.spawn()?));
-                let status = probe.0.as_mut().unwrap().wait().await?;
+                let status = probe.0.as_mut().ok_or_else(|| anyhow::anyhow!("SSH control check already stopped"))?.wait().await?;
                 probe.stop().await;
                 anyhow::ensure!(status.success(),"SSH authenticated control channel was not available");
                 return Ok(());

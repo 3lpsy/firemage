@@ -13,14 +13,14 @@ impl OidcOutbound {
     pub fn validate(&self) -> anyhow::Result<()> {
         self.connection.validate()?;
         match &self.connection.route {
-            crate::OutboundRoute::Direct => anyhow::ensure!(
+            crate::OutboundRoute::Direct => firemage_errors::ensure_valid!(
                 self.owner.is_none(),
                 "Direct OIDC does not use a credential owner"
             ),
             crate::OutboundRoute::Proxy { proxy } => {
                 firemage_wire::ensure_asset_id(proxy)?;
                 firemage_wire::ensure_asset_id(self.owner.as_deref().ok_or_else(|| {
-                    anyhow::anyhow!("OIDC proxy requires a stable credential owner ID")
+                    firemage_errors::invalid!("OIDC proxy requires a stable credential owner ID")
                 })?)?;
             }
         }
@@ -28,17 +28,10 @@ impl OidcOutbound {
     }
 }
 
-pub(crate) fn parse(value: &str) -> Result<OidcOutbound, String> {
-    let config: OidcOutbound = toml::from_str(value)
-        .map_err(|_| "oidc-outbound requires owner and connection TOML fields".to_owned())?;
-    config.validate().map_err(|error| error.to_string())?;
-    Ok(config)
-}
-
 impl crate::Server {
     pub fn ensure_outbound_proxy_unreferenced(&self, owner: &str, id: &str) -> anyhow::Result<()> {
         let updater = self.updater();
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !(updater.outbound.owner.as_deref() == Some(owner)
                 && matches!(&updater.outbound.connection.route, crate::OutboundRoute::Proxy { proxy } if proxy == id)),
             "upstream proxy is used by server updater configuration"
@@ -47,12 +40,12 @@ impl crate::Server {
             outbound.owner.as_deref() == Some(owner)
                 && matches!(&outbound.connection.route, crate::OutboundRoute::Proxy { proxy } if proxy == id)
         });
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !referenced,
             "upstream proxy is used by server OIDC configuration"
         );
         for grant in self.mount_policy().metadata_profiles.values() {
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 !grant.owners.iter().any(|candidate| candidate == owner)
                     || !matches!(&grant.profile.connection.route, crate::OutboundRoute::Proxy { proxy } if proxy == id),
                 "upstream proxy is used by a host metadata profile"

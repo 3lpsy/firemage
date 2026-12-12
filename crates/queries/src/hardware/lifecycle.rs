@@ -25,7 +25,7 @@ pub async fn reset_hardware_owner(
     let row = hardware_row(&tx, vm)
         .await?
         .ok_or(crate::NotFound("VM hardware"))?;
-    anyhow::ensure!(row.owner_id != owner, "hardware owner has not changed");
+    firemage_errors::ensure_state!(row.owner_id != owner, "hardware owner has not changed");
     let revision = row
         .revision
         .checked_add(1)
@@ -56,7 +56,7 @@ pub async fn reset_hardware_owner(
         .filter(binding::Column::Generation.eq(row.generation))
         .exec(&tx)
         .await?;
-    anyhow::ensure!(changed.rows_affected == 1, "hardware authorization changed");
+    firemage_errors::ensure_state!(changed.rows_affected == 1, "hardware authorization changed");
     let row = hardware_row(&tx, vm)
         .await?
         .ok_or(crate::NotFound("VM hardware"))?;
@@ -90,7 +90,7 @@ pub async fn begin_hardware_generation(
         .filter(binding::Column::Generation.eq(expected_generation))
         .exec(&tx)
         .await?;
-    anyhow::ensure!(changed.rows_affected == 1, "hardware authorization changed");
+    firemage_errors::ensure_state!(changed.rows_affected == 1, "hardware authorization changed");
     let row = hardware_row(&tx, vm)
         .await?
         .ok_or(crate::NotFound("VM hardware"))?;

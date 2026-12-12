@@ -23,7 +23,4 @@ pub use inspect::{Inspection, inspect};
 pub use pins::last_failure;
 
 #[cfg(test)]
-#[path = "tests/decide_tests.rs"]
-mod decide_tests;
-#[cfg(test)]
 mod tests;

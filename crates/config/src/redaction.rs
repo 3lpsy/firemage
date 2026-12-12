@@ -26,10 +26,9 @@ pub(crate) fn preserve(next: &mut toml::Value, original: &toml::Value) -> anyhow
     if let Some(table) = next.as_table_mut() {
         for (key, value) in table {
             if is_secret(key) && value.as_str() == Some(REDACTED) {
-                *value = original
-                    .get(key)
-                    .cloned()
-                    .ok_or_else(|| anyhow::anyhow!("redacted field has no existing value"))?;
+                *value = original.get(key).cloned().ok_or_else(|| {
+                    firemage_errors::invalid!("redacted field has no existing value")
+                })?;
             } else if value.is_table() {
                 preserve(
                     value,

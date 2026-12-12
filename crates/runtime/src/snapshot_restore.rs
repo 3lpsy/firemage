@@ -18,7 +18,8 @@ impl Runtime {
         self.ensure_isolation_policy(spec)?;
         self.validate_service_dependencies(&row.owner_id, spec)
             .await?;
-        self.ensure_hardware_spec(&row.id, &row.owner_id, spec)
+        self.hardware()
+            .ensure_hardware_spec(&row.id, &row.owner_id, spec)
             .await?;
         if let Some(network) = &spec.network {
             self.ensure_network_address_available(&row.owner_id, network, Some(&row.id))
@@ -30,7 +31,7 @@ impl Runtime {
 
 pub(crate) async fn reseed_metadata(fc: &Firecracker, spec: &VmSpec) -> anyhow::Result<()> {
     if let Some(metadata) = &spec.metadata {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             spec.network
                 .as_ref()
                 .is_some_and(|net| net.address.is_some()),
@@ -50,7 +51,7 @@ pub(crate) fn saved_gateway_mac(
         .context("invalid snapshot record")?
         .remove("gateway_mac");
     let Some(value) = value else {
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !spec
                 .network
                 .as_ref()

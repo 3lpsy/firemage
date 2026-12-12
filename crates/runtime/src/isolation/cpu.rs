@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::Runtime;
 use anyhow::Context;
 use firemage_wire::{IsolationMode, VmSpec};
@@ -55,18 +56,18 @@ impl Runtime {
     ) -> anyhow::Result<File> {
         firemage_wire::ensure_asset_id(&row.id)?;
         spec.security.validate(spec.vcpus)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             spec.security.mode == IsolationMode::Jailed && spec.socket.is_none(),
             "live CPU limits require a managed jailer cgroup"
         );
         ensure_process(row)?;
-        let (pid, start) = crate::process::socket_identity(&row.socket).await?;
+        let (pid, start) = firemage_runtime_process::socket_identity(&row.socket).await?;
         anyhow::ensure!(
             Some(pid) == row.pid && Some(&start) == row.process_start.as_ref(),
             "Firecracker process identity changed"
         );
         self.ensure_jail_process(row, row.state != "ready").await?;
-        let path = super::ensure_trusted_path(&self.cgroup_path(&row.id))?;
+        let path = firemage_runtime_host_checks::ensure_trusted_path(&self.cgroup_path(&row.id))?;
         let directory = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
@@ -105,7 +106,7 @@ fn ensure_process(row: &firemage_orm::vms::Model) -> anyhow::Result<()> {
         .as_deref()
         .context("missing Firecracker process identity")?;
     anyhow::ensure!(
-        crate::process::is_alive(pid, start),
+        firemage_runtime_process::is_alive(pid, start),
         "Firecracker process identity changed"
     );
     Ok(())

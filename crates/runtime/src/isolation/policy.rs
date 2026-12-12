@@ -31,18 +31,18 @@ impl Runtime {
             )?;
         }
         match spec.security.mode {
-            IsolationMode::Jailed => anyhow::ensure!(
+            IsolationMode::Jailed => firemage_errors::ensure_valid!(
                 self.config
                     .firecracker_args
                     .as_ref()
                     .is_none_or(Vec::is_empty),
                 "jailed VMs require built-in Firecracker seccomp and arguments; custom arguments require trusted mode"
             ),
-            IsolationMode::Trusted => anyhow::ensure!(
+            IsolationMode::Trusted => firemage_errors::ensure_permitted!(
                 self.config.allow_trusted_vms == Some(true),
                 "trusted VMs are disabled by host policy"
             ),
-            IsolationMode::External => anyhow::ensure!(
+            IsolationMode::External => firemage_errors::ensure_permitted!(
                 self.config.allow_external_vms == Some(true),
                 "external VMs are disabled by host policy"
             ),
@@ -73,7 +73,8 @@ impl Runtime {
                     .is_empty(),
                 "VM cgroup still contains processes"
             );
-            tokio::fs::remove_dir(path).await?;
+            tokio::fs::remove_dir(&path).await?;
+            tracing::debug!(vm = %row.id, path = %path.display(), "vm cgroup removed");
         }
         Ok(())
     }

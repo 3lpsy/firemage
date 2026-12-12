@@ -43,5 +43,4 @@ pub(crate) fn changed_lines(base: &str, draft: &str) -> Vec<Range<usize>> {
 }
 
 #[cfg(test)]
-#[path = "tests/changes_tests.rs"]
 mod tests;

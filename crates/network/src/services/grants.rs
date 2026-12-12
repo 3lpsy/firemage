@@ -31,7 +31,7 @@ async fn grant_locked(
         "UDP service grants require a socket identity mark"
     );
     let (context, populated) = {
-        let mut states = states().lock().expect("service network state");
+        let mut states = lock_states()?;
         let state = states
             .get_mut(id)
             .ok_or_else(|| anyhow::anyhow!("service network is not active"))?;
@@ -76,7 +76,7 @@ async fn grant_locked(
     }
     .await;
     if let Err(error) = result {
-        if let Some(state) = states().lock().expect("service network state").get_mut(id) {
+        if let Some(state) = lock_states()?.get_mut(id) {
             state.grants.remove(connection);
         }
         return Err(error);
@@ -106,7 +106,7 @@ async fn revoke_locked(
 ) -> anyhow::Result<()> {
     let _guard = network_lock().lock().await;
     let (context, populated) = {
-        let mut states = states().lock().expect("service network state");
+        let mut states = lock_states()?;
         let Some(state) = states.get_mut(id) else {
             return Ok(());
         };
@@ -131,5 +131,4 @@ async fn revoke_locked(
 }
 
 #[cfg(test)]
-#[path = "tests/revocation_tests.rs"]
 mod tests;

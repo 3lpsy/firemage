@@ -68,6 +68,10 @@ pub(crate) async fn serve(
         event=super::events::outcome(vm,policy,SocksTransport::Tcp,&request.address,Some(index),Verdict::Allowed,None);
         let rule=&policy.socks[index];
         let upstream=rule.upstream.as_ref().ok_or_else(||anyhow::anyhow!("unresolved SOCKS route"))?.resolved_proxy()?;
+        // One client span per allowed CONNECT, from dial to close.
+        let unit=firemage_trace_context::Unit::new(firemage_trace_context::Operation::EgressRequest).with_vm(vm);
+        let mut totals=(0,0);
+        let relayed:Result<()>=unit.run_result(async {
         let connecting=async {
             let target=routing::target(policy,index,&request.address).await?;
             crate::transport::connect(&target,upstream,secrets.as_ref()).await
@@ -75,10 +79,13 @@ pub(crate) async fn serve(
         let connected=tokio::select!{_=cancel.cancelled()=>return Ok(()),result=connecting=>result};
         let upstream_stream=match connected{Ok(stream)=>stream,Err(_)=>{reply(&mut stream,4).await?;anyhow::bail!("SOCKS destination unavailable");}};
         reply(&mut stream,0).await?;
-        let (stream,totals)=Counted::new(stream);
+        let (stream,counted)=Counted::new(stream);
         let result=tokio::select!{_=cancel.cancelled()=>Ok(()),result=super::relay::relay(stream,upstream_stream,&listener.limits)=>result};
-        event.bytes_out=totals.read.load(Ordering::Relaxed);event.bytes_in=totals.written.load(Ordering::Relaxed);
+        totals=(counted.read.load(Ordering::Relaxed),counted.written.load(Ordering::Relaxed));
         result
+        }).await;
+        (event.bytes_out,event.bytes_in)=totals;
+        relayed
     }.await;
     if result.is_err() {
         event

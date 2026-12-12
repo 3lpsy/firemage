@@ -192,5 +192,4 @@ fn link(host: &UsbHost, path: &Path) -> Result<Option<Link>> {
 }
 
 #[cfg(test)]
-#[path = "tests/bluetooth_tests.rs"]
 mod tests;

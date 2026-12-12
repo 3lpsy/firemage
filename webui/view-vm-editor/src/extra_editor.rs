@@ -1,4 +1,5 @@
 use dioxus::prelude::*;
+use firemage_webui_component_code::{CodeEditor, Syntax};
 use firemage_webui_component_controls::*;
 use serde_json::{Value, json};
 
@@ -26,7 +27,7 @@ pub fn StorageEditor(
             },
                 div { class: "modal-form-body",
                     Notice { message: error() }
-                    Editor { label: "Storage TOML", id: "vm-storage-toml", value: text, rows: 16 }
+                    CodeEditor { label: "Storage TOML", id: "vm-storage-toml", value: text, syntax: Syntax::Toml, rows: 16 }
                     crate::storage_connections::StorageConnections { text, owner }
                     p { class: "small muted", "Use an optional [initrd] table and [[drives]] entries with id, asset and read_only. Local paths must be inside allowed host asset roots." }
                     pre { class: "vm-storage-example", "[[drives]]\nid = \"data\"\nread_only = false\n[drives.asset]\nkind = \"local\"\npath = \"/var/lib/firemage/assets/data.ext4\"" }

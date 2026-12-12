@@ -1,5 +1,5 @@
 use crate::{EgressPolicy, HttpProxy};
-use anyhow::{Context, ensure};
+use firemage_errors::ExpectedContext;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -26,7 +26,7 @@ pub fn compose_policies(
     parts: Vec<(PolicyRevision, EgressPolicy)>,
     http_port: u16,
 ) -> anyhow::Result<EgressPolicy> {
-    ensure!(
+    firemage_errors::ensure_valid!(
         parts.len() <= 32,
         "at most 32 egress policies may be attached"
     );
@@ -35,18 +35,18 @@ pub fn compose_policies(
     let mut ports = BTreeMap::new();
     let mut ids = std::collections::BTreeSet::new();
     for (source, policy) in parts {
-        ensure!(
+        firemage_errors::ensure_valid!(
             ids.insert(source.id.clone()),
             "duplicate policy attachment: {}",
             source.id
         );
         policy
             .validate()
-            .with_context(|| format!("policy {}", source.id))?;
+            .context_invalid(format!("policy {}", source.id))?;
         result.sources.push(source.clone());
         if let Some(http) = policy.http {
             if let Some(other) = ports.insert(http_port, source.id.clone()) {
-                ensure!(
+                firemage_errors::ensure_valid!(
                     result.http.is_some(),
                     "listener port {http_port} conflicts between policies {other} and {}",
                     source.id
@@ -77,18 +77,18 @@ pub fn compose_policies(
         }
         for (index, mut tunnel) in policy.tunnels.into_iter().enumerate() {
             if let Some(other) = names.insert(tunnel.name.clone(), source.id.clone()) {
-                anyhow::bail!(
+                return Err(firemage_errors::invalid!(
                     "tunnel {} conflicts between policies {other} and {}",
                     tunnel.name,
                     source.id
-                );
+                ));
             }
             if let Some(other) = ports.insert(tunnel.listen_port, source.id.clone()) {
-                anyhow::bail!(
+                return Err(firemage_errors::invalid!(
                     "listener port {} conflicts between policies {other} and {}",
                     tunnel.listen_port,
                     source.id
-                );
+                ));
             }
             tunnel.origin = Some(RuleOrigin {
                 policy: source.clone(),
@@ -97,6 +97,8 @@ pub fn compose_policies(
             result.tunnels.push(tunnel);
         }
     }
-    result.validate().context("composed egress policies")?;
+    result
+        .validate()
+        .context_invalid("composed egress policies")?;
     Ok(result)
 }

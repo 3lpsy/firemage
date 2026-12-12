@@ -1,5 +1,5 @@
 # Copy to /etc/firemage/config.toml and select it with firemage -c <path>.
-# CLI options override environment variables, which override this file.
+# Server options override environment variables, which override this file.
 
 [server]
 # Loopback HTTP for local access or a reverse proxy on the same host.
@@ -64,8 +64,13 @@ api_token_max_ttl = 31536000
 # Logs go to stderr (the journal under systemd); this also appends them to a 0600 file.
 # log_path = "/var/log/firemage/firemage.log"
 # log_format = "text"
+# Warn about a database statement or an outbound call at least this slow; 0 turns it off.
+# log_slow_query_ms = 200
+# log_slow_outbound_ms = 30000
 # Guest serial output per file before it rotates into serial.log.N. See docs/VM.md.
 # serial_max_bytes = 33554432
+# Rotated segments kept per run or Persistent VM; the oldest is deleted at rotation.
+# serial_max_segments = 8
 # Compressed OCI layers kept between pulls in data_dir/oci-cache; 0 keeps nothing.
 # oci_cache_max_bytes = 34359738368
 # firecracker_args = []
@@ -77,6 +82,25 @@ api_token_max_ttl = 31536000
 # oidc_client_id = "firemage"
 # oidc_ca_cert = "/etc/firemage/identity-ca.pem"
 
+# Browser RUM for the web UI, host-managed and off unless enabled; see docs/RUM.md.
+# Enabling also needs organization and client_token.
+# [server.rum]
+# enabled = false
+
+# Export of the server's traces to an OTLP/HTTP collector, off by default; see docs/TRACING.md.
+# Each key also has a FIREMAGE_TRACING_<KEY> variable and a --tracing-<key> flag.
+# [server.telemetry.tracing]
+# enabled = false
+# The collector's complete traces URL: HTTPS, no credentials, no query.
+# endpoint = "https://collector.example.com/v1/traces"
+# A private JSON object of the headers each export carries, readable by the server's user
+# and group only. Credentials go here, never in endpoint.
+# headers_file = "/run/secrets/firemage-otlp-headers.json"
+# The share of traces kept, from 0 to 1.
+# sample_rate = 0.1
+# service_name = "firemage"
+# environment = "production"
+
 [client]
 url = "http://127.0.0.1:9876"
 # For remote access, replace url with "https://firemage.example.com".
@@ -84,5 +108,14 @@ url = "http://127.0.0.1:9876"
 # client_socket = "/run/firemage/api.sock"
 # oidc = true
 
-# Login stores credentials in a separate session file beside this configuration.
-# Use FIREMAGE_APITOKEN for an API token; do not put real tokens in this example.
+# Login stores a private session file; apitoken create --save stores an API key here.
+# Keep real keys private and out of examples or source control.
+
+# For several servers, replace [client]'s settings with this named form.
+# Select one with firemage -s build; its server-specific environment overrides are refused.
+# [client]
+# default = "build"
+# [client.profiles.build]
+# url = "https://build.example.com"
+# [client.profiles.lab]
+# url = "https://lab.example.com"

@@ -24,8 +24,8 @@ pub use sessions::{
     is_valid_program, program_summary,
 };
 pub use validate::{
-    MAX_USER_BYTES, RESERVED_SESSION, validate_attach, validate_command, validate_open,
-    validate_session_name, validate_session_version, validate_size, validate_user,
+    MAX_USER_BYTES, RESERVED_SESSION, validate_attach, validate_command, validate_cwd,
+    validate_open, validate_session_name, validate_session_version, validate_size, validate_user,
 };
 pub use volumes::{
     GuestVolume, MAX_VOLUMES, VOLUMES_FILE, is_within, validate_volume_name, validate_volume_path,

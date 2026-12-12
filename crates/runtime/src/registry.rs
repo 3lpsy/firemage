@@ -1,6 +1,8 @@
 use firemage_assets::{RegistryCredentials, RegistryOptions};
+use firemage_vm_log_layer::vm_span;
 use firemage_wire::{Asset, RegistryAccess, RegistryAuth, VmSpec};
 use std::path::{Path, PathBuf};
+use tracing::Instrument;
 
 use crate::Runtime;
 
@@ -16,7 +18,9 @@ impl Runtime {
         };
         access.validate()?;
         let connection = connection.ok_or_else(|| {
-            anyhow::anyhow!("registry connection must explicitly select Direct or an owned proxy")
+            firemage_errors::invalid!(
+                "registry connection must explicitly select Direct or an owned proxy"
+            )
         })?;
         let (client, captured, _) = self
             .resource_client_captured(
@@ -32,7 +36,7 @@ impl Runtime {
             )
             .await
             .map_err(|_| {
-                anyhow::anyhow!(
+                firemage_errors::invalid!(
                     "referenced registry secret is unavailable or registry route is invalid"
                 )
             })?;
@@ -89,9 +93,9 @@ impl Runtime {
                 public_only: Some(self.private_hosts_resolver()),
                 ..Default::default()
             }),
-            None => anyhow::bail!(
+            None => Err(firemage_errors::invalid!(
                 "remote asset connection must explicitly select Direct or an owned proxy"
-            ),
+            )),
         }
     }
 
@@ -117,7 +121,42 @@ impl Runtime {
         Ok(())
     }
 
+    /// Builds one VM disk or boot file at `destination`, logged to the VM's log under disk.
     pub(crate) async fn materialize_asset(
+        &self,
+        row: &firemage_orm::vms::Model,
+        asset: &Asset,
+        destination: &Path,
+        command_override: Option<&[String]>,
+    ) -> anyhow::Result<PathBuf> {
+        let file = destination
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy();
+        let span = vm_span!(row.id, Disk, disk = %file, kind = asset_kind(asset));
+        async {
+            let started = std::time::Instant::now();
+            let result =
+                Box::pin(self.build_asset(row, asset, destination, command_override)).await;
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            match &result {
+                Ok(path) => {
+                    let bytes = std::fs::metadata(path).map_or(0, |metadata| metadata.len());
+                    tracing::info!(elapsed_ms, bytes, "disk image built");
+                }
+                Err(error) => tracing::error!(
+                    elapsed_ms,
+                    error = %format_args!("{error:#}"),
+                    "disk image build failed"
+                ),
+            }
+            result
+        }
+        .instrument(span)
+        .await
+    }
+
+    async fn build_asset(
         &self,
         row: &firemage_orm::vms::Model,
         asset: &Asset,
@@ -149,7 +188,8 @@ impl Runtime {
             .await?;
         self.fence_vm_resource(row, &mut options);
         options.cache = self.pull_cache().await;
-        let started = std::time::Instant::now();
+        // The reference names the user's repository, so it stays at debug.
+        tracing::debug!(%image, owner, "OCI pull");
         let result = firemage_assets::materialize_with_registry(
             asset,
             destination,
@@ -157,18 +197,6 @@ impl Runtime {
             command_override,
         )
         .await;
-        let elapsed_ms = started.elapsed().as_millis() as u64;
-        // The reference names the user's repository, so it stays at debug.
-        tracing::debug!(%image, owner, "OCI pull");
-        match &result {
-            Ok(_) => tracing::info!(owner, elapsed_ms, "OCI root disk built"),
-            Err(error) => tracing::warn!(
-                owner,
-                elapsed_ms,
-                error = %format_args!("{error:#}"),
-                "OCI root disk build failed"
-            ),
-        }
         if let Some(cache) = options.cache {
             crate::image_cache::prune_after_pull(cache);
         }
@@ -176,10 +204,14 @@ impl Runtime {
     }
 }
 
-#[cfg(test)]
-#[path = "tests/registry_tests.rs"]
-mod tests;
+fn asset_kind(asset: &Asset) -> &'static str {
+    match asset {
+        Asset::Kernel { .. } => "kernel",
+        Asset::Local { .. } => "local",
+        Asset::Remote { .. } => "remote",
+        Asset::Oci { .. } => "oci",
+    }
+}
 
 #[cfg(test)]
-#[path = "tests/registry_vault_tests.rs"]
-mod vault_tests;
+mod tests;

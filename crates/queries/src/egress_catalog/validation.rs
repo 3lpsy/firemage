@@ -22,7 +22,7 @@ pub(super) fn ids(owner: &str, id: &str) -> anyhow::Result<()> {
     firemage_wire::ensure_asset_id(id)
 }
 pub(super) fn revision(value: u64) -> anyhow::Result<i64> {
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         value > 0 && value < i64::MAX as u64,
         "invalid catalog revision"
     );
@@ -35,7 +35,7 @@ pub(super) async fn secrets(
 ) -> anyhow::Result<()> {
     for name in names {
         firemage_wire::ensure_name(name)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             firemage_orm::secrets::Entity::find_by_id((owner.to_owned(), name.to_owned()))
                 .one(db)
                 .await?

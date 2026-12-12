@@ -17,13 +17,16 @@ pub enum ClientMessage {
         cols: u16,
     },
     /// `session: None` is an ephemeral PTY; `command` is resolved by the server and never empty.
-    /// A named session is created when absent; otherwise `command` and `user` are ignored.
+    /// A named session is created when absent; otherwise `command`, `user` and `cwd` are ignored.
     Attach {
         version: u32,
         session: Option<String>,
         command: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         user: Option<String>,
+        /// Absolute working directory, entered after the privilege drop; older helpers refuse it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
         rows: u16,
         cols: u16,
     },
@@ -109,6 +112,7 @@ impl std::fmt::Debug for ClientMessage {
                 session,
                 command,
                 user,
+                cwd,
                 rows,
                 cols,
             } => f
@@ -117,6 +121,7 @@ impl std::fmt::Debug for ClientMessage {
                 .field("session", session)
                 .field("command", &Bytes(command.iter().map(String::len).sum()))
                 .field("user", user)
+                .field("cwd", cwd)
                 .field("rows", rows)
                 .field("cols", cols)
                 .finish(),

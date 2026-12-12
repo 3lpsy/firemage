@@ -1,21 +1,25 @@
 [package]
 name = "firemage-hardware-usbip"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow.workspace = true
-libc.workspace = true
-serde.workspace = true
-sha2.workspace = true
-hex.workspace = true
-uuid.workspace = true
-firemage-cgroup = { path = "../cgroup" }
-firemage-usbfs-adapter = { path = "../usbfs-adapter" }
-firemage-usbip-protocol = { path = "../usbip-protocol" }
-firemage-guest-control-protocol = { path = "../guest-control-protocol" }
+anyhow = { workspace = true }
+libc = { workspace = true }
+serde = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+uuid = { workspace = true }
+firemage-cgroup = { workspace = true }
+firemage-usbfs-adapter = { workspace = true }
+firemage-usbip-protocol = { workspace = true }
+firemage-guest-control-protocol = { workspace = true }
 
 [dev-dependencies]
-tempfile.workspace = true
-serde_json.workspace = true
+tempfile = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

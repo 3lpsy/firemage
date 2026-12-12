@@ -1,5 +1,6 @@
 use crate::Runtime;
 use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_wire::{TerminalInput, TerminalState, TerminalStatus, VmSpec};
 use std::os::fd::AsFd;
 use tokio::io::AsyncWriteExt;
@@ -41,18 +42,19 @@ impl Runtime {
         let _guard = self.lock(id).await;
         let row = firemage_queries::vm(&self.db, owner, id).await?;
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             spec.terminal && spec.socket.is_none(),
             "terminal is disabled"
         );
-        anyhow::ensure!(row.state == "running", "terminal requires a running VM");
+        firemage_errors::ensure_state!(row.state == "running", "terminal requires a running VM");
         // Keep the original pipe on the child if this request is cancelled or times out.
         let stdin = {
             let mut children = self.children.lock().await;
-            let child = children
-                .get_mut(id)
-                .context("terminal unavailable after server restart; stop and start the VM")?;
-            anyhow::ensure!(child.try_wait()?.is_none(), "VM process has stopped");
+            let child = children.get_mut(id).expected(
+                firemage_errors::Kind::Conflict,
+                "terminal unavailable after server restart; stop and start the VM",
+            )?;
+            firemage_errors::ensure_state!(child.try_wait()?.is_none(), "VM process has stopped");
             child
                 .stdin
                 .as_ref()
@@ -67,11 +69,13 @@ impl Runtime {
             stdin.write_all(input.input.as_bytes()),
         )
         .await
-        .context("terminal input timed out; some input may have been delivered")??;
+        .expected(
+            firemage_errors::Kind::Upstream,
+            "terminal input timed out; some input may have been delivered",
+        )??;
         Ok(())
     }
 }
 
 #[cfg(test)]
-#[path = "tests/terminal_tests.rs"]
 mod tests;

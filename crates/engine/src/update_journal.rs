@@ -57,8 +57,12 @@ impl UpdateStage {
             metadata.is_file() && metadata.dev() == self.device && metadata.ino() == self.inode,
             "staged update identity changed; refusing recovery cleanup"
         );
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("staged update has no parent directory"))?;
         std::fs::remove_file(&self.path)?;
-        std::fs::File::open(self.path.parent().unwrap())?.sync_all()?;
+        std::fs::File::open(parent)?.sync_all()?;
         Ok(())
     }
 }
@@ -151,7 +155,65 @@ impl UpdateJournal {
             journal.phase = UpdatePhase::Complete;
             journal.message = "Update installed".into();
             journal.save(directory)?;
+            journal.remove_earlier_recovery(directory);
         }
         Ok(())
     }
+    /// No journal references an earlier update's recovery directory or previous binary, so a
+    /// completed update removes them; cleanup only warns, since the update itself succeeded.
+    fn remove_earlier_recovery(&self, directory: &Path) {
+        let kinds = [
+            (Some(directory), "update-recovery-", self.backup.parent()),
+            (
+                self.executable.parent(),
+                ".firemage-update-",
+                Some(self.previous.as_path()),
+            ),
+        ];
+        for (parent, prefix, kept) in kinds {
+            let (Some(parent), Some(kept)) = (parent, kept) else {
+                continue;
+            };
+            if kept.parent() != Some(parent) {
+                continue;
+            }
+            if let Err(error) = remove_older(parent, prefix, kept) {
+                tracing::warn!(%error, prefix, "earlier update recovery files were not removed");
+            }
+        }
+    }
+}
+
+// Removes `prefix` entries of `kept`'s kind that are over an hour older than it; the margin
+// spares another instance's update in flight in a shared executable directory.
+fn remove_older(parent: &Path, prefix: &str, kept: &Path) -> anyhow::Result<()> {
+    let reference = std::fs::symlink_metadata(kept)?;
+    let Some(cutoff) = reference
+        .modified()?
+        .checked_sub(std::time::Duration::from_secs(3600))
+    else {
+        return Ok(());
+    };
+    for entry in std::fs::read_dir(parent)? {
+        let entry = entry?;
+        // Not followed: a symlink is neither a directory nor a regular file here.
+        let metadata = entry.metadata()?;
+        if entry.path() == kept
+            || !entry
+                .file_name()
+                .as_encoded_bytes()
+                .starts_with(prefix.as_bytes())
+            || (metadata.is_dir(), metadata.is_file()) != (reference.is_dir(), reference.is_file())
+            || metadata.modified()? >= cutoff
+        {
+            continue;
+        }
+        if metadata.is_dir() {
+            std::fs::remove_dir_all(entry.path())?;
+        } else {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    std::fs::File::open(parent)?.sync_all()?;
+    Ok(())
 }

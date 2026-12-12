@@ -53,11 +53,14 @@ pub(crate) async fn run(
                 anyhow::Ok(())
             },
         )?;
-        let text = String::from_utf8_lossy(&diagnostic);
-        anyhow::ensure!(
-            child.wait().await?.success() && text.lines().all(|line| line.starts_with("debugfs ")),
-            "guest filesystem read failed: {text}"
-        );
+        let status = child.wait().await?;
+        let detail = scrub(&diagnostic);
+        anyhow::ensure!(status.success(), "guest filesystem reader {status}{detail}");
+        if !detail.is_empty() {
+            return Err(firemage_errors::upstream!(
+                "guest filesystem read failed{detail}"
+            ));
+        }
         anyhow::Ok(count)
     })
     .await;
@@ -68,19 +71,47 @@ pub(crate) async fn run(
             let _ = child.wait().await;
             match result {
                 Ok(Err(error)) => Err(error),
-                Err(_) => {
-                    let text = String::from_utf8_lossy(&diagnostic);
-                    let detail = match text.trim() {
-                        "" => String::new(),
-                        text => format!(": {text}"),
-                    };
-                    anyhow::bail!(
-                        "guest filesystem read timed out after {} seconds{detail}",
-                        budget.as_secs()
-                    )
-                }
+                Err(_) => anyhow::bail!(
+                    "guest filesystem read timed out after {} seconds{}",
+                    budget.as_secs(),
+                    scrub(&diagnostic)
+                ),
                 Ok(Ok(_)) => unreachable!(),
             }
         }
     }
+}
+
+/// Puts the reader's diagnostic into `what`'s message, which is all a request log or an API
+/// error shows; the cause chain and its status kind stay attached.
+pub(crate) fn failed(error: anyhow::Error, what: &str) -> anyhow::Error {
+    let message = format!("{what}: {error:#}");
+    error.context(message)
+}
+
+/// The parser's stderr without its version banner, one line, control characters escaped and
+/// at most 512 characters; empty when debugfs reported nothing.
+fn scrub(diagnostic: &[u8]) -> String {
+    let text = String::from_utf8_lossy(diagnostic);
+    let lines: Vec<_> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("debugfs "))
+        .collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    let joined = lines.join("; ");
+    let escaped: String = joined
+        .chars()
+        .flat_map(|c| {
+            let escaped = c.is_control().then(|| c.escape_default());
+            escaped
+                .into_iter()
+                .flatten()
+                .chain((!c.is_control()).then_some(c))
+        })
+        .take(512)
+        .collect();
+    format!(": {escaped}")
 }

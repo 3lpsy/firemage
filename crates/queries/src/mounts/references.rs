@@ -50,7 +50,7 @@ pub async fn ensure_mount_references_within(
     for vm in verified {
         firemage_wire::ensure_asset_id(vm)?;
     }
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         mount_references(db, id)
             .await?
             .iter()

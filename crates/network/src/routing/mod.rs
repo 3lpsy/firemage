@@ -33,15 +33,8 @@ pub use recovery::{RecoveryAdmission, recover};
 pub(crate) use tag::{Phase, Tag};
 
 #[cfg(test)]
-#[path = "tests/legacy_tests.rs"]
-mod legacy_tests;
-#[cfg(test)]
 mod tests;
 #[cfg(test)]
 pub(crate) use recovery::recover_locked;
 #[cfg(test)]
 pub(crate) use tests::fixture_with_id as recovery_fixture;
-
-#[cfg(test)]
-#[path = "tests/kernel_tests.rs"]
-mod kernel_tests;

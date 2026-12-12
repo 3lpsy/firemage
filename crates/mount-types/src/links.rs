@@ -131,5 +131,4 @@ pub fn ensure_manifest_links(manifest: &Manifest) -> Result<(), String> {
 }
 
 #[cfg(test)]
-#[path = "tests/links_tests.rs"]
 mod tests;

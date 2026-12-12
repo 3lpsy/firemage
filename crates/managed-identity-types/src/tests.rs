@@ -66,3 +66,5 @@ fn trust_endpoints_cannot_be_wildcards_or_urls() {
     ensure_identity_endpoint("git.example.com", 2222).unwrap();
     assert!(ensure_identity_endpoint("git.example.com", 0).is_err());
 }
+
+mod alias;

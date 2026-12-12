@@ -17,7 +17,7 @@ pub fn view(user: firemage_orm::users::Model) -> User {
     }
 }
 fn issuer(app: &App, subject: &str) -> anyhow::Result<String> {
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         !subject.is_empty() && subject.len() <= 255 && !subject.chars().any(char::is_control),
         "invalid OIDC subject"
     );
@@ -25,7 +25,7 @@ fn issuer(app: &App, subject: &str) -> anyhow::Result<String> {
         .config
         .oidc_issuer
         .clone()
-        .ok_or_else(|| anyhow::anyhow!("configure OIDC issuer before linking users"))
+        .ok_or_else(|| firemage_errors::conflict!("configure OIDC issuer before linking users"))
 }
 pub async fn create(
     identity: Identity,
@@ -80,6 +80,10 @@ pub async fn update(
 ) -> Result<Json<User>> {
     identity.ensure_admin()?;
     firemage_wire::ensure_name(&input.username)?;
+    crate::ensure!(
+        !input.clear_password || input.password.is_none(),
+        "choose a new password or clear it"
+    );
     let password_hash = match input.password {
         Some(password) => Some(
             crate::login::password_work(&app, move || firemage_auth::hash_password(&password))
@@ -88,7 +92,7 @@ pub async fn update(
         None => None,
     };
     // A started mutation finishes its credential drain even if the client disconnects.
-    let user = firemage_runtime::spawn_operation(async move {
+    let user = firemage_runtime_host::spawn_operation(async move {
         let _guard = app.runtime.lock("users").await;
         let mut user = firemage_queries::user(&app.runtime.db, &id).await?;
         user.username = input.username;
@@ -96,6 +100,9 @@ pub async fn update(
         user.disabled = input.disabled;
         if let Some(hash) = password_hash {
             user.password_hash = Some(hash);
+        }
+        if input.clear_password {
+            user.password_hash = None;
         }
         crate::ensure!(
             !input.clear_oidc || input.oidc_subject.is_none(),
@@ -105,7 +112,12 @@ pub async fn update(
             user.oidc_subject = None;
             user.oidc_issuer = None;
         }
-        if let Some(subject) = input.oidc_subject {
+        // Resending the stored subject keeps its binding, so an edit such as Disable never
+        // depends on OIDC still being configured; with an issuer it relinks as before.
+        if let Some(subject) = input.oidc_subject
+            && (user.oidc_subject.as_ref() != Some(&subject)
+                || app.runtime.config.oidc_issuer.is_some())
+        {
             user.oidc_issuer = Some(issuer(&app, &subject)?);
             user.oidc_subject = Some(subject);
         }
@@ -132,7 +144,7 @@ pub async fn delete(
 ) -> Result<StatusCode> {
     identity.ensure_admin()?;
     let _guard = app.runtime.lock("users").await;
-    firemage_runtime::spawn_operation(async move {
+    firemage_runtime_host::spawn_operation(async move {
         let _users = _guard;
         let _credentials = app.runtime.lock("managed-identities").await;
         firemage_queries::remove_user(&app.runtime.db, &id).await?;

@@ -12,7 +12,7 @@ pub fn SecretFieldLabel(
         div { class: "secret-field-label",
             label { r#for: id, "{label}" }
             if let Some(help) = help { {help} }
-            a { class: "secret-field-action", href: "#credentials/secrets", target: "_blank", rel: "noopener",
+            a { class: "secret-field-action", href: "/credentials/secrets", target: "_blank", rel: "noopener",
                 title: "Create or manage secrets (opens in a new tab)",
                 "aria-label": "Manage secrets for {label} (opens in a new tab)",
                 Icon { name: "plus", size: 15 }

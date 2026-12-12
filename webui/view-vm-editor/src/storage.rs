@@ -24,7 +24,7 @@ pub fn Storage(
             p { class: "small muted", "The external process manages its boot disks." }
         } else {
             crate::kernel::KernelPicker { selected: kernel }
-            if !kernel().is_empty() { p { class: "small muted", "Kernel downloads use the catalog source connection. " a { href: "#kernels", "Manage kernels" } } }
+            if !kernel().is_empty() { p { class: "small muted", "Kernel downloads use the catalog source connection. " Link { to: "/kernels", "Manage kernels" } } }
             fieldset { legend { "Root disk source" },
                 div { class: "radio-group",
                     for (value, label) in [("oci", "OCI Image"), ("local", "Local Disk"), ("remote", "Remote Disk")] {
@@ -44,9 +44,11 @@ pub fn Storage(
             button { r#type: "button", onclick: move |_| onconfigure.call("storage".into()), "Configure initrd and additional drives" }
             if existing {
                 p { class: "small muted",
-                    "Disks already prepared on the host cannot be replaced or removed. Change the root disk image with "
-                    code { "firemage vm rebuild" }
-                    "; volumes are kept."
+                    if (fields.kind)() == "job" {
+                        "Image changes apply to future runs. Use Storage → Root Disk → Refresh base image to repull the same tag."
+                    } else {
+                        "Change a prepared root disk image with Storage → Root Disk → Rebuild root disk. Root data is lost; volumes are kept."
+                    }
                 }
             }
         }

@@ -34,7 +34,7 @@ impl Runtime {
                 };
                 active.push(format!("{label} ({})", row.state));
             }
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 !allow_live || self.is_vm_stopped(&row).await || row.state == "running",
                 "mount filter changes require running or stopped VMs; {} is {}",
                 row.id,
@@ -42,7 +42,7 @@ impl Runtime {
             );
             rows.push(row);
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             active.is_empty(),
             "stop VMs using this mount before changing it: {}",
             active.join(", ")
@@ -106,7 +106,7 @@ impl Runtime {
     }
 
     pub(crate) fn ensure_mount_catalog_ready(&self, id: &str) -> anyhow::Result<()> {
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !self
                 .catalog_updates()?
                 .iter()
@@ -130,12 +130,12 @@ impl Runtime {
             if self.is_vm_stopped(&row).await {
                 continue;
             }
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 row.pid == saved.pid && row.process_start == saved.start,
                 "mount filter update VM process changed: {}",
                 row.id
             );
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 row.state == "running",
                 "mount filter update waits for VM {} to run or stop",
                 row.id
@@ -174,7 +174,7 @@ impl Runtime {
             binding.config.include.clone_from(&definition.include);
             if bindings != status.mounts {
                 self.change_guest_control(&row, &spec, Command::ReplaceMounts { bindings })
-                    .await.map_err(|error| anyhow::anyhow!("mount filters were not accepted by VM {}; restart with a compatible guest agent if needed: {error:#}", row.id))?;
+                    .await.map_err(|error| firemage_errors::upstream!("mount filters were not accepted by VM {}; restart with a compatible guest agent if needed: {error:#}", row.id))?;
             }
         }
         Ok(())
@@ -191,7 +191,7 @@ impl Runtime {
             .collect::<anyhow::Result<Vec<_>>>()?;
         let _phases = IgnorePhases::new(self, &current_vms);
         let row = firemage_queries::mount_owned(&self.db, &update.owner, &update.resource).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             row.spec == update.before || row.spec == update.after,
             "mount changed outside its incomplete filter update"
         );

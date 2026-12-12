@@ -1,0 +1,17 @@
+[package]
+name = "firemage-webui-view-kernels"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dioxus = { workspace = true }
+serde_json = { workspace = true }
+firemage-wire = { workspace = true }
+firemage-webui-component-controls = { workspace = true }
+firemage-webui-provider-api = { workspace = true }
+firemage-webui-provider-auth = { workspace = true }
+web-sys = { workspace = true, features = ["Blob", "File"] }
+
+[lints]
+workspace = true

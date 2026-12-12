@@ -69,7 +69,12 @@ pub fn import_material(input: &ImportRequest) -> anyhow::Result<ImportedIdentity
         );
         (conversion::generate(algorithm)?, false, None)
     } else {
-        parse_private(private.as_ref().unwrap(), input.passphrase.expose())?
+        parse_private(
+            private
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("a private key is required"))?,
+            input.passphrase.expose(),
+        )?
     };
     ensure_manual(input, encrypted)?;
     if input.purpose != IdentityPurpose::HttpsClient {
@@ -85,12 +90,13 @@ pub fn import_material(input: &ImportRequest) -> anyhow::Result<ImportedIdentity
         );
     }
     let algorithm = conversion::algorithm(&key, true)?;
-    anyhow::ensure!(
-        !input.replace_certificate || certificate.is_some(),
-        "certificate replacement requires an explicit certificate"
-    );
     let (info, public_certificate) = if input.replace_certificate {
-        let (info, cert) = certificate::tls(certificate.as_deref().unwrap(), &key)?;
+        let (info, cert) = certificate::tls(
+            certificate.as_deref().ok_or_else(|| {
+                anyhow::anyhow!("certificate replacement requires an explicit certificate")
+            })?,
+            &key,
+        )?;
         (Some(info), Some(cert))
     } else if let Some(chain) = pfx_chain {
         anyhow::ensure!(

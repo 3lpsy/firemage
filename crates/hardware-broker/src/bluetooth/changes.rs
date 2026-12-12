@@ -14,8 +14,16 @@ impl BluetoothAuthority {
             .into_iter()
             .map(|object| (object.path.clone(), object))
             .collect();
-        let mut previous = self.previous.lock().unwrap();
-        if let Some(events) = self.events.lock().unwrap().as_ref() {
+        let mut previous = self
+            .previous
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Bluetooth previous observations unavailable"))?;
+        if let Some(events) = self
+            .events
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Bluetooth event stream unavailable"))?
+            .as_ref()
+        {
             let send = |event| {
                 events
                     .try_send(event)
@@ -73,13 +81,13 @@ impl BluetoothAuthority {
         let duplicate = self
             .filters
             .lock()
-            .unwrap()
+            .ok()?
             .get(&grant.observation.adapter)
             .is_some_and(|filter| filter.duplicate_data);
         if duplicate {
             self.inventory
                 .read()
-                .unwrap()
+                .ok()?
                 .objects
                 .get(path)
                 .map(|object| object.id.simple().to_string())

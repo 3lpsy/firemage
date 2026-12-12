@@ -1,0 +1,23 @@
+[package]
+name = "firemage-webui-vm-logs"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dioxus = { workspace = true }
+gloo-timers = { workspace = true }
+js-sys = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = ["EventSource", "MessageEvent"] }
+firemage-wire-vm-log = { workspace = true }
+firemage-webui-component-controls = { workspace = true }
+firemage-webui-component-log-view = { workspace = true }
+firemage-webui-provider-api = { workspace = true }
+firemage-webui-provider-auth = { workspace = true }
+firemage-webui-routes = { workspace = true }
+
+[lints]
+workspace = true

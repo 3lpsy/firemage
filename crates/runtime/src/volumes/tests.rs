@@ -123,12 +123,23 @@ async fn volumes_are_created_once_and_keep_their_size_until_deleted() {
         inode
     );
 
-    // Data on disk pins the size and the definition; paths and new volumes are free.
-    let mut resized = spec.clone();
-    resized.volumes[0].size_mib = 128;
-    assert!(runtime.ensure_volumes(&row.id, &resized).await.is_err());
-    let error = runtime.update(&owner, &row.id, resized).await.unwrap_err();
-    assert!(error.to_string().contains("cannot be resized"), "{error}");
+    // A disk with data grows in place and never shrinks; paths and new volumes are free.
+    let mut grown = spec.clone();
+    grown.volumes[0].size_mib = 128;
+    runtime
+        .update(&owner, &row.id, grown.clone())
+        .await
+        .unwrap();
+    runtime.ensure_volumes(&row.id, &grown).await.unwrap();
+    let metadata = std::fs::metadata(&disk).unwrap();
+    assert_eq!(metadata.len(), 128 * 1024 * 1024);
+    assert_eq!(std::os::unix::fs::MetadataExt::ino(&metadata), inode);
+    assert!(runtime.ensure_volumes(&row.id, &spec).await.is_err());
+    let error = runtime
+        .update(&owner, &row.id, spec.clone())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("cannot shrink"), "{error}");
     let mut removed = spec.clone();
     removed.volumes.clear();
     let error = runtime
@@ -139,7 +150,7 @@ async fn volumes_are_created_once_and_keep_their_size_until_deleted() {
         error.to_string().contains("vm volume delete cached cache"),
         "{error}"
     );
-    let mut moved = spec.clone();
+    let mut moved = grown.clone();
     moved.volumes[0].guest_path = "/var/cache".into();
     moved.volumes.push(
         serde_json::from_value(json!({"name":"tmp","size_mib":64,"guest_path":"/scratch"}))

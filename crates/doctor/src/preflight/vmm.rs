@@ -29,7 +29,7 @@ impl VmmFacts {
             .firecracker
             .clone()
             .unwrap_or_else(|| "firecracker".into());
-        let firecracker = firemage_runtime::executable(&firecracker)
+        let firecracker = firemage_runtime_host_checks::executable(&firecracker)
             .map_err(|error| format!("{}: {error}", firecracker.display()));
         // Reads the ELF header only; nothing runs.
         let firecracker_static = match &firecracker {

@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 mod matrix;
 
 #[test]

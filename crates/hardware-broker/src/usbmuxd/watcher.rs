@@ -54,7 +54,10 @@ impl UsbmuxdWatcher {
                 watcher.clear();
                 if let Err(error) = result {
                     let text = format!("{error:#}");
-                    let mut last = watcher.last_error.write().unwrap();
+                    let Ok(mut last) = watcher.last_error.write() else {
+                        watcher.cancel.cancel();
+                        return;
+                    };
                     if last.as_deref() != Some(text.as_str()) {
                         tracing::warn!(error = %text, "usbmuxd watcher failed");
                     }
@@ -67,21 +70,30 @@ impl UsbmuxdWatcher {
                 tokio::select! { _ = cancel.cancelled() => return, _ = tokio::time::sleep(Duration::from_secs(2)) => {} }
             }
         });
-        *watcher.task.lock().unwrap() = Some(task);
+        *watcher
+            .task
+            .lock()
+            .map_err(|_| anyhow::anyhow!("usbmuxd watcher task unavailable"))? = Some(task);
         Ok(watcher)
     }
     pub fn backend(&self) -> Option<Arc<HostUsbmuxdBackend>> {
-        self.backend.read().unwrap().clone()
+        self.backend.read().ok()?.clone()
     }
     /// Why the last session ended; administrator diagnostics only.
     pub fn last_error(&self) -> Option<String> {
-        self.last_error.read().unwrap().clone()
+        self.last_error.read().map_or_else(
+            |_| Some("usbmuxd watcher unavailable".into()),
+            |error| error.clone(),
+        )
     }
     pub fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.changed.subscribe()
     }
     pub fn register(&self, authority: &Arc<UsbmuxdAuthority>) -> Result<()> {
-        let mut authorities = self.authorities.lock().unwrap();
+        let mut authorities = self
+            .authorities
+            .lock()
+            .map_err(|_| anyhow::anyhow!("usbmuxd authority registry unavailable"))?;
         authorities.retain(|authority| authority.strong_count() > 0);
         authorities.push(Arc::downgrade(authority));
         authority.ensure_current()
@@ -89,20 +101,48 @@ impl UsbmuxdWatcher {
     pub async fn shutdown(&self) {
         self.cancel.cancel();
         self.clear();
-        let task = self.task.lock().unwrap().take();
+        let task = self
+            .task
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         if let Some(task) = task {
             let _ = task.await;
         }
     }
+    fn active_authorities(&self) -> Option<std::sync::MutexGuard<'_, Vec<Weak<UsbmuxdAuthority>>>> {
+        match self.authorities.lock() {
+            Ok(authorities) => Some(authorities),
+            Err(error) => {
+                for authority in error
+                    .into_inner()
+                    .drain(..)
+                    .filter_map(|weak| weak.upgrade())
+                {
+                    authority.revoke();
+                }
+                None
+            }
+        }
+    }
     fn clear(&self) {
-        self.inventory.write().unwrap().clear();
-        if let Some(backend) = self.backend.write().unwrap().take() {
+        if let Ok(mut inventory) = self.inventory.write() {
+            inventory.clear();
+        };
+        if let Some(backend) = self
+            .backend
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
             backend.revoke();
         }
         self.notify();
     }
     fn notify(&self) {
-        let mut authorities = self.authorities.lock().unwrap();
+        let Some(mut authorities) = self.active_authorities() else {
+            return;
+        };
         authorities.retain(|authority| {
             if let Some(authority) = authority.upgrade() {
                 let _ = authority.ensure_current();
@@ -141,15 +181,29 @@ impl UsbmuxdWatcher {
             anyhow::Ok(())
         };
         tokio::time::timeout(Duration::from_secs(5), handshake).await??;
-        self.inventory.write().unwrap().begin();
-        *self.backend.write().unwrap() = Some(backend);
-        *self.last_error.write().unwrap() = None;
+        self.inventory
+            .write()
+            .map_err(|_| anyhow::anyhow!("usbmuxd inventory unavailable"))?
+            .begin();
+        *self
+            .backend
+            .write()
+            .map_err(|_| anyhow::anyhow!("usbmuxd backend unavailable"))? = Some(backend);
+        *self
+            .last_error
+            .write()
+            .map_err(|_| anyhow::anyhow!("usbmuxd watcher status unavailable"))? = None;
         self.notify();
         let result = loop {
             let next = tokio::select! { biased; _ = self.cancel.cancelled() => break Ok(()), value = Frame::read(&mut stream, MAX_REPLY) => value };
             match next {
                 Ok(frame) => {
-                    if let Err(error) = self.inventory.write().unwrap().apply(&frame.value) {
+                    if let Err(error) = self
+                        .inventory
+                        .write()
+                        .map_err(|_| anyhow::anyhow!("usbmuxd inventory unavailable"))?
+                        .apply(&frame.value)
+                    {
                         break Err(error);
                     }
                     self.notify();

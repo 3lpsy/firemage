@@ -1,16 +1,20 @@
-use anyhow::{Result, bail, ensure};
+use anyhow::Result;
 
 /// The form a request path is matched and forwarded in: unreserved escapes decoded, other
-/// escapes upper-cased, empty segments dropped. Ambiguous spellings are rejected.
+/// escapes upper-cased, empty segments dropped. Ambiguous spellings are rejected, and an
+/// escaped `/` stays escaped between parts that are neither empty nor dot segments.
 pub fn canonical_path(raw: &str) -> Result<String> {
-    ensure!(raw.starts_with('/'), "request path must start with /");
-    ensure!(raw.len() <= 8192, "request path too long");
+    firemage_errors::ensure_valid!(raw.starts_with('/'), "request path must start with /");
+    firemage_errors::ensure_valid!(raw.len() <= 8192, "request path too long");
     let mut path = String::with_capacity(raw.len());
     for segment in raw.split('/').filter(|segment| !segment.is_empty()) {
         let segment = canonical_segment(segment)?;
-        ensure!(
-            segment != "." && segment != "..",
-            "dot segments are not allowed in request paths"
+        // Upstreams that decode %2F split here too, so no part may traverse or vanish.
+        firemage_errors::ensure_valid!(
+            segment
+                .split("%2F")
+                .all(|part| !part.is_empty() && part != "." && part != ".."),
+            "empty or dot segments are not allowed in request paths"
         );
         path.push('/');
         path.push_str(&segment);
@@ -27,7 +31,7 @@ fn canonical_segment(segment: &str) -> Result<String> {
     let mut index = 0;
     while index < bytes.len() {
         let byte = bytes[index];
-        ensure!(
+        firemage_errors::ensure_valid!(
             byte.is_ascii_graphic() && !matches!(byte, b'\\' | b';' | b'#' | b'?'),
             "ambiguous request path character"
         );
@@ -40,13 +44,15 @@ fn canonical_segment(segment: &str) -> Result<String> {
             .get(index + 1..index + 3)
             .and_then(|hex| std::str::from_utf8(hex).ok())
             .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-            .ok_or_else(|| anyhow::anyhow!("invalid percent escape in request path"))?;
+            .ok_or_else(|| firemage_errors::invalid!("invalid percent escape in request path"))?;
         match decoded {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
                 out.push(decoded as char)
             }
-            // Escaped separators, escapes and control bytes read differently across servers.
-            b'/' | b'\\' | b'%' | 0..=31 | 127 => bail!("ambiguous request path escape"),
+            // Escaped backslashes, escapes and control bytes read differently across servers.
+            b'\\' | b'%' | 0..=31 | 127 => {
+                return Err(firemage_errors::invalid!("ambiguous request path escape"));
+            }
             _ => out.push_str(&format!("%{decoded:02X}")),
         }
         index += 3;
@@ -71,7 +77,8 @@ fn is_prefix_match(prefix: &[u8], path: &[u8], ignore_case: bool) -> bool {
     same && (prefix.ends_with(b"/") || matches!(path.get(prefix.len()), None | Some(b'/')))
 }
 
-/// Denies cover the decoded spelling used by upstream file servers and routers too.
+/// Denies cover the decoded spelling used by upstream file servers and routers too, escaped
+/// slashes included; `canonical_path` keeps that spelling free of empty and dot segments.
 pub(crate) fn is_denied_path_prefix_match(prefix: &str, path: &str) -> bool {
     if is_path_prefix_match(prefix, path, true) {
         return true;

@@ -11,7 +11,7 @@ impl Runtime {
             attachment.validate()?;
             firemage_queries::secret(&self.db, owner, &attachment.secret)
                 .await
-                .map_err(|_| anyhow::anyhow!("referenced secret file is unavailable"))?;
+                .map_err(|_| firemage_errors::invalid!("referenced secret file is unavailable"))?;
         }
         Ok(())
     }
@@ -29,7 +29,8 @@ impl Runtime {
                 .await?
                 .resolve(owner, &attachment.secret)
                 .await
-                .map_err(|_| anyhow::anyhow!("referenced secret file is unavailable"))?;
+                .map_err(|_| firemage_errors::invalid!("referenced secret file is unavailable"))?
+                .into_inner();
             files.push(BootFile {
                 path: format!("firemage/secrets/{index}"),
                 content,
@@ -40,10 +41,16 @@ impl Runtime {
                 mode: attachment.mode,
             });
         }
+        if !files.is_empty() {
+            tracing::debug!(
+                log_source = "credentials",
+                files = files.len(),
+                "secret files attached"
+            );
+        }
         Ok(files)
     }
 }
 
 #[cfg(test)]
-#[path = "tests/secret_attachment_tests.rs"]
 mod tests;

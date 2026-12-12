@@ -1,9 +1,10 @@
-use crate::backend::Backend;
+use firemage_cli_support::backend::Backend;
+use firemage_cli_support::{print, resolve};
 use firemage_wire::*;
 
 pub async fn grant(backend: &Backend, args: super::args::Grant) -> anyhow::Result<()> {
     let row = super::command::resolve(backend, &args.name).await?;
-    let vm = crate::resolve::vm(backend, &args.vm).await?;
+    let vm = resolve::vm(backend, &args.vm).await?;
     let current = backend.vm_identity_bindings(&vm).await?;
     anyhow::ensure!(
         !current
@@ -39,7 +40,7 @@ pub async fn grant(backend: &Backend, args: super::args::Grant) -> anyhow::Resul
     input.validate()?;
     let mut bindings: Vec<_> = current.bindings.into_iter().map(|row| row.input).collect();
     bindings.push(input);
-    crate::print(
+    print(
         &backend
             .set_vm_identity_bindings(
                 &vm,
@@ -54,7 +55,7 @@ pub async fn grant(backend: &Backend, args: super::args::Grant) -> anyhow::Resul
 
 pub async fn revoke(backend: &Backend, vm: &str, alias: &str) -> anyhow::Result<()> {
     ensure_identity_alias(alias)?;
-    let vm = crate::resolve::vm(backend, vm).await?;
+    let vm = resolve::vm(backend, vm).await?;
     let current = backend.vm_identity_bindings(&vm).await?;
     anyhow::ensure!(
         current
@@ -69,7 +70,7 @@ pub async fn revoke(backend: &Backend, vm: &str, alias: &str) -> anyhow::Result<
         .filter(|row| row.input.alias != alias)
         .map(|row| row.input)
         .collect();
-    crate::print(
+    print(
         &backend
             .set_vm_identity_bindings(
                 &vm,

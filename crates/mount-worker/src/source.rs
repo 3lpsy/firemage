@@ -256,5 +256,4 @@ impl Endpoint for PeriodicSource<'_> {
 }
 
 #[cfg(test)]
-#[path = "tests/source_tests.rs"]
 mod tests;

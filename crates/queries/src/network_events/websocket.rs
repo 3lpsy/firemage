@@ -4,8 +4,8 @@ use firemage_wire::{
     NetworkEvent, NetworkEventKind, WebSocketSession, WebSocketState, WebSocketTermination,
 };
 use sea_orm::{
-    ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
-    sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    TransactionTrait, sea_query::Expr,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,11 +59,17 @@ pub async fn write_websocket_event(
         {
             WebSocketWrite::Ignored
         } else {
+            let field = |column| {
+                active
+                    .get(column)
+                    .into_value()
+                    .ok_or_else(|| anyhow::anyhow!("WebSocket update is missing a session field"))
+            };
             let mut update = network_events::Entity::update_many()
-                .col_expr(Column::BytesIn, Expr::value(active.bytes_in.unwrap()))
-                .col_expr(Column::BytesOut, Expr::value(active.bytes_out.unwrap()))
-                .col_expr(Column::DurationMs, Expr::value(active.duration_ms.unwrap()))
-                .col_expr(Column::Detail, Expr::value(active.detail.unwrap()))
+                .col_expr(Column::BytesIn, Expr::value(field(Column::BytesIn)?))
+                .col_expr(Column::BytesOut, Expr::value(field(Column::BytesOut)?))
+                .col_expr(Column::DurationMs, Expr::value(field(Column::DurationMs)?))
+                .col_expr(Column::Detail, Expr::value(field(Column::Detail)?))
                 .filter(Column::Id.eq(row.id))
                 .filter(Column::OwnerId.eq(owner))
                 .filter(Column::VmId.eq(vm))
@@ -112,8 +118,12 @@ pub async fn interrupt_websocket_events(db: &DatabaseConnection) -> anyhow::Resu
             session.state = WebSocketState::Interrupted;
             session.termination = Some(WebSocketTermination::ProcessExit);
             session.revision = session.revision.saturating_add(1).min(i64::MAX as u64);
-            event.detail.as_mut().expect("session detail")["websocket"] =
-                serde_json::to_value(session)?;
+            let detail = event
+                .detail
+                .as_mut()
+                .and_then(serde_json::Value::as_object_mut)
+                .ok_or_else(|| anyhow::anyhow!("stored WebSocket session detail is missing"))?;
+            detail.insert("websocket".into(), serde_json::to_value(session)?);
             let result = network_events::Entity::update_many()
                 .col_expr(
                     Column::Detail,

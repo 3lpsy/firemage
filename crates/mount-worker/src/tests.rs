@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{
     WorkerHandle,
     control::{self, Command, Reply},
@@ -231,6 +232,7 @@ fn initialization_requires_a_pidfd_and_rejects_missing_wrong_or_late_descriptors
                     .unwrap(),
                 ),
                 local_root: None,
+                audit_seconds: 300,
             }
         };
         let result = handle.command(command, None);
@@ -281,14 +283,10 @@ fn writer_identity_does_not_reuse_reserved_setup_descriptors() {
     assert!(writer.as_raw_fd() >= 10);
 }
 
-#[path = "tests/launch_tests.rs"]
-mod launch_tests;
+mod launch;
 
-#[path = "tests/diagnostics_tests.rs"]
-mod diagnostics_tests;
+mod diagnostics;
 
-#[path = "tests/security_tests.rs"]
-mod security_tests;
+mod security;
 
-#[path = "tests/watcher_tests.rs"]
-mod watcher_tests;
+mod watcher;

@@ -100,7 +100,7 @@ impl FilesystemEndpoint {
                     }
                     _ => crate::races::observed(error),
                 })?;
-            if !sys::same(&observation.version, &current) {
+            if !sys::is_same(&observation.version, &current) {
                 return Err(changed(message(target, "chain changed during inspection")));
             }
         }
@@ -126,7 +126,7 @@ impl FilesystemEndpoint {
             return Ok(None);
         }
         let raw = sys::read_link(parent.as_raw_fd(), &name).map_err(crate::races::observed)?;
-        if !sys::same(
+        if !sys::is_same(
             &before,
             &sys::stat_at(parent.as_raw_fd(), &name).map_err(crate::races::observed)?,
         ) {
@@ -150,5 +150,4 @@ impl FilesystemEndpoint {
 }
 
 #[cfg(test)]
-#[path = "tests/link_proof_tests.rs"]
 mod tests;

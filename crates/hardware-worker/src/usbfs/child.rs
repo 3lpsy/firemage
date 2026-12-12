@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use anyhow::{Result, ensure};
 use firemage_worker_sandbox::channel;
 use std::os::{
@@ -28,9 +29,9 @@ pub fn run_inherited_usbfs() -> Result<()> {
         );
         descriptors.push(fd.ok_or_else(|| anyhow::anyhow!("USBFS descriptor missing"))?);
     }
-    let observer = descriptors.pop().unwrap();
-    let wire = descriptors.pop().unwrap();
-    let device = descriptors.pop().unwrap();
+    let [device, wire, observer] = descriptors
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("expected three USBFS descriptors"))?;
     ensure_device(&device)?;
     super::super::usbip::worker::ensure_stream(&wire)?;
     super::super::usbip::worker::ensure_stream(&observer)?;

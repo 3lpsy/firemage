@@ -1,16 +1,17 @@
-use crate::backend::Backend;
+use firemage_cli_support::backend::Backend;
+use firemage_cli_support::{inputs, print, resolve, upsert};
 use firemage_wire::{EgressPolicyInput, EgressPolicyUpdate};
 
 async fn policy_input(
     backend: &Backend,
-    args: crate::inputs::PolicyArgs,
+    args: inputs::PolicyArgs,
 ) -> anyhow::Result<EgressPolicyInput> {
-    let mut file: crate::inputs::PolicyFile = args.file()?;
+    let mut file: inputs::PolicyFile = args.file()?;
     let mut proxies = std::collections::BTreeMap::new();
     for reference in file.policy.proxy_references() {
         proxies.insert(
             reference.to_owned(),
-            crate::resolve::proxy(backend, reference).await?,
+            resolve::proxy(backend, reference).await?,
         );
     }
     file.policy.map_proxy_references(|reference| {
@@ -42,7 +43,7 @@ pub enum Command {
     /// Define a policy from `--file` or `--alias --rule ... --tunnel ...`.
     Create {
         #[command(flatten)]
-        input: crate::inputs::PolicyArgs,
+        input: inputs::PolicyArgs,
         /// Update the policy with that alias if it already exists.
         #[arg(long)]
         replace: bool,
@@ -51,7 +52,7 @@ pub enum Command {
     Update {
         id: String,
         #[command(flatten)]
-        input: crate::inputs::PolicyArgs,
+        input: inputs::PolicyArgs,
         /// Current revision, from `egress get`.
         #[arg(long)]
         revision: u64,
@@ -63,18 +64,18 @@ pub enum Command {
 
 pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
     match command {
-        Command::UnixGrants => crate::print(&backend.unix_tunnel_grants().await?),
-        Command::List => crate::print(&backend.catalog_policies().await?),
+        Command::UnixGrants => print(&backend.unix_tunnel_grants().await?),
+        Command::List => print(&backend.catalog_policies().await?),
         Command::Get { id } => {
-            let id = crate::resolve::policy(backend, &id).await?;
-            crate::print(&backend.catalog_policy(&id).await?)
+            let id = resolve::policy(backend, &id).await?;
+            print(&backend.catalog_policy(&id).await?)
         }
         Command::Create { input, replace } => {
             let input = policy_input(backend, input).await?;
             if replace {
-                crate::print(&crate::upsert::policy(backend, input).await?)
+                print(&upsert::policy(backend, input).await?)
             } else {
-                crate::print(&backend.create_egress_policy(input).await?)
+                print(&backend.create_egress_policy(input).await?)
             }
         }
         Command::Update {
@@ -82,16 +83,16 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
             input,
             revision,
         } => {
-            let id = crate::resolve::policy(backend, &id).await?;
+            let id = resolve::policy(backend, &id).await?;
             let input = policy_input(backend, input).await?;
-            crate::print(
+            print(
                 &backend
                     .update_egress_policy(&id, EgressPolicyUpdate { revision, input })
                     .await?,
             )
         }
         Command::Delete { id } => {
-            let id = crate::resolve::policy(backend, &id).await?;
+            let id = resolve::policy(backend, &id).await?;
             backend.delete_egress_policy(&id).await
         }
     }

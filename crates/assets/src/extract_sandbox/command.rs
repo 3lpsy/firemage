@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use super::host;
 use anyhow::Context;
 use firemage_wire::ExtractionIsolation;
@@ -31,7 +32,16 @@ pub(crate) async fn command_request(
     let disk = std::fs::canonicalize(disk).context("opening guest disk for extraction")?;
     anyhow::ensure!(disk.is_file(), "guest disk must be a regular file");
     let (mut command, filter, image) = match isolation {
-        ExtractionIsolation::None => (host_debugfs(), None, disk),
+        ExtractionIsolation::None => {
+            // Relative to its directory, so debugfs's diagnostics never name the host path.
+            let (directory, name) = disk
+                .parent()
+                .zip(disk.file_name())
+                .context("guest disk has no file name")?;
+            let mut command = host_debugfs();
+            command.current_dir(directory);
+            (command, None, Path::new(".").join(name))
+        }
         level => {
             let executable =
                 host::executable(&["/usr/sbin/debugfs", "/sbin/debugfs", "/usr/bin/debugfs"])?;
@@ -46,7 +56,10 @@ pub(crate) async fn command_request(
             )
         }
     };
-    command.arg("-R").arg(request).arg(image);
+    // Catastrophic mode skips the allocation bitmaps, which a read never needs. Loading them
+    // starts a thread per host CPU, and on a many-core host those stacks and arenas pass the
+    // sandbox's address-space limit before `stat` runs.
+    command.arg("-c").arg("-R").arg(request).arg(image);
     Ok(Sandbox {
         command,
         _filter: filter,

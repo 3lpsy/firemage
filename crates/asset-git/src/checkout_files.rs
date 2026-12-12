@@ -27,7 +27,7 @@ pub(crate) fn sanitize(
     if remote.scheme() == "ssh" && remote.username().is_empty() {
         remote
             .set_username(ssh_username.unwrap_or_default())
-            .map_err(|_| anyhow::anyhow!("invalid Git SSH username"))?;
+            .map_err(|_| firemage_errors::invalid!("invalid Git SSH username"))?;
     }
     remote.set_query(None);
     remote.set_fragment(None);
@@ -58,11 +58,11 @@ pub(crate) fn validate_tree(
     operation: &Operation,
     depth: usize,
 ) -> anyhow::Result<()> {
-    anyhow::ensure!(depth < 64, "Git tree exceeds nesting limit");
+    firemage_errors::ensure_valid!(depth < 64, "Git tree exceeds nesting limit");
     for entry in tree {
         operation.ensure_active()?;
         if entry.name_bytes().eq_ignore_ascii_case(b".gitmodules") {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 matches!(entry.filemode(), 0o100644 | 0o100755),
                 "Git .gitmodules must be a regular file"
             );
@@ -71,7 +71,7 @@ pub(crate) fn validate_tree(
             .entries
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             + 1;
-        anyhow::ensure!(count <= 100_000, "Git checkout entry limit exceeded");
+        firemage_errors::ensure_valid!(count <= 100_000, "Git checkout entry limit exceeded");
         if entry.kind() == Some(git2::ObjectType::Tree) {
             validate_tree(repo, &repo.find_tree(entry.id())?, operation, depth + 1)?;
         } else if entry.kind() == Some(git2::ObjectType::Blob) {
@@ -80,7 +80,7 @@ pub(crate) fn validate_tree(
                 .expanded
                 .fetch_add(size, std::sync::atomic::Ordering::Relaxed)
                 .saturating_add(size);
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 total <= operation.context.maximum_bytes,
                 "expanded Git checkout exceeds asset limit"
             );

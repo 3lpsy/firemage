@@ -152,7 +152,12 @@ impl Worker {
         let cancel_at = cancel.map(crate::timer::deadline).transpose()?;
         let key = self.start(index, timeout_ms)?["operation_id"]
             .as_str()
-            .unwrap()
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "worker start reply has no operation ID",
+                )
+            })?
             .to_owned();
         let mut canceled = false;
         loop {

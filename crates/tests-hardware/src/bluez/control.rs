@@ -97,7 +97,7 @@ async fn execute(
             lifecycle::add_device(connection.object_server(), state.clone(), index).await?;
         }
         Request::RestartOwner | Request::ReplaceOwner => {
-            let visible = state.0.lock().unwrap().visible;
+            let visible = state.lock()?.visible;
             if matches!(request, Request::ReplaceOwner) {
                 ensure!(retired.len() < 4, "retired owner limit exceeded");
                 connection.release_name("org.bluez").await?;
@@ -106,7 +106,7 @@ async fn execute(
                 connection.clone().close().await?;
             }
             {
-                let mut data = state.0.lock().unwrap();
+                let mut data = state.lock()?;
                 data.visible = [false; 2];
                 data.connected = [false; 2];
                 data.discovering = [false; 2];
@@ -124,7 +124,7 @@ async fn execute(
         Request::Connected { device, connected } => {
             let index = index(device)?;
             {
-                let mut data = state.0.lock().unwrap();
+                let mut data = state.lock()?;
                 data.connected[index] = connected;
                 if !connected {
                     data.notifying[index] = false;
@@ -144,9 +144,9 @@ async fn execute(
         Request::Notify { device, value } => {
             let index = index(device)?;
             ensure!(value.len() <= 512, "notification too large");
-            ensure!(state.0.lock().unwrap().visible[index], "device is absent");
-            state.0.lock().unwrap().values[index] = value.clone();
-            if state.0.lock().unwrap().notifying[index] {
+            ensure!(state.lock()?.visible[index], "device is absent");
+            state.lock()?.values[index] = value.clone();
+            if state.lock()?.notifying[index] {
                 changed(
                     connection,
                     &characteristic_path(index),
@@ -161,10 +161,10 @@ async fn execute(
             milliseconds,
         } => {
             ensure!(milliseconds <= 30_000, "delay exceeds limit");
-            state.0.lock().unwrap().delay_ms[index(device)?] = milliseconds;
+            state.lock()?.delay_ms[index(device)?] = milliseconds;
         }
     }
-    let mut snapshot = serde_json::to_value(&*state.0.lock().unwrap())?;
+    let mut snapshot = serde_json::to_value(&*state.lock()?)?;
     snapshot["owner"] = json!(connection.unique_name().map(ToString::to_string));
     Ok(snapshot)
 }

@@ -20,7 +20,7 @@ async fn rewrite(manager: &SchemaManager<'_>, reverse: bool) -> Result<(), DbErr
     let tx = manager.get_connection().begin().await?;
     let backend = tx.get_database_backend();
     let networks = tx
-        .query_all(
+        .query_all_raw(
             backend.build(
                 &Query::select()
                     .columns(["id", "owner_id", "name"].map(Alias::new))
@@ -40,7 +40,7 @@ async fn rewrite(manager: &SchemaManager<'_>, reverse: bool) -> Result<(), DbErr
         })
         .collect::<Result<Vec<_>, DbErr>>()?;
     let vms = tx
-        .query_all(
+        .query_all_raw(
             backend.build(
                 &Query::select()
                     .columns(["id", "owner_id", "spec"].map(Alias::new))
@@ -83,7 +83,7 @@ async fn rewrite(manager: &SchemaManager<'_>, reverse: bool) -> Result<(), DbErr
         })?;
         spec["network"]["network"] =
             Value::String(if reverse { &network.2 } else { &network.0 }.clone());
-        tx.execute(
+        tx.execute_raw(
             backend.build(
                 &Query::update()
                     .table(Alias::new("vms"))

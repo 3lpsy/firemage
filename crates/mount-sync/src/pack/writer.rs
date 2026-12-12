@@ -96,7 +96,7 @@ impl PackStore {
         let pack = Pack {
             members: pending.members.clone(),
             bytes: payload_end + trailer.len() as u64,
-            checksum: trailer[trailer.len() - 32..].try_into().unwrap(),
+            checksum: *trailer.last_chunk().ok_or_else(format::invalid)?,
         };
         let id = pending.id;
         std::fs::rename(self.path(id, ".next"), self.path(id, ".pack"))?;
@@ -123,7 +123,11 @@ impl PackStore {
                     .as_nanos()
                     .to_le_bytes(),
             );
-            let id: PackId = hash.finalize()[..16].try_into().unwrap();
+            let id: PackId = *hash
+                .finalize()
+                .as_slice()
+                .first_chunk()
+                .ok_or_else(format::invalid)?;
             match OpenOptions::new()
                 .write(true)
                 .create_new(true)

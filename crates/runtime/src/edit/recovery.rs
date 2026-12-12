@@ -1,5 +1,12 @@
 use crate::Runtime;
+use crate::state_lock::StateLock;
+use firemage_vm_log_layer::vm_span;
 use firemage_wire::VmSpec;
+use std::sync::LazyLock;
+use tracing::Instrument;
+
+static RECOVERY_FAILURES: LazyLock<firemage_logging::Dedup<String>> =
+    LazyLock::new(firemage_logging::Dedup::default);
 
 impl Runtime {
     /// Recovery always reconciles the current authorized database projection.
@@ -7,24 +14,52 @@ impl Runtime {
         &self,
         row: &firemage_orm::vms::Model,
     ) -> anyhow::Result<()> {
-        let Some(mut journal) = self.update_journal(&row.id)? else {
+        let Some(journal) = self.update_journal(&row.id)? else {
             return Ok(());
         };
         if row.pid != Some(journal.pid)
             || row.process_start.as_deref() != Some(&journal.process_start)
-            || !crate::process::is_alive(journal.pid, &journal.process_start)
+            || !firemage_runtime_process::is_alive(journal.pid, &journal.process_start)
         {
             self.clear_update_journal(&row.id)?;
+            tracing::debug!(vm = %row.id, journal = %journal.id, "live update journal of an exited VMM cleared");
             return Ok(());
         }
-        anyhow::ensure!(
+        let span = vm_span!(row.id, Config, journal = %journal.id);
+        async {
+            tracing::debug!(fields = ?journal.fields, "recovering live config update");
+            let result = self.recover_journal(row, journal).await;
+            // Refresh retries a failed recovery every pass; log each distinct failure once.
+            match &result {
+                Ok(()) => {
+                    RECOVERY_FAILURES.is_cleared(&row.id);
+                    tracing::info!("live config update recovered");
+                }
+                Err(error) => {
+                    let text = format!("{error:#}");
+                    if RECOVERY_FAILURES.is_new(&row.id, &text) {
+                        tracing::warn!(error = %text, "live config update recovery failed");
+                    }
+                }
+            }
+            result
+        }
+        .instrument(span)
+        .await
+    }
+    async fn recover_journal(
+        &self,
+        row: &firemage_orm::vms::Model,
+        mut journal: crate::edit::Journal,
+    ) -> anyhow::Result<()> {
+        firemage_errors::ensure_state!(
             matches!(row.state.as_str(), "running" | "paused" | "ready"),
             "live update requires a verified VM process"
         );
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
         let hash = firemage_wire::vm_spec_revision(&spec)?;
         let run = firemage_queries::active_run(&self.db, &row.owner_id, &row.id).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             run.as_ref().map(|run| &run.id) == journal.run.as_ref(),
             "live update run identity changed"
         );
@@ -38,7 +73,7 @@ impl Runtime {
             || monitoring.as_ref() == Some(&journal.monitoring_after);
 
         let _admission = self.begin_live_update(&row.id)?;
-        self.live_mounts.lock().expect("live mount updates").insert(
+        self.live_mounts.lock_checked("live mount updates")?.insert(
             row.id.clone(),
             spec.mounts
                 .iter()
@@ -47,7 +82,7 @@ impl Runtime {
                 .collect(),
         );
         let result = async {
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 hash == journal.before || hash == journal.after,
                 "configuration changed outside the pending update; Stop the VM to reconcile it"
             );
@@ -84,12 +119,10 @@ impl Runtime {
             self.save_update_journal(&journal)?;
         }
         self.live_updates
-            .lock()
-            .expect("live updates")
+            .lock_checked("live updates")?
             .remove(&row.id);
         self.live_mounts
-            .lock()
-            .expect("live mount updates")
+            .lock_checked("live mount updates")?
             .remove(&row.id);
         result
     }

@@ -79,9 +79,9 @@ fn read_body(
     header: [u8; 21],
     mut data: Vec<u8>,
 ) -> io::Result<(u64, u64, Frame)> {
-    let id = u64::from_be_bytes(header[1..9].try_into().unwrap());
-    let epoch = u64::from_be_bytes(header[9..17].try_into().unwrap());
-    let len = u32::from_be_bytes(header[17..21].try_into().unwrap()) as usize;
+    let id = u64::from_be_bytes(header[1..9].try_into().map_err(io::Error::other)?);
+    let epoch = u64::from_be_bytes(header[9..17].try_into().map_err(io::Error::other)?);
+    let len = u32::from_be_bytes(header[17..21].try_into().map_err(io::Error::other)?) as usize;
     let limit = match header[0] {
         0 => MAX_CONTROL,
         1 => MAX_CHUNK,

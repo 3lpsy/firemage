@@ -65,7 +65,10 @@ impl Runtime {
                 Err(error) => return Err(error.into()),
             }
         }
-        let mut entries = tokio::fs::read_dir(&dir).await?;
+        self.remove_base_drives(id).await
+    }
+    pub(crate) async fn remove_base_drives(&self, id: &str) -> anyhow::Result<()> {
+        let mut entries = tokio::fs::read_dir(self.directory(id)).await?;
         while let Some(entry) = entries.next_entry().await? {
             let name = entry.file_name();
             let name = name.to_string_lossy();

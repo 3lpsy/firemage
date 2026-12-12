@@ -2,8 +2,8 @@ use crate::Runtime;
 use firemage_wire::{EnvironmentValue, VmAction, VmSpec, VmState};
 use serde_json::json;
 
-#[path = "tests/catalog_tests.rs"]
-mod catalog_tests;
+mod catalog;
+mod vm_log;
 
 #[tokio::test]
 async fn stop_preempts_an_edit_before_normalization_and_survives_client_disconnect() {
@@ -77,8 +77,8 @@ async fn stop_preempts_an_edit_before_normalization_and_survives_client_disconne
     .await
     .unwrap();
     assert!(runtime.live_updates.lock().unwrap().is_empty());
-    let (first, _) = runtime.begin_stop(&vm.id);
-    let (second, _) = runtime.begin_stop(&vm.id);
+    let (first, _) = runtime.begin_stop(&vm.id).unwrap();
+    let (second, _) = runtime.begin_stop(&vm.id).unwrap();
     drop(first);
     assert!(runtime.begin_live_update(&vm.id).is_err());
     drop(second);
@@ -107,8 +107,7 @@ async fn terminal_vm_edits_keep_stopped_provenance_with_a_stale_socket() {
         let vm = runtime.define(&user.id, spec.clone()).await.unwrap();
         let row = firemage_queries::vm(&db, &user.id, &vm.id).await.unwrap();
         std::fs::create_dir_all(std::path::Path::new(&row.socket).parent().unwrap()).unwrap();
-        let listener = tokio::net::UnixListener::bind(&row.socket).unwrap();
-        drop(listener);
+        firemage_test_support::stale_unix_socket(std::path::Path::new(&row.socket)).unwrap();
         assert!(std::path::Path::new(&row.socket).exists());
         firemage_queries::set_vm_state(&db, row, state, Some("previous failure".into()), None)
             .await
@@ -296,6 +295,66 @@ async fn live_fixture() -> (
     live_fixture_with_state("Running").await
 }
 
+#[tokio::test]
+async fn running_rootfs_auth_rotation_changes_only_the_saved_pull_identity() {
+    let (_dir, runtime, owner, row, server) = live_fixture().await;
+    let registry =
+        |name: &str| json!({"auth":{"kind":"basic","username":name,"password_secret":"pull-key"}});
+    let before: VmSpec = serde_json::from_value(json!({
+        "name":"live", "kind":"persistent", "security":{"mode":"trusted"},
+        "rootfs":{"kind":"oci","image":"example.test/agent:1","size_mib":32,
+                  "connection":{"route":{"mode":"direct"}},"registry":registry("original")}
+    }))
+    .unwrap();
+    firemage_queries::update_vm_spec_live(
+        &runtime.db,
+        row.clone(),
+        before.name.clone(),
+        serde_json::to_string(&before).unwrap(),
+    )
+    .await
+    .unwrap();
+    runtime
+        .secrets()
+        .await
+        .unwrap()
+        .put(&owner, "pull-key", "fixture")
+        .await
+        .unwrap();
+    let directory = runtime.directory(&row.id);
+    std::fs::create_dir_all(&directory).unwrap();
+    let disk = directory.join("rootfs.ext4");
+    std::fs::write(&disk, b"existing").unwrap();
+    let mut candidate = before.clone();
+    let Some(firemage_wire::Asset::Oci { registry: auth, .. }) = &mut candidate.rootfs else {
+        unreachable!()
+    };
+    *auth = Some(serde_json::from_value(registry("readonly")).unwrap());
+    let result = runtime
+        .converge(&owner, &row.id, candidate.clone())
+        .await
+        .unwrap();
+    assert!(result.live);
+    assert_eq!(result.fields, ["rootfs.registry.auth"]);
+    let mut changed = before.clone();
+    let Some(firemage_wire::Asset::Oci { image, .. }) = &mut changed.rootfs else {
+        unreachable!()
+    };
+    *image = "example.test/agent:2".into();
+    assert!(runtime.converge(&owner, &row.id, changed).await.is_err());
+    let stored = firemage_queries::vm(&runtime.db, &owner, &row.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<VmSpec>(&stored.spec).unwrap().rootfs,
+        candidate.rootfs
+    );
+    assert_eq!(stored.pid, row.pid);
+    assert_eq!(stored.state, "running");
+    assert_eq!(std::fs::read(disk).unwrap(), b"existing");
+    server.abort();
+}
+
 async fn live_fixture_with_state(
     state: &str,
 ) -> (
@@ -342,7 +401,7 @@ async fn live_fixture_with_state(
         &runtime.db,
         &row.id,
         pid,
-        crate::process::identity(pid).unwrap(),
+        firemage_runtime_process::identity(pid).unwrap(),
     )
     .await
     .unwrap();
@@ -401,6 +460,7 @@ async fn legacy_attachment_id_migration_allows_running_and_paused_rename() {
         let (directory, mut runtime, owner, row, server) = live_fixture_with_state(state).await;
         runtime.config.asset_dir = Some(directory.path().join("assets"));
         let asset = runtime
+            .assets()
             .upload_file_asset(
                 &owner,
                 firemage_wire::FileAssetUpload {
@@ -493,7 +553,7 @@ async fn legacy_attachment_id_migration_allows_running_and_paused_rename() {
 }
 
 #[tokio::test]
-async fn keep_latest_is_live_on_a_running_job_without_a_network() {
+async fn keep_latest_and_description_are_live_on_a_running_job_without_a_network() {
     let (_directory, runtime, owner, row, server) = live_fixture().await;
     let keep_latest = |status: firemage_wire::VmUpdateStatus| {
         let field = status.fields.into_iter().find(|f| f.field == "keep_latest");
@@ -509,11 +569,13 @@ async fn keep_latest_is_live_on_a_running_job_without_a_network() {
     assert_eq!(keep_latest(status), Some(firemage_wire::VmUpdateMode::Live));
     let mut candidate: VmSpec = serde_json::from_str(&row.spec).unwrap();
     candidate.keep_latest = Some(3);
+    candidate.description = Some("Release builds".into());
     let saved = runtime.update(&owner, &row.id, candidate).await.unwrap();
     assert_eq!(
         (saved.state, saved.spec.keep_latest),
         (VmState::Running, Some(3))
     );
+    assert_eq!(saved.spec.description.as_deref(), Some("Release builds"));
     server.abort();
 }
 
@@ -685,7 +747,7 @@ async fn revocation_intent_recovers_each_durable_phase_and_supersedes_mount_jour
             .spawn()
             .unwrap();
         row.pid = Some(child.id().unwrap() as i32);
-        row.process_start = Some(crate::process::identity(row.pid.unwrap()).unwrap());
+        row.process_start = Some(firemage_runtime_process::identity(row.pid.unwrap()).unwrap());
         let mut candidate = spec.clone();
         candidate.mounts[0].guest_path = "/changed".into();
         let mut journal = runtime
@@ -933,7 +995,7 @@ async fn ordinary_mount_revocation_records_guest_cleanup_after_database_commit()
             &runtime.db,
             &row.id,
             pid,
-            crate::process::identity(pid).unwrap(),
+            firemage_runtime_process::identity(pid).unwrap(),
         )
         .await
         .unwrap();
@@ -1040,6 +1102,40 @@ async fn proxy_listener_port_requires_restart_before_inline_import_or_live_name_
             .unwrap()
             .iter()
             .all(|field| !field.requires_restart)
+    );
+    server.abort();
+}
+
+// A deferred edit saves nothing, so retrying a changed inline policy leaves no unused policy.
+#[tokio::test]
+async fn a_deferred_inline_egress_edit_keeps_no_imported_policy() {
+    use std::os::unix::fs::MetadataExt;
+    let (_directory, runtime, owner, row, server) = live_fixture().await;
+    let row = with_test_network(&runtime, &owner, row).await;
+    let socket = std::fs::metadata(&row.socket).unwrap();
+    let directory = runtime.directory(&row.id);
+    std::fs::create_dir_all(&directory).unwrap();
+    let intent = json!({"pid":row.pid, "process_start":row.process_start,
+        "socket_device":socket.dev(), "socket_inode":socket.ino()});
+    crate::edit::durable_write(
+        &directory.join("shutdown-request.json"),
+        &serde_json::to_vec(&intent).unwrap(),
+    )
+    .unwrap();
+    let mut candidate: VmSpec = serde_json::from_str(&row.spec).unwrap();
+    candidate.egress = Some(serde_json::from_value(json!({"http":{"port":3128,"rules":[{"host":"example.com","connection":{"route":{"mode":"direct"}}}]}})).unwrap());
+    for _ in 0..2 {
+        let error = runtime
+            .update(&owner, &row.id, candidate.clone())
+            .await
+            .unwrap_err();
+        assert!(error.is::<super::VmUpdateDeferred>(), "{error:#}");
+    }
+    assert!(
+        firemage_queries::egress_policies(&runtime.db, Some(&owner))
+            .await
+            .unwrap()
+            .is_empty()
     );
     server.abort();
 }

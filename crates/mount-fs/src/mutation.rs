@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{FilesystemEndpoint, sys};
 use firemage_mount_types::{Entry, EntryKind, RelativePath};
 use std::io::{self, Read};
@@ -65,22 +66,19 @@ impl FilesystemEndpoint {
         if expected.is_some_and(|e| matches!(e.kind, EntryKind::Directory)) {
             return Err(io::Error::other("remove directory before replacing it"));
         }
-        let owned_staging = if batch.is_none() {
-            Some(crate::staging::Staging::create(parent.as_raw_fd())?)
-        } else {
-            None
-        };
+        let owned_staging;
         let staging = match batch {
             Some(batch) => batch.staging,
-            None => owned_staging
-                .as_ref()
-                .expect("ordinary operation owns staging"),
+            None => {
+                owned_staging = crate::staging::Staging::create(parent.as_raw_fd())?;
+                &owned_staging
+            }
         };
         let temp = staging.entry();
         (|| {
             match &desired.kind {
                 EntryKind::File { .. } => {
-                    let mut file = staging.open_file(&temp)?;
+                    let mut file = staging.open_file(temp)?;
                     self.prepare_payload(&mut file, desired, input)?;
                     file.sync_all()?;
                 }
@@ -95,10 +93,12 @@ impl FilesystemEndpoint {
                         )
                     })?;
                 }
-                EntryKind::Directory => unreachable!(),
+                EntryKind::Directory => {
+                    return Err(io::Error::other("cannot stage a directory as a file"));
+                }
             }
             if let Some(batch) = batch {
-                return self.publish_batch_file(path, batch, &temp, None);
+                return self.publish_batch_file(path, batch, temp, None);
             }
             self.ensure_expected(path, expected)?;
             // NOREPLACE prevents creation from overwriting a concurrently created entry.

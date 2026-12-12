@@ -6,7 +6,7 @@ pub const SECRET_VALUE_MAX_BYTES: usize = 65536;
 
 /// A storable secret value: 1-65536 bytes without NUL.
 pub fn ensure_secret_value(value: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         !value.is_empty() && value.len() <= SECRET_VALUE_MAX_BYTES && !value.contains('\0'),
         "secret must contain 1-{SECRET_VALUE_MAX_BYTES} bytes without NUL"
     );

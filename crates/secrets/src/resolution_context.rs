@@ -35,9 +35,12 @@ impl ResolutionContext {
     }
 
     pub fn enter(&mut self, kind: DependencyKind, key: &str) -> anyhow::Result<()> {
-        anyhow::ensure!(self.active.len() < 32, "secret resolution exceeds depth 32");
+        firemage_errors::ensure_valid!(
+            self.active.len() < 32,
+            "secret resolution exceeds depth 32"
+        );
         let node = (kind, key.to_owned());
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !self.active.contains(&node),
             "secret dependency cycle: {:?} -> {:?}",
             self.active,
@@ -67,7 +70,7 @@ impl ResolutionContext {
             .iter()
             .find(|entry| entry.kind == dependency.kind && entry.key == dependency.key)
         {
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 previous == &dependency,
                 "secret dependency changed during resolution"
             );

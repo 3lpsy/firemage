@@ -7,9 +7,9 @@ enum Token {
 }
 
 /// Includes accept **/ as zero or more directories. Excludes retain their original syntax.
-pub(crate) fn matches(pattern: &[u8], value: &[u8]) -> bool {
+pub(crate) fn is_match(pattern: &[u8], value: &[u8]) -> bool {
     if !pattern.windows(3).any(|part| part == b"**/") {
-        return crate::ignore::matches(pattern, value);
+        return crate::ignore::is_match(pattern, value);
     }
     let mut tokens = Vec::new();
     let mut at = 0;

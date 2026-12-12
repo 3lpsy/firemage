@@ -1,5 +1,8 @@
+use crate::state_lock::StateLock;
 use crate::{Runtime, edit::Journal};
+use anyhow::Context;
 use firemage_guest_control_protocol::Command;
+use firemage_trace_context::{Operation, Unit};
 use firemage_wire::VmSpec;
 
 impl Runtime {
@@ -10,12 +13,32 @@ impl Runtime {
         spec: &VmSpec,
         journal: &mut Journal,
     ) -> anyhow::Result<()> {
+        let unit = Unit::new(Operation::MountSync).with_vm(&row.id);
+        let renewed = super::logged::logged(
+            &row.id,
+            "retry",
+            self.renew_mount_binding(row, spec, journal),
+        );
+        unit.run_result(renewed).await
+    }
+
+    async fn renew_mount_binding(
+        &self,
+        row: &firemage_orm::vms::Model,
+        spec: &VmSpec,
+        journal: &mut Journal,
+    ) -> anyhow::Result<()> {
         anyhow::ensure!(
             journal.generations.len() == 1,
             "invalid mount retry journal"
         );
-        let (mount, generation) = journal.generations.iter().next().unwrap();
+        let (mount, generation) = journal
+            .generations
+            .iter()
+            .next()
+            .context("missing mount retry generation")?;
         let (mount, generation) = (mount.clone(), *generation);
+        tracing::info!(%mount, generation, "renewing a mount binding");
         self.ensure_live_update_active(&row.id)?;
         self.ensure_mount_access_current(&row.owner_id, &mount)?;
         self.mount_run_exchange(row, spec, 0, Command::MountCapabilities)
@@ -65,13 +88,11 @@ impl Runtime {
         let supervisor = self.ensure_mount_supervisor(row, spec, &run, false).await?;
         supervisor
             .bindings
-            .lock()
-            .expect("mount binding admissions")
+            .lock_checked("mount binding admissions")?
             .insert(mount.clone(), supervisor.cancelled.child_token());
         supervisor
             .admitted
-            .lock()
-            .expect("mount admitted bindings")
+            .lock_checked("mount admitted bindings")?
             .remove(&mount);
         self.enqueue_mount_bindings(&supervisor, row, spec, &[binding], Default::default())
             .await?;

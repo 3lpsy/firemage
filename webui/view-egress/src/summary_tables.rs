@@ -32,7 +32,7 @@ pub(crate) fn Rules(value: Value) -> Element {
                                 div { class: "small purple", if let Some(secret) = source["secret"].as_str() { "{name}: secret {secret}" } else { "{name}: configured literal" } }
                             }
                             if let Some(id) = rule["client_identity"]["identity_id"].as_str() {
-                                div { class: "small", a { href: "#credentials/keys/{id}", "HTTPS client certificate" } }
+                                div { class: "small", Link { to: format!("/credentials/keys/{id}"), "HTTPS client certificate" } }
                             }
                             if let Some(kind) = rule["signing"]["kind"].as_str() {
                                 div { class: "small purple", if matches!(kind, "aws_sigv4" | "aws_provider") { "AWS SigV4 signing" } else { "HMAC SHA-256 signing" } }

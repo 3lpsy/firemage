@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::message::SocketDomain;
 use std::os::fd::{AsRawFd, OwnedFd};
 pub(crate) fn stream(

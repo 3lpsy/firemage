@@ -6,6 +6,9 @@ publish = false
 
 [dependencies]
 dioxus = { workspace = true }
-web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlTextAreaElement"] }
-wasm-bindgen.workspace = true
-firemage-webui-component-controls = { path = "../component-controls" }
+web-sys = { workspace = true, features = ["Document", "Element", "HtmlTextAreaElement", "Location", "RequestCredentials"] }
+wasm-bindgen = { workspace = true }
+firemage-webui-component-controls = { workspace = true }
+
+[lints]
+workspace = true

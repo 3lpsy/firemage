@@ -17,7 +17,7 @@ pub(crate) fn drive_file(id: &str) -> String {
 
 impl Runtime {
     pub(crate) fn run_directory(&self, vm_id: &str, run_id: &str) -> PathBuf {
-        self.directory(vm_id).join("runs").join(run_id)
+        firemage_runtime_host::Core::run_directory(self, vm_id, run_id)
     }
     /// Persistent layout: live disks and logs directly in the VM directory.
     pub(crate) fn persistent_disks(&self, vm_id: &str, spec: &VmSpec) -> RunDisks {

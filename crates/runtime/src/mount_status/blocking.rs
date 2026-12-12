@@ -10,7 +10,7 @@ pub(crate) async fn read<T: Send + 'static>(
     let permit = METADATA
         .clone()
         .try_acquire_owned()
-        .map_err(|_| anyhow::anyhow!("mount status metadata readers are busy"))?;
+        .map_err(|_| firemage_errors::unavailable!("mount status metadata readers are busy"))?;
     crate::spawn_blocking_operation(move || {
         let _permit = permit;
         operation()

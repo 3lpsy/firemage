@@ -130,5 +130,4 @@ fn budget(deadline: Instant) -> io::Result<Duration> {
 }
 
 #[cfg(test)]
-#[path = "tests/benchmark_tests.rs"]
 mod tests;

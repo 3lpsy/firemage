@@ -14,7 +14,7 @@ pub use egress::{PolicySource, read_policy_file};
 pub use entry::{Entry, RelPath};
 /// The shared wire shapes under the names the on-disk schema has always used.
 pub use firemage_wire::{ManifestOutput as Output, ManifestPolicy as PolicyEntry};
-pub use interpolate::{escape, interpolate, interpolate_toml};
+pub use interpolate::{escape, interpolate, interpolate_toml, with_variables};
 pub use load::*;
 pub use plan::*;
 pub use schema::*;

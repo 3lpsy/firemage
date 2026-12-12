@@ -12,8 +12,8 @@ pub(super) struct Device {
 #[zbus::interface(name = "org.bluez.Device1")]
 impl Device {
     async fn connect(&self, #[zbus(connection)] connection: &Connection) -> fdo::Result<()> {
-        self.state.count(self.index, "Connect");
-        self.state.0.lock().unwrap().connected[self.index] = true;
+        self.state.count(self.index, "Connect")?;
+        self.state.lock()?.connected[self.index] = true;
         changed(
             connection,
             &device_path(self.index),
@@ -27,8 +27,8 @@ impl Device {
         Ok(())
     }
     async fn disconnect(&self, #[zbus(connection)] connection: &Connection) -> fdo::Result<()> {
-        self.state.count(self.index, "Disconnect");
-        self.state.0.lock().unwrap().connected[self.index] = false;
+        self.state.count(self.index, "Disconnect")?;
+        self.state.lock()?.connected[self.index] = false;
         changed(
             connection,
             &device_path(self.index),
@@ -42,11 +42,11 @@ impl Device {
         Ok(())
     }
     fn pair(&self) -> fdo::Result<()> {
-        self.state.count(self.index, "Pair");
+        self.state.count(self.index, "Pair")?;
         Err(fdo::Error::AccessDenied("fixture forbids pairing".into()))
     }
     #[zbus(property)]
-    fn adapter(&self) -> OwnedObjectPath {
+    fn adapter(&self) -> fdo::Result<OwnedObjectPath> {
         path(adapter_path(self.index))
     }
     #[zbus(property)]
@@ -82,11 +82,11 @@ impl Device {
         false
     }
     #[zbus(property)]
-    fn connected(&self) -> bool {
-        self.state.0.lock().unwrap().connected[self.index]
+    fn connected(&self) -> fdo::Result<bool> {
+        Ok(self.state.lock()?.connected[self.index])
     }
     #[zbus(property)]
-    fn services_resolved(&self) -> bool {
+    fn services_resolved(&self) -> fdo::Result<bool> {
         self.connected()
     }
     #[zbus(property, name = "UUIDs")]

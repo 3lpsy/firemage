@@ -16,41 +16,41 @@ pub struct ResourceAuthorization {
 impl ResourceAuthorization {
     pub async fn ensure_current(&self, db: &impl ConnectionTrait) -> anyhow::Result<()> {
         crate::reserve_secret_graph(db, &self.owner).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             crate::secret_refresh_generation(db, &self.owner).await? == self.refresh_generation,
             "resource secrets refreshed before publication"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             self.expires_at
                 .is_none_or(|deadline| deadline > std::time::Instant::now()),
             "resource credentials expired before publication"
         );
         let owner = crate::user(db, &self.owner).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !owner.disabled || self.is_local && self.owner == crate::DIRECT_OWNER_ID,
             "resource owner cannot authorize publication"
         );
         if let Some(proxy) = &self.proxy {
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 crate::upstream_proxy(db, &self.owner, &proxy.id).await? == *proxy,
                 "resource proxy changed before publication"
             );
         }
         for proxy in &self.proxy_dependencies {
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 crate::upstream_proxy(db, &self.owner, &proxy.id).await? == *proxy,
                 "resource dependency proxy changed before publication"
             );
         }
         for secret in &self.secrets {
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 secret.owner_id == self.owner
                     && crate::secret(db, &self.owner, &secret.name).await? == *secret,
                 "resource secret changed before publication"
             );
         }
         for provider in &self.providers {
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 provider.owner_id == self.owner
                     && crate::credential_provider(db, &self.owner, &provider.id).await?
                         == *provider,

@@ -6,8 +6,10 @@ mod cancellation;
 mod control;
 mod init;
 mod live;
+mod logged;
 mod run_control;
 mod run_suspend;
+mod worker_logs;
 pub(crate) use cancellation::{Cancellations, Leases};
 pub(crate) use init::workload_script;
 

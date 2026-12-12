@@ -148,7 +148,9 @@ impl BluetoothInventory {
                 let id = self
                     .objects
                     .get(path.as_str())
-                    .filter(|old| old.kind == kind && same_identity(&old.properties, &properties))
+                    .filter(|old| {
+                        old.kind == kind && is_same_identity(&old.properties, &properties)
+                    })
                     .map_or_else(Uuid::new_v4, |old| old.id);
                 let connection = self
                     .objects
@@ -223,7 +225,7 @@ pub(crate) fn parent(object: &HostObject) -> Option<&str> {
     };
     object.path(key).ok()
 }
-fn same_identity(old: &BTreeMap<String, Value>, new: &BTreeMap<String, Value>) -> bool {
+fn is_same_identity(old: &BTreeMap<String, Value>, new: &BTreeMap<String, Value>) -> bool {
     [
         "Address",
         "AddressType",

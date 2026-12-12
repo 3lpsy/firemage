@@ -11,7 +11,7 @@ impl Runtime {
         let _guard = self.lock("mount-catalog").await;
         let identity = self.validate_mount_source(owner, &mut definition).await?;
         let mounts = firemage_queries::mounts_all(&self.db).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             mounts.len() < self.config.mount_policy().mount_limit(),
             "host mount limit reached"
         );
@@ -40,7 +40,7 @@ impl Runtime {
             let identity = self
                 .validate_mount_source(&row.owner_id, &mut definition)
                 .await?;
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 identity == row.source_identity,
                 "mount source identity changed; recreate the mount"
             );
@@ -70,7 +70,7 @@ impl Runtime {
         let row = firemage_queries::vm(&self.db, owner, id).await?;
         let mut spec: VmSpec = serde_json::from_str(&row.spec)?;
         if let Some(expected) = input.expected {
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 expected.mounts == spec.mounts && expected.mount_init == spec.mount_init,
                 "VM mounts changed; reload before saving"
             );

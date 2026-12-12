@@ -1,6 +1,6 @@
 use crate::read::read_toml;
 use crate::{AssetEntry, Entry, KernelEntry, Manifest, PolicyEntry, ResolvedVm, SecretEntry};
-use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_wire::{NetworkSpec, UpstreamProxyInput};
 use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
@@ -46,7 +46,7 @@ pub fn parse_raw(text: &str) -> anyhow::Result<Manifest> {
     ensure_size(text)?;
     parse_manifest(text).map_err(|error| {
         if text.contains("${") {
-            anyhow::anyhow!(
+            firemage_errors::invalid!(
                 "manifest add and remove rewrite the file and cannot keep this ${{VAR}}: {error:#}; edit it by hand"
             )
         } else {
@@ -56,7 +56,7 @@ pub fn parse_raw(text: &str) -> anyhow::Result<Manifest> {
 }
 
 fn ensure_size(text: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         text.len() as u64 <= MANIFEST_MAX_BYTES,
         "manifest exceeds 4 MiB"
     );
@@ -65,8 +65,8 @@ fn ensure_size(text: &str) -> anyhow::Result<()> {
 
 fn parse_manifest(text: &str) -> anyhow::Result<Manifest> {
     let mut manifest: Manifest =
-        firemage_redact::from_toml(text).context("invalid manifest TOML")?;
-    anyhow::ensure!(
+        firemage_redact::from_toml(text).context_invalid("invalid manifest TOML")?;
+    firemage_errors::ensure_valid!(
         manifest.version == 1,
         "unsupported manifest version {}; expected version = 1",
         manifest.version
@@ -77,10 +77,10 @@ fn parse_manifest(text: &str) -> anyhow::Result<Manifest> {
 
 pub fn load(path: &Path) -> anyhow::Result<Loaded> {
     let text = crate::read::read_text(path, MANIFEST_MAX_BYTES)
-        .with_context(|| format!("reading manifest {}", path.display()))?;
+        .context_invalid(format!("reading manifest {}", path.display()))?;
     let base = std::fs::canonicalize(path)?
         .parent()
-        .context("manifest has no parent directory")?
+        .context_invalid("manifest has no parent directory")?
         .to_path_buf();
     Ok(Loaded {
         manifest: parse(&text)?,

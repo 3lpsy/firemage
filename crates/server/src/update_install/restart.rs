@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use std::{
     ffi::CString,
     os::{fd::AsRawFd, unix::ffi::OsStrExt},

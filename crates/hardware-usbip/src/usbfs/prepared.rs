@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use super::{SavedUsbfsDevice, UsbfsDevice, UsbfsPort};
 use crate::{DeviceKey, UsbHost, directory::Directory};
 use anyhow::{Result, ensure};

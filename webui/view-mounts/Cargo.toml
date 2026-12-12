@@ -5,15 +5,18 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-dioxus.workspace = true
-serde_json.workspace = true
-firemage-wire = { path = "../../crates/wire" }
-firemage-mount-types = { path = "../../crates/mount-types" }
-firemage-webui-provider-api = { path = "../provider-api" }
-firemage-webui-provider-auth = { path = "../provider-auth" }
-firemage-webui-component-controls = { path = "../component-controls" }
-firemage-webui-component-code = { path = "../component-code" }
-gloo-timers.workspace = true
+dioxus = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+firemage-mount-types = { workspace = true }
+firemage-wire = { workspace = true }
+firemage-webui-provider-api = { workspace = true }
+firemage-webui-provider-auth = { workspace = true }
+firemage-webui-component-controls = { workspace = true }
+firemage-webui-component-layout = { workspace = true }
+firemage-webui-routes = { workspace = true }
+gloo-timers = { workspace = true }
+firemage-webui-component-mounts = { workspace = true }
 
-[dev-dependencies]
-toml.workspace = true
+[lints]
+workspace = true

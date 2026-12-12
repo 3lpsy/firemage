@@ -20,7 +20,7 @@ pub async fn ensure_outbound_migration_preflight(
         ("managed_server_trust", "trust"),
     ] {
         let exists = db
-            .query_one(Statement::from_sql_and_values(
+            .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Sqlite,
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
                 [table.into()],
@@ -32,7 +32,7 @@ pub async fn ensure_outbound_migration_preflight(
         }
         // These table names are constants above; resource content is never SQL text.
         let rows = db
-            .query_all(Statement::from_string(
+            .query_all_raw(Statement::from_string(
                 DbBackend::Sqlite,
                 format!("SELECT spec FROM {table} LIMIT 100001"),
             ))
@@ -53,11 +53,11 @@ pub async fn ensure_outbound_migration_preflight(
     db.close().await?;
     Ok(())
 }
-fn missing(value: &Value, field: &str) -> bool {
+fn is_missing(value: &Value, field: &str) -> bool {
     value.get(field).is_none_or(Value::is_null)
 }
 fn asset(value: &Value) -> bool {
-    matches!(value["kind"].as_str(), Some("remote" | "oci")) && missing(value, "connection")
+    matches!(value["kind"].as_str(), Some("remote" | "oci")) && is_missing(value, "connection")
 }
 fn policy(value: &Value) -> bool {
     value["http"]["rules"]
@@ -65,15 +65,16 @@ fn policy(value: &Value) -> bool {
         .into_iter()
         .flatten()
         .any(|rule| {
-            rule["action"] != "deny" && (missing(rule, "connection") || !missing(rule, "upstream"))
+            rule["action"] != "deny"
+                && (is_missing(rule, "connection") || !is_missing(rule, "upstream"))
         })
         || value["tunnels"]
             .as_array()
             .into_iter()
             .flatten()
             .any(|tunnel| {
-                missing(tunnel, "target_unix")
-                    && (missing(tunnel, "connection") || !missing(tunnel, "upstream"))
+                is_missing(tunnel, "target_unix")
+                    && (is_missing(tunnel, "connection") || !is_missing(tunnel, "upstream"))
             })
 }
 fn is_legacy(kind: &str, value: &Value) -> bool {
@@ -92,13 +93,13 @@ fn is_legacy(kind: &str, value: &Value) -> bool {
         }
         "mount" => {
             value["source"]["kind"] == "s3"
-                && (missing(&value["source"], "connection")
-                    || !missing(&value["source"], "upstream_proxy"))
+                && (is_missing(&value["source"], "connection")
+                    || !is_missing(&value["source"], "upstream_proxy"))
         }
         "trust" => {
             value["configuration"]["kind"] == "ssh"
-                && (missing(&value["configuration"], "connection")
-                    || !missing(&value["configuration"], "upstream_proxy_id"))
+                && (is_missing(&value["configuration"], "connection")
+                    || !is_missing(&value["configuration"], "upstream_proxy_id"))
         }
         _ => unreachable!(),
     }

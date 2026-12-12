@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 #[cfg(test)]
 use super::coordination_open::open_at_root;
 use super::coordination_open::{ensure_directory, is_root, namespace_name, open, open_at};
@@ -57,11 +58,11 @@ impl NamespaceLock {
                         || error.raw_os_error() == Some(libc::EINTR),
                     "routing lock failed: {error}"
                 );
-                ensure!(
-                    Instant::now() < deadline,
-                    "timed out acquiring routing lock {}",
-                    lock.path.display()
-                );
+                if Instant::now() >= deadline {
+                    let error =
+                        anyhow::anyhow!("timed out acquiring routing lock {}", lock.path.display());
+                    return Err(error.context(crate::HostUnavailable::Lock));
+                }
                 std::thread::sleep(Duration::from_millis(20));
             }
         })
@@ -149,5 +150,4 @@ fn is_operator(group: u32) -> anyhow::Result<bool> {
 }
 
 #[cfg(test)]
-#[path = "tests/coordination_tests.rs"]
 mod tests;

@@ -1,58 +1,67 @@
 use std::{
-    env, fs,
+    env,
+    error::Error,
+    fmt::Write,
+    fs,
     path::{Path, PathBuf},
 };
 
-fn main() {
-    println!("cargo:rerun-if-env-changed=FIREMAGE_WEBUI_EMBED_DIR");
-    let explicit = env::var_os("FIREMAGE_WEBUI_EMBED_DIR");
-    let root = explicit.clone().map(PathBuf::from).unwrap_or_else(|| {
-        Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../dist/webui")
-    });
-    println!("cargo:rerun-if-changed={}", root.display());
-    if explicit.is_some() && !root.join("index.html").is_file() {
-        panic!("FIREMAGE_WEBUI_EMBED_DIR must contain a built index.html");
+fn main() -> Result<(), Box<dyn Error>> {
+    if env::var_os("CARGO_FEATURE_PACKAGED").is_some() {
+        println!("cargo:rerun-if-changed=build.rs");
+        return Ok(());
     }
+    println!("cargo:rerun-if-env-changed=FIREMAGE_WEBUI_EMBED_DIR");
+    let root = match env::var_os("FIREMAGE_WEBUI_EMBED_DIR") {
+        Some(path) => {
+            let path = PathBuf::from(path);
+            if !path.join("index.html").is_file() {
+                return Err("FIREMAGE_WEBUI_EMBED_DIR must contain a built index.html".into());
+            }
+            path
+        }
+        None => PathBuf::from(env::var("CARGO_MANIFEST_DIR")?).join("../../dist/webui"),
+    };
+    println!("cargo:rerun-if-changed={}", root.display());
     let mut files = Vec::new();
     if root.is_dir() {
-        collect(&root, &root, &mut files);
+        collect(&root, &root, &mut files)?;
     }
     files.sort();
-    let entries = files
-        .into_iter()
-        .map(|(name, path)| {
-            format!(
-                "({name:?}, include_bytes!({:?}) as &'static [u8]),\n",
-                path.to_str().unwrap()
-            )
-        })
-        .collect::<String>();
-    let output = format!("pub(super) static EMBEDDED: &[(&str, &[u8])] = &[\n{entries}];\n");
-    fs::write(
-        Path::new(&env::var("OUT_DIR").unwrap()).join("webui.rs"),
-        output,
-    )
-    .unwrap();
+    let mut output = String::from("pub(super) static EMBEDDED: &[(&str, &[u8])] = &[\n");
+    for (name, path) in files {
+        let source = path.to_str().ok_or("asset source path is not UTF-8")?;
+        writeln!(
+            output,
+            "({name:?}, include_bytes!({source:?}) as &'static [u8]),"
+        )?;
+    }
+    output.push_str("];\n");
+    fs::write(PathBuf::from(env::var("OUT_DIR")?).join("webui.rs"), output)?;
+    Ok(())
 }
 
-fn collect(root: &Path, directory: &Path, files: &mut Vec<(String, PathBuf)>) {
-    for entry in fs::read_dir(directory).expect("read webui bundle") {
-        let entry = entry.unwrap();
-        let kind = entry.file_type().unwrap();
+fn collect(
+    root: &Path,
+    directory: &Path,
+    files: &mut Vec<(String, PathBuf)>,
+) -> Result<(), Box<dyn Error>> {
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let path = entry.path();
         if kind.is_dir() {
-            collect(root, &entry.path(), files);
+            collect(root, &path, files)?;
         } else if kind.is_file() {
-            let path = entry.path();
             let name = path
-                .strip_prefix(root)
-                .unwrap()
+                .strip_prefix(root)?
                 .to_str()
-                .unwrap()
-                .to_string();
+                .ok_or("asset name is not UTF-8")?;
             println!("cargo:rerun-if-changed={}", path.display());
-            files.push((name, fs::canonicalize(path).unwrap()));
+            files.push((name.to_owned(), fs::canonicalize(path)?));
         } else {
-            panic!("webui bundles must contain regular files and directories");
+            return Err("webui bundles must contain regular files and directories".into());
         }
     }
+    Ok(())
 }

@@ -53,7 +53,7 @@ async fn validate(
     for id in input.policy.provider_references() {
         let row = crate::credential_provider(db, owner, id).await?;
         let source: firemage_wire::ProviderSource = serde_json::from_str(&row.spec)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             source.is_aws_provider(),
             "egress signing requires an AWS credential provider"
         );

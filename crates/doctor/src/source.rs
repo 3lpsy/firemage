@@ -186,7 +186,7 @@ fn config_file(path: &Path) -> Check {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    if let Err(error) = firemage_runtime::ensure_trusted_path(parent) {
+    if let Err(error) = firemage_runtime_host_checks::ensure_trusted_path(parent) {
         problems.push(error.to_string());
     }
     if problems.is_empty() {

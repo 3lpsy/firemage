@@ -1,15 +1,14 @@
 use firemage_guest_protocol::{ClientMessage, SESSION_VERSION, ServerMessage, VERSION};
 use firemage_wire::{ShellAttachRequest, ShellLaunch};
 
-pub(super) const OLD_GUEST: &str =
-    "this VM runs an older guest helper; restart the VM to use guest users or named sessions";
+pub(super) const OLD_GUEST: &str = "this VM runs an older guest helper; restart the VM to use guest users, named sessions or session working directories";
 
 /// The first guest frame for a resolved launch. `Open` v1 is kept for anything it can express,
 /// so running VMs with an older helper keep working; `Attach` v2 carries what v1 cannot (a user,
 /// a named session or `main`). For `main` the guest ignores `command`, a valid placeholder.
 pub(super) fn opening(request: &ShellAttachRequest, launch: ShellLaunch) -> ClientMessage {
     let (rows, cols) = request.size();
-    if !launch.needs_attach() {
+    if !launch.is_attach_needed() {
         return ClientMessage::Open {
             version: VERSION,
             command: launch.command,
@@ -22,14 +21,17 @@ pub(super) fn opening(request: &ShellAttachRequest, launch: ShellLaunch) -> Clie
         session: launch.target.session().map(str::to_owned),
         command: launch.command,
         user: launch.user,
+        cwd: launch.cwd,
         rows,
         cols,
     }
 }
 
-/// Whether an old helper's error means it predates `Attach` or named sessions.
+/// Whether an old helper's error means it predates `Attach`, named sessions or `cwd`.
 pub(super) fn is_old_guest(message: &str) -> bool {
-    message.contains("unknown variant") || message.contains("need a newer guest helper")
+    message.contains("unknown variant")
+        || message.contains("unknown field `cwd`")
+        || message.contains("need a newer guest helper")
 }
 
 /// Enforces one readiness reply matching the opening frame before any other frame, and ends

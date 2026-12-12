@@ -34,10 +34,13 @@ impl Coordinator {
             if let Some(context) = &self.operation {
                 context.checkpoint()?;
             }
-            let plan = &self.progress.active.as_ref().unwrap().plan;
-            let operation = &plan.operations[index];
+            let plan = &self.progress.active()?.plan;
+            let operation = plan
+                .operations
+                .get(index)
+                .ok_or_else(|| io::Error::other("invalid mount capture index"))?;
             let Some(desired) = &operation.desired else {
-                unreachable!()
+                return Err(io::Error::other("mount capture requires a desired entry"));
             };
             let EntryKind::File { digest, size } = desired.kind else {
                 continue;
@@ -45,13 +48,20 @@ impl Coordinator {
             if state.ready.contains(&digest) {
                 continue;
             }
-            let side = schedule.suppliers[index].unwrap();
+            let side = schedule
+                .suppliers
+                .get(index)
+                .copied()
+                .flatten()
+                .ok_or_else(|| io::Error::other("missing mount capture supplier"))?;
             let path = operation.path.clone();
             let expected = match side {
                 Side::Source => &plan.source,
                 Side::Guest => &plan.guest,
-            }[&path]
-                .clone();
+            }
+            .get(&path)
+            .ok_or_else(|| io::Error::other("missing mount capture entry"))?
+            .clone();
             let result = if self.has_content(digest)? {
                 self.verify_content(digest, size)
             } else {
@@ -80,7 +90,7 @@ impl Coordinator {
                 context.set_staging_ready(state.bytes);
             }
             if !changed
-                && index + 1 < self.progress.active.as_ref().unwrap().plan.operations.len()
+                && index + 1 < self.progress.active()?.plan.operations.len()
                 && state.started.elapsed() >= std::time::Duration::from_millis(50)
                 && self
                     .operation
@@ -91,7 +101,7 @@ impl Coordinator {
             }
         }
         if changed {
-            let plan = &self.progress.active.as_ref().unwrap().plan;
+            let plan = &self.progress.active()?.plan;
             self.deferred
                 .expand(&plan.source, &plan.guest, self.limits.max_entries)?;
             return Err(crate::changed(

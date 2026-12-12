@@ -32,16 +32,19 @@ pub fn destination_label(value: &Value) -> String {
 }
 
 pub(super) fn serialize(value: &Value) -> Result<Value, String> {
-    let mut tunnel = value.clone();
+    let mut tunnel = value
+        .as_object()
+        .cloned()
+        .ok_or("Tunnel must be an object")?;
     if string(value, "name").trim().is_empty() {
         return Err("Every TCP tunnel needs a name.".into());
     }
-    tunnel["name"] = json!(string(value, "name").trim());
+    tunnel.insert("name".into(), json!(string(value, "name").trim()));
     let listen_port = port(&string(value, "listen_port"), "Guest-facing TCP port")?;
     if listen_port < 1024 {
         return Err("Guest-facing TCP ports must be between 1024 and 65535.".into());
     }
-    tunnel["listen_port"] = json!(listen_port);
+    tunnel.insert("listen_port".into(), json!(listen_port));
     if is_unix(value) {
         let name = string(value, "target_unix");
         if name.is_empty()
@@ -59,17 +62,23 @@ pub(super) fn serialize(value: &Value) -> Result<Value, String> {
             "upstream",
             "connection",
         ] {
-            tunnel.as_object_mut().unwrap().remove(key);
+            tunnel.remove(key);
         }
     } else {
         if string(value, "target_host").trim().is_empty() {
             return Err("Every TCP destination needs a host.".into());
         }
-        tunnel["target_host"] = json!(string(value, "target_host").trim());
-        tunnel["target_port"] = json!(port(&string(value, "target_port"), "Destination TCP port")?);
-        tunnel["allowed_ips"] = list(value, "allowed_ips");
-        tunnel.as_object_mut().unwrap().remove("target_unix");
+        tunnel.insert(
+            "target_host".into(),
+            json!(string(value, "target_host").trim()),
+        );
+        tunnel.insert(
+            "target_port".into(),
+            json!(port(&string(value, "target_port"), "Destination TCP port")?),
+        );
+        tunnel.insert("allowed_ips".into(), list(value, "allowed_ips"));
+        tunnel.remove("target_unix");
     }
-    tunnel.as_object_mut().unwrap().remove("_destination");
-    Ok(tunnel)
+    tunnel.remove("_destination");
+    Ok(Value::Object(tunnel))
 }

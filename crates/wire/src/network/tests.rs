@@ -26,6 +26,7 @@ fn api_network_serializes_family_gateways_at_the_root() {
     definition.validate().unwrap();
     let row = Network {
         id: "1f7caa32-fbb4-4c20-842c-b2205d3014d6".into(),
+        vm_count: None,
         spec: definition,
     };
     let value = serde_json::to_value(&row).unwrap();

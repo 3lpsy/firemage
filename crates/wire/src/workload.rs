@@ -53,7 +53,7 @@ impl Workload {
         if let Some(command) = &self.command {
             ensure_command(command)?;
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.tty || self.tty_serial,
             "workload.tty_serial applies only with workload.tty"
         );
@@ -78,11 +78,11 @@ impl Workload {
         if !spec.workload.as_ref().is_some_and(|workload| workload.tty) {
             return Ok(());
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             spec.web_terminal.is_some(),
             "workload.tty needs web_terminal: attaching to the main process is terminal access"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !spec.terminal,
             "terminal input has no reader when workload.tty is set; use vm attach"
         );
@@ -105,7 +105,7 @@ fn is_enabled(value: &bool) -> bool {
 
 /// Literal argv for the guest main program: bounded, NUL-free, nonempty program.
 pub fn ensure_command(command: &[String]) -> anyhow::Result<()> {
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         !command.is_empty()
             && command.len() <= 256
             && !command[0].is_empty()

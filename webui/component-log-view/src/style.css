@@ -1,0 +1,10 @@
+.log-term{display:flex;flex-direction:column;min-width:0;background:#000;border:1px solid var(--line);border-radius:6px}
+.log-term-body{height:min(620px,calc(100vh - 340px));min-height:240px;overflow:auto;padding:8px 0;font:12px/20px "Firemage Mono",monospace}
+.log-term-body>.console{margin:0;padding:0 12px;border:0;border-radius:0;background:none;max-height:none;overflow:visible;color:var(--text);font:inherit}
+.log-term-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:6px 12px;font-size:11px;line-height:18px;color:var(--muted)}
+.log-follow{display:inline-flex;align-items:center;gap:6px}
+.log-follow i{width:6px;height:6px;border-radius:50%;background:currentColor}
+.log-follow.on{color:var(--green)}.log-follow.off{color:var(--yellow)}
+.log-follow .link{font-size:11px}
+.log-follow-sep{color:var(--faint)}
+@media(max-width:640px){.log-term-body{height:60vh}}

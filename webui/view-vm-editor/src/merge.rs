@@ -1,14 +1,11 @@
-use serde_json::{Value, json};
+use serde_json::{Map, Value};
 
 /// Replace guided fields while retaining settings edited elsewhere.
 pub fn merge_guided(base: &Value, generated: Value) -> Value {
-    let mut result = if base.is_object() {
-        base.clone()
-    } else {
-        json!({})
-    };
+    let mut result = base.as_object().cloned().unwrap_or_default();
     for key in [
         "name",
+        "description",
         "vcpus",
         "memory_mib",
         "boot_args",
@@ -37,15 +34,16 @@ pub fn merge_guided(base: &Value, generated: Value) -> Value {
             if matches!(key, "kernel" | "rootfs") && generated.get("socket").is_some() {
                 continue;
             }
-            result.as_object_mut().unwrap().remove(key);
+            result.remove(key);
             continue;
         };
         // Field-wise merges keep settings the guided form does not show, such as session limits.
         if matches!(key, "rootfs" | "security" | "web_terminal")
-            && result[key].is_object()
-            && (key != "rootfs" || result[key]["kind"] == next["kind"])
+            && (key != "rootfs"
+                || result.get(key).and_then(|value| value.get("kind")) == next.get("kind"))
+            && let Some(previous) = result.get_mut(key).and_then(Value::as_object_mut)
+            && let Some(fields) = next.as_object()
         {
-            let previous = result[key].as_object_mut().unwrap();
             // The form owns these, so leaving them empty removes them.
             let owned: &[&str] = match key {
                 "rootfs" => &["registry"],
@@ -55,19 +53,18 @@ pub fn merge_guided(base: &Value, generated: Value) -> Value {
             for field in owned {
                 previous.remove(*field);
             }
-            for (field, value) in next.as_object().unwrap() {
+            for (field, value) in fields {
                 previous.insert(field.clone(), value.clone());
             }
         } else {
-            result[key] = next.clone();
+            result.insert(key.into(), next.clone());
         }
     }
-    result
+    Value::Object(result)
 }
 
 // Replaces or clears only `command`, and drops a workload left empty.
-fn merge_workload(result: &mut Value, next: Option<&Value>) {
-    let fields = result.as_object_mut().unwrap();
+fn merge_workload(fields: &mut Map<String, Value>, next: Option<&Value>) {
     let mut workload = match fields.remove("workload") {
         Some(Value::Object(previous)) => previous,
         _ => serde_json::Map::new(),

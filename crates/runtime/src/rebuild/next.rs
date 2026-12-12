@@ -15,6 +15,8 @@ pub(super) struct NextRecord {
     pub rootfs: serde_json::Value,
     /// `oci-init-version` content of the rebuilt disk; `None` removes the file.
     pub init: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_stamp: Option<String>,
 }
 
 impl NextRecord {
@@ -23,10 +25,21 @@ impl NextRecord {
             rootfs: serde_json::to_value(&spec.rootfs)?,
             init: matches!(spec.rootfs, Some(Asset::Oci { .. }))
                 .then(|| firemage_assets::OCI_INIT_VERSION.into()),
+            base_stamp: spec
+                .kind()
+                .is_job()
+                .then(|| crate::runs::base_stamp(spec))
+                .transpose()?,
         })
     }
     fn is_for(&self, spec: &VmSpec) -> bool {
         serde_json::to_value(&spec.rootfs).is_ok_and(|rootfs| rootfs == self.rootfs)
+            && if spec.kind().is_job() {
+                crate::runs::base_stamp(spec)
+                    .is_ok_and(|stamp| self.base_stamp.as_deref() == Some(stamp.as_str()))
+            } else {
+                self.base_stamp.is_none()
+            }
     }
 }
 
@@ -76,8 +89,11 @@ impl Runtime {
         }
         let mut entries = tokio::fs::read_dir(&directory).await?;
         while let Some(entry) = entries.next_entry().await? {
-            if entry.path().extension().is_some_and(|ext| ext == "partial") {
-                remove(&entry.path()).await?;
+            if entry.path().extension().is_some_and(|ext| ext == "partial")
+                && remove(&entry.path()).await?
+            {
+                let file = entry.file_name();
+                tracing::info!(vm = %row.id, log_source = "disk", file = %file.to_string_lossy(), "removed an interrupted disk download");
             }
         }
         if let Some(record) = self
@@ -86,30 +102,46 @@ impl Runtime {
         {
             let _resize = firemage_assets::lock_ext4_resize(&directory.join("rootfs.ext4"))?;
             self.invalidate_raw_snapshots(&row.id)?;
+            if let Some(stamp) = record.base_stamp {
+                // Base drives may belong to an older Job definition; finished runs keep their clones.
+                self.remove_base_drives(&row.id).await?;
+                firemage_config::write_private(&directory.join("base-stamp"), stamp.as_bytes())?;
+            }
             // The version goes first: until the rename, the record survives a crash to redo both.
             let version = directory.join("oci-init-version");
             match record.init {
                 Some(init) => tokio::fs::write(&version, init).await?,
-                None => remove(&version).await?,
+                None => {
+                    remove(&version).await?;
+                }
             }
             tokio::fs::rename(directory.join(NEXT_DISK), directory.join("rootfs.ext4")).await?;
+            tracing::info!(vm = %row.id, log_source = "disk", "rebuilt root disk swapped in");
             // A jail link to the replaced disk would keep its blocks allocated.
             remove(&self.jail_root(row).join("resources/rootfs.ext4")).await?;
         }
-        remove(&directory.join(NEXT_DISK)).await?;
-        remove(&directory.join(NEXT_RECORD)).await
+        if remove(&directory.join(NEXT_DISK)).await? {
+            tracing::info!(vm = %row.id, log_source = "disk", "discarded a rebuilt root disk made for another image");
+        }
+        remove(&directory.join(NEXT_RECORD)).await?;
+        Ok(())
     }
 
     pub(super) async fn discard_rebuild(&self, id: &str) -> anyhow::Result<()> {
         let directory = self.directory(id);
-        remove(&directory.join(NEXT_DISK)).await?;
-        remove(&directory.join(NEXT_RECORD)).await
+        if remove(&directory.join(NEXT_DISK)).await? {
+            tracing::info!(vm = id, log_source = "disk", "rebuilt root disk discarded");
+        }
+        remove(&directory.join(NEXT_RECORD)).await?;
+        Ok(())
     }
 }
 
-async fn remove(path: &Path) -> anyhow::Result<()> {
+// Whether `path` existed; a missing file is not an error.
+async fn remove(path: &Path) -> anyhow::Result<bool> {
     match tokio::fs::remove_file(path).await {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
-        _ => Ok(()),
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
     }
 }

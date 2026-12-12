@@ -199,5 +199,4 @@ fn unix_seconds() -> Option<u64> {
 }
 
 #[cfg(test)]
-#[path = "identity/tests.rs"]
 mod tests;

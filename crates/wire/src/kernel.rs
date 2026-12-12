@@ -28,7 +28,7 @@ pub struct KernelAlias {
     pub alias: Option<String>,
 }
 pub fn ensure_kernel_name(name: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         !name.is_empty()
             && name.len() <= 128
             && name.as_bytes()[0].is_ascii_alphanumeric()
@@ -44,8 +44,8 @@ impl KernelAlias {
         let alias = self
             .alias
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("kernel alias is required"))?;
-        anyhow::ensure!(
+            .ok_or_else(|| firemage_errors::invalid!("kernel alias is required"))?;
+        firemage_errors::ensure_valid!(
             !alias.trim().is_empty()
                 && alias.len() <= 128
                 && alias.trim() == alias
@@ -59,7 +59,7 @@ impl KernelAlias {
 impl KernelImport {
     pub fn validate(&self) -> anyhow::Result<()> {
         ensure_kernel_name(&self.name)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !self.reimport || self.connection.is_some(),
             "kernel reimport requires an explicit connection owned by its actor"
         );

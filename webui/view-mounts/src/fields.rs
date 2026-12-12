@@ -1,149 +1,83 @@
-use crate::MountForm;
+use crate::model::{LIMIT_FIELDS, MountForm};
 use dioxus::prelude::*;
-use firemage_mount_types::{ConflictPolicy, Direction, MountSource, MountStartup};
-use firemage_webui_component_controls::{Icon, Notice};
-use firemage_webui_provider_api::get;
-use firemage_wire::CatalogMount;
+use firemage_webui_component_layout::SectionSpec;
+
+pub const SOURCE: SectionSpec = SectionSpec::open("mount-section-source", "Source");
+pub const SYNCHRONIZATION: SectionSpec =
+    SectionSpec::open("mount-section-synchronization", "Synchronization");
+pub const PERMISSIONS: SectionSpec =
+    SectionSpec::open("mount-section-permissions", "Host permissions");
+pub const LIMITS: SectionSpec = SectionSpec::closed("mount-section-limits", "Resource limits");
+pub const SECTIONS: &[SectionSpec] = &[SOURCE, SYNCHRONIZATION, PERMISSIONS, LIMITS];
 
 #[component]
-pub fn MountFields(
-    mut value: Signal<Vec<MountForm>>,
-    mut managed_init: Signal<bool>,
-    #[props(default)] custom_image: bool,
-    #[props(default)] init_disabled: bool,
-    #[props(default)] data_disabled: bool,
-    #[props(default)] read_only_locked: bool,
+pub fn Input(
+    label: String,
+    value: String,
+    onchange: EventHandler<String>,
+    #[props(default)] disabled: bool,
 ) -> Element {
-    let mut catalog = use_resource(|| async {
-        serde_json::from_value::<Vec<CatalogMount>>(get("/v1/mounts").await?)
-            .map_err(|error| error.to_string())
-    });
-    let rows = catalog
-        .read()
-        .as_ref()
-        .and_then(|result| result.as_ref().ok())
-        .cloned()
-        .unwrap_or_default();
+    let id = format!("mount-{}", label.to_ascii_lowercase().replace(' ', "-"));
+    rsx! { label { class: "field", r#for: id.clone(), span { "{label}" } input { id, value, disabled, oninput: move |event| onchange.call(event.value()) } } }
+}
+
+#[component]
+pub fn Synchronization(mut form: Signal<MountForm>) -> Element {
+    let mut exclude = use_signal(|| false);
     rsx! {
-        section { class: "vm-attachments",
-            div { class: "heading compact", h3 { "Synchronized mounts" }
-                button { r#type: "button", class: "icon-button", "aria-label": "Refresh mounts", title: "Refresh mounts", onclick: move |_| catalog.restart(), Icon { name: "refresh", size: 16 } }
+        label { class: "field", r#for: "mount-conflict", span { "Conflict winner" }
+            select { id: "mount-conflict", value: form().conflict, onchange: move |e| form.write().conflict = e.value(),
+                option { value: "host-wins", selected: form().conflict == "host-wins", "Host" } option { value: "vm-wins", selected: form().conflict == "vm-wins", "VM" }
             }
-            p { class: "small muted", "Files sync in the background unless you choose to wait before boot. Other VMs may share these mounts." }
-            match catalog.read().as_ref() {
-                Some(Err(error)) => rsx! { Notice { message: error.clone() } },
-                None => rsx! { p { "Loading mounts…" } },
-                _ => rsx! {},
+        }
+        p { class: "small muted", "The winner applies when both sides changed the same path. Unrelated changes sync in both directions." }
+        div { class: "tabs", role: "tablist", "aria-label": "Path filters",
+            for (is_exclude, label, id) in [(false, "Include", "mount-include-tab"), (true, "Exclude", "mount-exclude-tab")] {
+                button { id, r#type: "button", role: "tab", class: if exclude() == is_exclude { "active" } else { "" },
+                    "aria-selected": exclude() == is_exclude, "aria-controls": "mount-filter-panel",
+                    onclick: move |_| exclude.set(is_exclude), "{label}" }
             }
-            for index in 0..value.read().len() {
-                div { class: "attachment-row",
-                    div { class: "attachment-fields",
-                        div { class: "field", label { r#for: "mount-choice-{index}", "Mount" }
-                            firemage_webui_component_controls::ResourceSelect {
-                                id: "mount-choice-{index}", disabled: data_disabled || (read_only_locked && value.read()[index].read_only && value.read()[index].direction == Direction::HostToVm), value: value.read()[index].mount_id.clone(),
-                                placeholder: "Choose a mount", required: true,
-                                options: rows.iter().map(|row| (row.id.clone(), format!("{} · {}", row.definition.name, source_kind(&row.definition.source)))).collect(),
-                                onchange: move |id| value.write()[index].mount_id = id,
-                            }
-                        }
-                        if let Some(row)=rows.iter().find(|row|row.id==value.read()[index].mount_id) {
-                            if let MountSource::S3 { connection,.. }=&row.definition.source {
-                                firemage_webui_component_controls::ConnectionDetails {value:connection.clone()}
-                                p {class:"small muted", a {href:format!("#mounts/{}",row.id),"Edit catalog source connection"}}
-                            }
-                        }
-                        label { class: "field", r#for: "mount-path-{index}", span { "Guest directory" }
-                            input { id: "mount-path-{index}", disabled: data_disabled || (read_only_locked && value.read()[index].read_only && value.read()[index].direction == Direction::HostToVm), required: true, placeholder: "/workspace", value: "{value.read()[index].guest_path}", oninput: move |event|value.write()[index].guest_path = event.value() }
-                        }
-                        div { class: "field",
-                            div { class: "destination-field-label",
-                                label { r#for: "mount-direction-{index}", "Direction" }
-                                button { r#type: "button", disabled: data_disabled || (read_only_locked && value.read()[index].read_only && value.read()[index].direction == Direction::HostToVm), class: "icon-button danger subtle", "aria-label": "Detach mount {index + 1}", title: "Detach mount", onclick: move |_|{value.write().remove(index);}, Icon { name: "close" } }
-                            }
-                            select { id: "mount-direction-{index}", disabled: data_disabled || (read_only_locked && value.read()[index].read_only && value.read()[index].direction == Direction::HostToVm), value: direction_value(value.read()[index].direction), onchange: move |event| {
-                                let direction = match event.value().as_str() { "host-to-vm" => Direction::HostToVm, "vm-to-host"=>Direction::VmToHost, _=>Direction::Bidirectional };
-                                let mut rows = value.write();
-                                rows[index].direction = direction;
-                                if direction == Direction::Bidirectional { rows[index].read_only = false; }
-                            },
-                                option { value: "bidirectional", selected: value.read()[index].direction == Direction::Bidirectional, "Bidirectional" } option { value: "host-to-vm", disabled: read_only_locked && value.read()[index].read_only, selected: value.read()[index].direction == Direction::HostToVm, "Host to VM" } option { value: "vm-to-host", selected: value.read()[index].direction == Direction::VmToHost, "VM to host" }
-                            }
-                        }
-                    }
-                    if value.read()[index].direction != Direction::Bidirectional {
-                        label { class: "check",
-                            input { id: "mount-read-only-{index}", r#type: "checkbox", disabled: data_disabled || read_only_locked,
-                                checked: value.read()[index].read_only,
-                                onchange: move |event| value.write()[index].read_only = event.checked()
-                            }
-                            "Read-only destination"
-                        }
-                        p { class: "small muted",
-                            if value.read()[index].direction == Direction::HostToVm {
-                                "Read-only denies guest writes. Stop the VM before changing read-only guest mounts."
-                            } else {
-                                "Guest changes overwrite host edits. Host permissions stay writable; host edits never sync into the guest."
-                            }
-                        }
-                    }
-                    label { class: "check",
-                        input { id: "mount-startup-{index}", r#type: "checkbox", checked: value.read()[index].startup == MountStartup::Blocking,
-                            onchange: move |event| value.write()[index].startup = if event.checked() { MountStartup::Blocking } else { MountStartup::Background }
-                        }
-                        "Wait for initial sync before userdata and workload start"
-                    }
-                    p { class: "small muted", "Startup choice applies on the next boot. Background directories can contain partial or retained files." }
-                    details { open: true, summary { "Guest permissions" }
-                        div { class: "file-ownership-fields",
-                            label { class: "field", r#for: "mount-uid-{index}", span { "User ID" } input { id: "mount-uid-{index}", disabled: data_disabled, r#type: "number", min: "0", placeholder: "Default", value: "{value.read()[index].uid}", oninput: move |event|value.write()[index].uid = event.value() } }
-                            label { class: "field", r#for: "mount-gid-{index}", span { "Group ID" } input { id: "mount-gid-{index}", disabled: data_disabled, r#type: "number", min: "0", placeholder: "Default", value: "{value.read()[index].gid}", oninput: move |event|value.write()[index].gid = event.value() } }
-                            label { class: "field", r#for: "mount-file-mode-{index}", span { "File mode (octal)" } input { id: "mount-file-mode-{index}", disabled: data_disabled, value: "{value.read()[index].file_mode}", oninput: move |event|value.write()[index].file_mode = event.value() } }
-                            label { class: "field", r#for: "mount-directory-mode-{index}", span { "Directory mode (octal)" } input { id: "mount-directory-mode-{index}", disabled: data_disabled, value: "{value.read()[index].directory_mode}", oninput: move |event|value.write()[index].directory_mode = event.value() } }
-                        }
-                        label { class: "field", r#for: "mount-xattrs-{index}", span { "Extended attributes (one user.* name per line)" }
-                            textarea { id: "mount-xattrs-{index}", disabled: data_disabled, rows: 3, value: "{value.read()[index].xattrs}", oninput: move |event|value.write()[index].xattrs = event.value() }
-                        }
-                    }
-                    if let Some(row) = rows.iter().find(|row|row.id == value.read()[index].mount_id) {
-                        dl { class: "key-values", dt { "Conflict winner" } dd { if row.definition.conflict_policy == ConflictPolicy::HostWins { "Host" } else { "VM" } }
-                            dt { "Source" } dd { class: "mono small", "{source_label(&row.definition.source)}" }
-                            dt { "Shared with" } dd { "{row.attachments.len()} VM attachments" }
-                        }
-                    }
+        }
+        div { id: "mount-filter-panel", role: "tabpanel", "aria-labelledby": if exclude() { "mount-exclude-tab" } else { "mount-include-tab" },
+            if exclude() {
+                label { class: "field", r#for: "mount-ignore", span { "Exclude patterns, one per line" }
+                    textarea { id: "mount-ignore", rows: "5", value: form().ignores, oninput: move |e| form.write().ignores = e.value() }
+                }
+            } else {
+                label { class: "field", r#for: "mount-include", span { "Include patterns, one per line" }
+                    textarea { id: "mount-include", rows: "5", value: form().includes, oninput: move |e| form.write().includes = e.value() }
                 }
             }
-            if value.read().is_empty() { p { class: "small muted", "No mounts attached." } }
-            button { r#type: "button", disabled: data_disabled || value.read().len() >= 32, onclick: move |_|value.write().push(MountForm::default()), "+ Attach mount" }
-            p { class: "small muted", "Conflict policy and host permissions belong to the shared mount. Detaching leaves files on both sides." }
-            if custom_image && !value.read().is_empty() {
-                label { class: "check", input { r#type: "checkbox", checked: managed_init(), disabled: init_disabled, onchange: move |event| managed_init.set(event.checked()) } "This image implements the managed mount startup contract." }
-                p { class: "small muted", "Custom images must wait for mount readiness and support workload freezing. Configure the guest init before starting this VM." }
-            }
+        }
+        p { class: "small muted", "Only included paths sync. Exclude rules run in order; the last match wins. Use !path to restore a path, including inside an excluded directory. ** includes everything; an empty Include list syncs nothing." }
+        p { class: "small muted", "Both lists can change while VMs run. Resume or stop paused VMs first. Existing excluded files are kept." }
+
+    }
+}
+
+#[component]
+pub fn Permissions(mut form: Signal<MountForm>) -> Element {
+    rsx! {
+        div { class: "form-grid",
+            Input { label: "UID", value: form().uid, onchange: move |v| form.write().uid = v }
+            Input { label: "GID", value: form().gid, onchange: move |v| form.write().gid = v }
+            Input { label: "File mode", value: form().file_mode, onchange: move |v| form.write().file_mode = v }
+            Input { label: "Directory mode", value: form().directory_mode, onchange: move |v| form.write().directory_mode = v }
+        }
+        p { class: "small muted", "Use an identity permitted by the host. Guest permissions are configured on each VM attachment." }
+        label { class: "field", r#for: "mount-xattrs", span { "Allowed user xattrs, one per line" }
+            textarea { id: "mount-xattrs", rows: "2", value: form().xattrs, oninput: move |e| form.write().xattrs = e.value() }
         }
     }
 }
-pub(crate) fn direction_value(direction: Direction) -> &'static str {
-    match direction {
-        Direction::Bidirectional => "bidirectional",
-        Direction::HostToVm => "host-to-vm",
-        Direction::VmToHost => "vm-to-host",
-    }
-}
-pub(crate) fn source_kind(source: &MountSource) -> &'static str {
-    match source {
-        MountSource::Local { .. } => "Server directory",
-        MountSource::Remote { .. } => "CLI directory",
-        MountSource::S3 {
-            backend: firemage_mount_types::S3Backend::Aws,
-            ..
-        } => "AWS S3",
-        MountSource::S3 { .. } => "Garage",
-    }
-}
-pub(crate) fn source_label(source: &MountSource) -> String {
-    match source {
-        MountSource::Local { path } => path.clone(),
-        MountSource::Remote { endpoint_id } => endpoint_id.clone(),
-        MountSource::S3 { bucket, prefix, .. } => format!("s3://{bucket}/{prefix}"),
+
+#[component]
+pub fn Limits(mut form: Signal<MountForm>) -> Element {
+    rsx! {
+        div { class: "form-grid",
+            for (index, label) in LIMIT_FIELDS.into_iter().enumerate() {
+                Input { key: "{index}", label, value: form().limits[index].clone(), onchange: move |v| form.write().limits[index] = v }
+            }
+        }
     }
 }

@@ -1,4 +1,5 @@
 use crate::Runtime;
+use anyhow::Context;
 use firemage_wire::VmSpec;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -65,7 +66,7 @@ impl Runtime {
         durable_remove(&self.directory(id).join("live-update.json"))
     }
     pub(crate) fn ensure_no_pending_update(&self, id: &str) -> anyhow::Result<()> {
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !self
                 .catalog_updates()?
                 .iter()
@@ -94,8 +95,7 @@ impl Runtime {
             .map(|binding| {
                 (
                     binding.mount_id.clone(),
-                    u64::from_le_bytes(uuid::Uuid::new_v4().as_bytes()[..8].try_into().unwrap())
-                        .max(1),
+                    uuid::Uuid::new_v4().as_u64_pair().0.max(1),
                 )
             })
             .collect();
@@ -167,7 +167,8 @@ pub(crate) fn durable_write(path: &Path, data: &[u8]) -> anyhow::Result<()> {
 }
 pub(crate) fn durable_remove(path: &Path) -> anyhow::Result<()> {
     match std::fs::remove_file(path) {
-        Ok(()) => std::fs::File::open(path.parent().unwrap())?.sync_all()?,
+        Ok(()) => std::fs::File::open(path.parent().context("journal has no parent directory")?)?
+            .sync_all()?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }

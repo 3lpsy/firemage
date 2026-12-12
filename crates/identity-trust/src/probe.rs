@@ -44,7 +44,7 @@ where
     static PROBES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
     let _permit = PROBES
         .try_acquire()
-        .map_err(|_| anyhow::anyhow!("SSH server checks are busy; retry shortly"))?;
+        .map_err(|_| firemage_errors::unavailable!("SSH server checks are busy; retry shortly"))?;
     let options = firemage_ssh_probe::Options {
         certificates: policy
             .as_ref()
@@ -63,6 +63,10 @@ where
     })
     .await?;
     let text = observation.public_key.to_openssh()?;
-    anyhow::ensure!(text.len() <= 16384, "SSH host key exceeds its size limit");
+    if text.len() > 16384 {
+        return Err(firemage_errors::upstream!(
+            "SSH host key exceeds its size limit"
+        ));
+    }
     Ok((text, observation.host_bound))
 }

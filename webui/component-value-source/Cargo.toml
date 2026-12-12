@@ -5,8 +5,11 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-dioxus.workspace = true
-serde_json.workspace = true
-firemage-webui-provider-api = { path = "../provider-api" }
-firemage-webui-provider-auth = { path = "../provider-auth" }
-firemage-webui-component-controls = { path = "../component-controls" }
+dioxus = { workspace = true }
+serde_json = { workspace = true }
+firemage-webui-provider-api = { workspace = true }
+firemage-webui-provider-auth = { workspace = true }
+firemage-webui-component-controls = { workspace = true }
+
+[lints]
+workspace = true

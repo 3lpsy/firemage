@@ -1,4 +1,3 @@
-use anyhow::ensure;
 use url::Url;
 
 #[derive(Clone, Default)]
@@ -49,7 +48,7 @@ impl RegistryOptions {
             None => client
                 .execute(request)
                 .await
-                .map_err(|_| anyhow::anyhow!("resource connection failed")),
+                .map_err(|_| firemage_errors::upstream!("resource connection failed")),
         }
     }
 
@@ -64,17 +63,17 @@ impl RegistryOptions {
         match &self.credentials {
             RegistryCredentials::Anonymous => {}
             RegistryCredentials::Basic { username, password } => {
-                ensure!(
+                firemage_errors::ensure_valid!(
                     !username.contains(':') && is_valid_secret(username, 256),
                     "invalid registry username"
                 );
-                ensure!(
+                firemage_errors::ensure_valid!(
                     is_valid_secret(password, 65536),
                     "invalid registry password"
                 );
             }
             RegistryCredentials::Bearer { token } => {
-                ensure!(
+                firemage_errors::ensure_valid!(
                     !token.is_empty()
                         && token.len() <= 16384
                         && token.bytes().all(|b| b.is_ascii_graphic()),
@@ -84,13 +83,13 @@ impl RegistryOptions {
         }
         if let Some(realm) = &self.token_realm {
             let url = https_url(realm)?;
-            ensure!(
+            firemage_errors::ensure_valid!(
                 url.query().is_none(),
                 "registry token realm must not contain a query"
             );
         }
         if let Some(pem) = &self.ca_pem {
-            ensure!(pem.len() <= 65536, "registry CA exceeds 64 KiB");
+            firemage_errors::ensure_valid!(pem.len() <= 65536, "registry CA exceeds 64 KiB");
         }
         Ok(())
     }
@@ -101,9 +100,9 @@ fn is_valid_secret(value: &str, max: usize) -> bool {
 }
 
 pub(crate) fn https_url(value: &str) -> anyhow::Result<Url> {
-    ensure!(value.len() <= 8192, "registry URL is too long");
-    let url = Url::parse(value).map_err(|_| anyhow::anyhow!("invalid registry URL"))?;
-    ensure!(
+    firemage_errors::ensure_valid!(value.len() <= 8192, "registry URL is too long");
+    let url = Url::parse(value).map_err(|_| firemage_errors::invalid!("invalid registry URL"))?;
+    firemage_errors::ensure_valid!(
         url.scheme() == "https"
             && url.host_str().is_some()
             && url.username().is_empty()

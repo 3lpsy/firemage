@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use std::path::{Path, PathBuf};
 
 pub fn is_kvm_available() -> bool {

@@ -18,7 +18,7 @@ impl HostBluetoothBackend {
         self.ensure_current(target)?;
         self.retire();
         if enabled {
-            let first = !self.leases.lock().unwrap().scans.contains_key(&target.id);
+            let first = !self.leases()?.scans.contains_key(&target.id);
             if first {
                 let mut activation = Activation::new(self);
                 let result = async {
@@ -37,7 +37,7 @@ impl HostBluetoothBackend {
                     activation.rejected(&error);
                     return Err(error);
                 }
-                self.leases.lock().unwrap().scans.insert(
+                self.leases()?.scans.insert(
                     target.id,
                     Scan {
                         target: target.clone(),
@@ -49,9 +49,7 @@ impl HostBluetoothBackend {
                 );
                 activation.commit();
             }
-            self.leases
-                .lock()
-                .unwrap()
+            self.leases()?
                 .scans
                 .get_mut(&target.id)
                 .ok_or_else(|| anyhow::anyhow!("Bluetooth discovery expired"))?
@@ -62,13 +60,13 @@ impl HostBluetoothBackend {
                 );
         } else {
             let last = {
-                let mut leases = self.leases.lock().unwrap();
+                let mut leases = self.leases()?;
                 leases.scans.get_mut(&target.id).is_some_and(|lease| {
                     lease.owners.remove(&authority).is_some() && lease.owners.is_empty()
                 })
             };
             if last {
-                self.leases.lock().unwrap().scans.remove(&target.id);
+                self.leases()?.scans.remove(&target.id);
                 let mut activation = Activation::new(self);
                 self.call(target, "StopDiscovery", &(), fence).await?;
                 activation.commit();
@@ -79,7 +77,13 @@ impl HostBluetoothBackend {
     pub async fn discover(&self, authority: Uuid, adapters: &[String]) -> Result<()> {
         let _operation = self.operations.lock().await;
         for path in adapters {
-            let target = BluetoothTarget::resolve(&self.inventory.read().unwrap(), path)?;
+            let target = BluetoothTarget::resolve(
+                &*self
+                    .inventory
+                    .read()
+                    .map_err(|_| anyhow::anyhow!("Bluetooth inventory unavailable"))?,
+                path,
+            )?;
             self.scan(authority, &target, true, None).await?;
         }
         Ok(())
@@ -88,7 +92,9 @@ impl HostBluetoothBackend {
         let _operation = self.operations.lock().await;
         self.retire();
         let expired = {
-            let mut leases = self.leases.lock().unwrap();
+            let Ok(mut leases) = self.leases.lock() else {
+                return;
+            };
             let now = tokio::time::Instant::now();
             let mut expired = Vec::new();
             leases.scans.retain(|_, lease| {

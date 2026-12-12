@@ -30,7 +30,7 @@ pub(crate) fn prepare(endpoint: &HostEndpoint) -> Result<Attempt> {
         None,
         endpoint.uid,
         &endpoint.reserved,
-        pins::pinned(&endpoint.path).as_ref(),
+        pins::pinned(&endpoint.path)?.as_ref(),
     )?;
     Ok(Attempt {
         peer,
@@ -39,11 +39,12 @@ pub(crate) fn prepare(endpoint: &HostEndpoint) -> Result<Attempt> {
 }
 
 impl Attempt {
-    pub(crate) fn succeeded(self, endpoint: &HostEndpoint) {
+    pub(crate) fn succeeded(self, endpoint: &HostEndpoint) -> Result<()> {
         pins::clear_failure(&endpoint.path);
         if let Some(inspection) = self.inspection {
-            pins::store(inspection, self.peer.uid);
+            pins::store(inspection, self.peer.uid)?;
         }
+        Ok(())
     }
 }
 
@@ -98,14 +99,17 @@ pub fn observe_endpoint(endpoint: &HostEndpoint) -> Observation {
             };
         }
     };
-    let decided = decide::decide(
-        &inspection.facts,
-        endpoint.peer_uid,
-        endpoint.uid,
-        &endpoint.reserved,
-        pins::pinned(&endpoint.path).as_ref(),
-    )
-    .and_then(|peer| decide::ensure_metadata(&inspection.facts, peer.uid).map(|()| peer));
+    let decided = pins::pinned(&endpoint.path)
+        .and_then(|pin| {
+            decide::decide(
+                &inspection.facts,
+                endpoint.peer_uid,
+                endpoint.uid,
+                &endpoint.reserved,
+                pin.as_ref(),
+            )
+        })
+        .and_then(|peer| decide::ensure_metadata(&inspection.facts, peer.uid).map(|()| peer));
     match decided {
         Ok(peer) => Observation {
             status: "present",
@@ -129,7 +133,7 @@ pub fn accepted_peer(endpoint: &HostEndpoint) -> Option<Peer> {
             source: PeerSource::Configured,
         });
     }
-    let pin = pins::pinned(&endpoint.path)?;
+    let pin = pins::pinned(&endpoint.path).ok()??;
     let facts = inspect::inspect(&endpoint.path).ok()?.facts;
     ((facts.device, facts.inode) == (pin.device, pin.inode)).then_some(Peer {
         uid: pin.uid,

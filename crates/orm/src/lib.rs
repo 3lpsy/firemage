@@ -66,3 +66,4 @@ pub mod asset_host_keys;
 pub mod credential_restrictions;
 pub mod oidc_replay;
 pub mod vm_run_sequence;
+pub mod vm_shell_sessions;

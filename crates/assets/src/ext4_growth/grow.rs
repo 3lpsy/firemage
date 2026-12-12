@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use super::inspect::{filesystem_bytes, lock_marker, marker_path, open_disk, target_bytes};
 use anyhow::Context;
 use std::{

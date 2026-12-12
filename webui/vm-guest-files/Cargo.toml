@@ -1,0 +1,15 @@
+[package]
+name = "firemage-webui-vm-guest-files"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dioxus = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+firemage-webui-provider-api = { workspace = true }
+firemage-webui-component-controls = { workspace = true }
+
+[lints]
+workspace = true

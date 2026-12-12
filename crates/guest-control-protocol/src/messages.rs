@@ -104,6 +104,35 @@ pub enum Command {
 }
 
 impl Command {
+    /// The wire name of the command, safe to log: it carries none of the payload.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Credentials { .. } => "credentials",
+            Self::Status => "status",
+            Self::ShutdownCapabilities => "shutdown_capabilities",
+            Self::Shutdown => "shutdown",
+            Self::MountCapabilities => "mount_capabilities",
+            Self::MountStatus => "mount_status",
+            Self::AdoptRun { .. } => "adopt_run",
+            Self::ReleaseBoot { .. } => "release_boot",
+            Self::SuspendRun { .. } => "suspend_run",
+            Self::ResumeRun { .. } => "resume_run",
+            Self::AbortSuspension { .. } => "abort_suspension",
+            Self::MountFailure { .. } => "mount_failure",
+            Self::RenewMount { .. } => "renew_mount",
+            Self::ReplaceMounts { .. } => "replace_mounts",
+            Self::Terminal { .. } => "terminal",
+            Self::Freeze => "freeze",
+            Self::Thaw => "thaw",
+            Self::Ready => "ready",
+            Self::UsbCapabilities => "usb_capabilities",
+            Self::UsbPrepare(_) => "usb_prepare",
+            Self::UsbDetach { .. } => "usb_detach",
+            Self::UsbStatus => "usb_status",
+            Self::HardwareEnvironment { .. } => "hardware_environment",
+        }
+    }
+
     pub fn is_mount_v2(&self) -> bool {
         matches!(
             self,

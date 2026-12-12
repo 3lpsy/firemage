@@ -50,7 +50,7 @@ pub(crate) async fn replace_rules_locked(
             tag.identity == update.network.identity(&update.attachment)?,
             "filter update changes owned guest identity"
         );
-        if crate::services::is_monitored(&update.id) {
+        if crate::services::is_monitored(&update.id)? {
             readings.push((
                 update.id.clone(),
                 crate::counters::raw_counters(&update.id).await?,
@@ -81,10 +81,10 @@ pub(crate) async fn replace_rules_locked(
     }
     mutation.nft(&rules).await?;
     for (id, reading) in readings {
-        crate::services::bank_counters(&id, reading);
+        crate::services::bank_counters(&id, reading)?;
     }
     for update in updates {
-        crate::services::remember(update);
+        crate::services::remember(update)?;
     }
     Ok(())
 }
@@ -165,7 +165,7 @@ pub async fn resume(
                 &tag,
                 &tap,
                 &network.policy.host_addresses(),
-                &crate::services::marks(&id),
+                &crate::services::marks(&id)?,
             )
             .await?;
             crate::routing::open_locked(&mutation, &tag, index).await

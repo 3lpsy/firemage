@@ -95,6 +95,12 @@ impl EgressManager {
                 entry.tasks.close();
                 previous.push(entry);
             }
+            tracing::info!(
+                vm = %update.id,
+                ports = ?update.policy.as_ref().map(EgressPolicy::ports).unwrap_or_default(),
+                egress = update.policy.is_some(),
+                "egress registration replaced"
+            );
             if update.policy.is_some() || !brokers.is_empty() {
                 let egress_enabled = update.policy.is_some();
                 let policy = update.policy.unwrap_or_default();

@@ -4,8 +4,7 @@ use firemage_wire::{NetworkEvent, NetworkEventFilter, NetworkEventKind, Verdict}
 use sea_orm::ActiveModelTrait;
 use serde_json::json;
 
-#[path = "tests/page_tests.rs"]
-mod page_tests;
+mod page;
 
 const OWNER: &str = "0e6f4b2a-3c1d-4e5f-8a9b-0c1d2e3f4a5b";
 const OTHER: &str = "1e6f4b2a-3c1d-4e5f-8a9b-0c1d2e3f4a5b";

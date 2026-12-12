@@ -14,29 +14,27 @@ pub struct BusFrame {
 }
 impl BusFrame {
     pub async fn read(stream: &mut (impl AsyncRead + Unpin)) -> Result<Self> {
-        let mut bytes = vec![0; 16];
-        stream.read_exact(&mut bytes[..1]).await?;
+        let mut header = [0u8; 16];
+        stream.read_exact(&mut header[..1]).await?;
         tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            stream.read_exact(&mut bytes[1..]),
+            stream.read_exact(&mut header[1..]),
         )
         .await??;
-        let endian = match bytes[0] {
+        let endian = match header[0] {
             b'l' => Endian::Little,
             b'B' => Endian::Big,
             _ => anyhow::bail!("invalid D-Bus byte order"),
         };
-        ensure!(bytes[3] == 1, "unsupported D-Bus version");
-        let word = |offset| {
-            let value = bytes[offset..offset + 4].try_into().unwrap();
-            if endian == Endian::Little {
-                u32::from_le_bytes(value)
-            } else {
-                u32::from_be_bytes(value)
-            }
+        ensure!(header[3] == 1, "unsupported D-Bus version");
+        let words = header.as_chunks::<4>().0;
+        let decode = if endian == Endian::Little {
+            u32::from_le_bytes
+        } else {
+            u32::from_be_bytes
         };
-        let body = usize::try_from(word(4))?;
-        let fields = usize::try_from(word(12))?;
+        let body = usize::try_from(decode(words[1]))?;
+        let fields = usize::try_from(decode(words[3]))?;
         ensure!(
             fields <= 16 * 1024 && body <= 1024 * 1024,
             "D-Bus message exceeds limits"
@@ -44,6 +42,7 @@ impl BusFrame {
         let body_offset = (16 + fields + 7) & !7;
         let total = body_offset + body;
         ensure!(total <= 1024 * 1024, "D-Bus message exceeds limit");
+        let mut bytes = Vec::from(header);
         bytes.resize(total, 0);
         tokio::time::timeout(
             std::time::Duration::from_secs(5),

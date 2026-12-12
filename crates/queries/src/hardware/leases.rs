@@ -49,7 +49,7 @@ pub async fn insert_usb_lease(
         .await?
         .ok_or(crate::NotFound("VM hardware"))?;
     let desired: HardwareGrants = serde_json::from_str(&binding.desired)?;
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         desired.grants.iter().any(|grant| grant.id == input.grant
             && grant.device == input.device
             && grant.access == HardwareAccess::RawUsb),
@@ -58,7 +58,7 @@ pub async fn insert_usb_lease(
     if let Some(run) = input.run {
         firemage_wire::ensure_asset_id(run)?;
         let current = crate::active_run(&transaction, input.owner, input.vm).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             current.is_some_and(|current| current.id == run),
             "USB VM run changed"
         );
@@ -122,7 +122,7 @@ pub async fn update_usb_lease(
         .filter(leases::Column::Stage.eq(expected_stage))
         .exec(db)
         .await?;
-    anyhow::ensure!(changed.rows_affected == 1, "USB lease generation changed");
+    firemage_errors::ensure_state!(changed.rows_affected == 1, "USB lease generation changed");
     Ok(())
 }
 
@@ -137,7 +137,7 @@ pub async fn delete_usb_lease(
         .filter(leases::Column::Stage.eq("revoked"))
         .exec(db)
         .await?;
-    anyhow::ensure!(changed.rows_affected == 1, "USB lease generation changed");
+    firemage_errors::ensure_state!(changed.rows_affected == 1, "USB lease generation changed");
     Ok(())
 }
 

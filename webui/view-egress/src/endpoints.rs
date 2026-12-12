@@ -32,5 +32,4 @@ pub(crate) fn Endpoints(values: Vec<String>) -> Element {
 }
 
 #[cfg(test)]
-#[path = "tests/endpoints_tests.rs"]
 mod tests;

@@ -1,4 +1,4 @@
-use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_wire::VmSpec;
 use std::path::Path;
 use tokio::io::AsyncReadExt;
@@ -25,8 +25,8 @@ pub(super) async fn copy_private(
         .open(source)
         .await?;
     let metadata = input.metadata().await?;
-    anyhow::ensure!(metadata.is_file(), "snapshot must be a regular file");
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(metadata.is_file(), "snapshot must be a regular file");
+    firemage_errors::ensure_valid!(
         metadata.len() <= limit,
         "snapshot file exceeds {limit} bytes"
     );
@@ -36,11 +36,14 @@ pub(super) async fn copy_private(
         .mode(0o600)
         .open(destination)
         .await
-        .context("snapshot destination must not exist")?;
+        .expected(
+            firemage_errors::Kind::Conflict,
+            "snapshot destination must not exist",
+        )?;
     let result = async {
         // The source may still grow after the size check.
         let copied = tokio::io::copy(&mut input.take(limit + 1), &mut output).await?;
-        anyhow::ensure!(copied <= limit, "snapshot file exceeds {limit} bytes");
+        firemage_errors::ensure_valid!(copied <= limit, "snapshot file exceeds {limit} bytes");
         output.sync_all().await?;
         anyhow::Ok(())
     }

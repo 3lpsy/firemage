@@ -7,5 +7,3 @@ mod tests;
 
 mod probe;
 pub use probe::{probe_host_capability, probe_host_key, probe_trusted_host};
-#[cfg(test)]
-mod probe_tests;

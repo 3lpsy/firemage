@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use anyhow::{Result, ensure};
 use firemage_hardware_worker::{RawUsbObserver, RawUsbWorkerConfig};
 use firemage_usbip_protocol::LayoutObservation;
@@ -62,10 +63,7 @@ pub(super) fn run(args: &[String]) -> Result<()> {
         args.len() == 7,
         "usage: firemage-test-usbip --synthetic KERNEL_FD GUEST_FD OBSERVER_FD UID GID"
     );
-    let descriptors = args[2..5]
-        .iter()
-        .map(|value| value.parse::<i32>())
-        .collect::<Result<Vec<_>, _>>()?;
+    let descriptors: [i32; 3] = [args[2].parse()?, args[3].parse()?, args[4].parse()?];
     ensure!(
         descriptors.iter().all(|value| *value >= 3)
             && descriptors[0] != descriptors[1]
@@ -73,12 +71,8 @@ pub(super) fn run(args: &[String]) -> Result<()> {
             && descriptors[1] != descriptors[2],
         "invalid synthetic descriptors"
     );
-    let mut descriptors = descriptors
-        .into_iter()
-        .map(|fd| unsafe { OwnedFd::from_raw_fd(fd) });
-    let kernel = descriptors.next().unwrap();
-    let guest = descriptors.next().unwrap();
-    let control = std::os::unix::net::UnixStream::from(descriptors.next().unwrap());
+    let [kernel, guest, control] = descriptors.map(|fd| unsafe { OwnedFd::from_raw_fd(fd) });
+    let control = std::os::unix::net::UnixStream::from(control);
     control.set_nonblocking(true)?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

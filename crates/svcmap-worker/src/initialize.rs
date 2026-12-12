@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{WorkerConfig, control::ParentMessage};
 use std::{
     io,

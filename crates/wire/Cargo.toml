@@ -1,24 +1,30 @@
 [package]
 name = "firemage-wire"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-firemage-request-signing = { path = "../request-signing", default-features = false }
-firemage-outbound-types = { path = "../outbound-types" }
-firemage-managed-identity-types = { path = "../managed-identity-types" }
-firemage-hardware-types = { path = "../hardware-types" }
-firemage-network-types = { path = "../network-types" }
-firemage-svcmap = { path = "../svcmap" }
-firemage-credentials-types = { path = "../credentials-types" }
-firemage-mount-types = { path = "../mount-types" }
-firemage-guest-protocol = { path = "../guest-protocol" }
-anyhow.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
-ipnet.workspace = true
-url.workspace = true
-firemage-egress-policy = { path = "../egress-policy" }
-firemage-redact = { path = "../redact" }
+firemage-errors = { workspace = true }
+firemage-wire-assets.workspace = true
+firemage-outbound-types = { workspace = true }
+firemage-managed-identity-types = { workspace = true }
+firemage-hardware-types = { workspace = true }
+firemage-wire-network.workspace = true
+firemage-network-types = { workspace = true }
+firemage-svcmap = { workspace = true }
+firemage-credentials-types = { workspace = true }
+firemage-mount-types = { workspace = true }
+firemage-guest-protocol = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+ipnet = { workspace = true }
+url = { workspace = true }
+firemage-egress-policy = { workspace = true }
+firemage-redact = { workspace = true }
+
+[lints]
+workspace = true

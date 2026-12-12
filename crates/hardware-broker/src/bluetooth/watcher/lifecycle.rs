@@ -72,7 +72,10 @@ impl BluetoothWatcher {
                 tokio::select! {_ = cancel.cancelled()=>return,_=tokio::time::sleep(Duration::from_secs(2))=>{}}
             }
         });
-        *watcher.task.lock().unwrap() = Some(task);
+        *watcher
+            .task
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Bluetooth watcher task unavailable"))? = Some(task);
         Ok(watcher)
     }
     #[cfg(test)]
@@ -88,11 +91,16 @@ impl BluetoothWatcher {
         }
     }
     pub fn is_busy(&self, identity: &firemage_hardware_types::HardwareIdentity) -> bool {
-        let Some(backend) = self.backend() else {
+        let Ok(backend) = self.backend.read() else {
+            return true;
+        };
+        let Some(backend) = backend.clone() else {
             return false;
         };
         let target = {
-            let inventory = self.inventory.read().unwrap();
+            let Ok(inventory) = self.inventory.read() else {
+                return true;
+            };
             inventory
                 .devices()
                 .into_iter()
@@ -106,26 +114,38 @@ impl BluetoothWatcher {
         })
     }
     pub fn backend(&self) -> Option<Arc<HostBluetoothBackend>> {
-        self.backend.read().unwrap().clone()
+        self.backend.read().ok()?.clone()
     }
     pub fn unavailable_reason(&self) -> Option<&'static str> {
-        self.backend()
-            .is_none()
-            .then(|| *self.unavailable.read().unwrap())
+        self.backend().is_none().then(|| {
+            self.unavailable
+                .read()
+                .map_or("Bluetooth watcher unavailable.", |reason| *reason)
+        })
     }
     pub fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.changed.subscribe()
     }
     pub fn observations(&self) -> Vec<BluetoothObservation> {
-        self.inventory.read().unwrap().devices()
+        self.inventory
+            .read()
+            .map(|inventory| inventory.devices())
+            .unwrap_or_default()
     }
     /// Adapters in use while BlueZ is reachable; raw USB conflict checks fail closed otherwise.
     pub fn adapter_addresses(&self) -> Result<Vec<String>> {
         ensure!(self.backend().is_some(), "Bluetooth backend unavailable");
-        Ok(self.inventory.read().unwrap().adapters())
+        Ok(self
+            .inventory
+            .read()
+            .map_err(|_| anyhow::anyhow!("Bluetooth inventory unavailable"))?
+            .adapters())
     }
     pub fn register(&self, authority: &Arc<BluetoothAuthority>) -> Result<()> {
-        let mut authorities = self.authorities.lock().unwrap();
+        let mut authorities = self
+            .authorities
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Bluetooth authority registry unavailable"))?;
         authorities.retain(|item| item.strong_count() > 0);
         authorities.push(Arc::downgrade(authority));
         authority.ensure_current()
@@ -136,7 +156,10 @@ impl BluetoothWatcher {
             .backend()
             .ok_or_else(|| anyhow::anyhow!("Bluetooth backend unavailable"))?;
         let adapters: Vec<_> = {
-            let inventory = self.inventory.read().unwrap();
+            let inventory = self
+                .inventory
+                .read()
+                .map_err(|_| anyhow::anyhow!("Bluetooth inventory unavailable"))?;
             let addresses = inventory.adapters();
             inventory
                 .objects
@@ -164,16 +187,44 @@ impl BluetoothWatcher {
     pub async fn shutdown(&self) {
         self.cancel.cancel();
         self.clear();
-        let task = self.task.lock().unwrap().take();
+        let task = self
+            .task
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         if let Some(task) = task {
             let _ = task.await;
         }
     }
+    fn active_authorities(
+        &self,
+    ) -> Option<std::sync::MutexGuard<'_, Vec<Weak<BluetoothAuthority>>>> {
+        match self.authorities.lock() {
+            Ok(authorities) => Some(authorities),
+            Err(error) => {
+                for authority in error
+                    .into_inner()
+                    .drain(..)
+                    .filter_map(|weak| weak.upgrade())
+                {
+                    authority.revoke();
+                }
+                None
+            }
+        }
+    }
     fn clear(&self) {
-        if let Some(backend) = self.backend.write().unwrap().take() {
+        if let Some(backend) = self
+            .backend
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
             backend.revoke();
         }
-        self.inventory.write().unwrap().clear();
+        if let Ok(mut inventory) = self.inventory.write() {
+            inventory.clear();
+        };
         self.notify();
     }
     pub(super) fn deliver_notification(
@@ -182,7 +233,9 @@ impl BluetoothWatcher {
         value: &[u8],
         eligible: impl Fn(Uuid) -> bool,
     ) {
-        let mut authorities = self.authorities.lock().unwrap();
+        let Some(mut authorities) = self.active_authorities() else {
+            return;
+        };
         authorities.retain(|weak| {
             if let Some(authority) = weak.upgrade() {
                 if eligible(authority.id) && authority.notification(target, value).is_err() {
@@ -198,7 +251,9 @@ impl BluetoothWatcher {
         self.notify_advertisement(None);
     }
     pub(super) fn notify_advertisement(&self, path: Option<&str>) {
-        let mut authorities = self.authorities.lock().unwrap();
+        let Some(mut authorities) = self.active_authorities() else {
+            return;
+        };
         authorities.retain(|weak| {
             if let Some(authority) = weak.upgrade() {
                 if authority.changed_advertisement(path).is_err() {

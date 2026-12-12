@@ -1,4 +1,4 @@
-pub(crate) fn matches(pattern: &[u8], value: &[u8]) -> bool {
+pub(crate) fn is_match(pattern: &[u8], value: &[u8]) -> bool {
     let (mut p, mut v, mut star, mut retry) = (0, 0, None, 0);
     while v < value.len() {
         if p < pattern.len() && (pattern[p] == b'?' || pattern[p] == value[v]) {

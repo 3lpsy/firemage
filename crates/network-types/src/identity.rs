@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use std::net::IpAddr;
 
 /// A host-validated guest/gateway pair; this capability cannot be deserialized.
@@ -9,15 +9,15 @@ pub struct GuestGateway {
 }
 impl GuestGateway {
     pub fn new(guest: IpAddr, gateway: IpAddr) -> Result<Self> {
-        ensure!(
+        firemage_errors::ensure_valid!(
             guest.is_ipv4() == gateway.is_ipv4(),
             "guest and gateway families differ"
         );
-        ensure!(
+        firemage_errors::ensure_valid!(
             guest == guest.to_canonical() && gateway == gateway.to_canonical(),
             "mapped addresses are not managed identities"
         );
-        ensure!(
+        firemage_errors::ensure_valid!(
             guest != gateway
                 && !guest.is_unspecified()
                 && !gateway.is_unspecified()
@@ -48,12 +48,12 @@ impl GuestGateway {
 pub struct NetworkIdentity(Vec<GuestGateway>);
 impl NetworkIdentity {
     pub fn new(mut pairs: Vec<GuestGateway>) -> Result<Self> {
-        ensure!(
+        firemage_errors::ensure_valid!(
             !pairs.is_empty() && pairs.len() <= 2,
             "network needs one or two address families"
         );
         pairs.sort_unstable();
-        ensure!(
+        firemage_errors::ensure_valid!(
             pairs.len() == 1 || pairs[0].is_ipv6() != pairs[1].is_ipv6(),
             "duplicate network family"
         );

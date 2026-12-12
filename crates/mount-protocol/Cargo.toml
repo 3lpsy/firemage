@@ -1,6 +1,7 @@
 [package]
 name = "firemage-mount-protocol"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
@@ -8,13 +9,16 @@ license.workspace = true
 benchmark-faults = ["firemage-mount-sync/benchmark-faults"]
 
 [dependencies]
-libc.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-firemage-mount-types = { path = "../mount-types" }
+libc = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+firemage-mount-types = { workspace = true }
 
-firemage-mount-sync = { path = "../mount-sync" }
+firemage-mount-sync = { workspace = true }
 
 [dev-dependencies]
-tempfile.workspace = true
-firemage-mount-fs = { path = "../mount-fs" }
+tempfile = { workspace = true }
+firemage-mount-fs = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,22 @@
+[package]
+name = "firemage-webui-component-mounts"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dioxus = { workspace = true }
+serde_json = { workspace = true }
+firemage-wire = { workspace = true }
+firemage-mount-types = { workspace = true }
+firemage-webui-provider-api = { workspace = true }
+firemage-webui-provider-auth = { workspace = true }
+firemage-webui-component-controls = { workspace = true }
+firemage-webui-component-code = { workspace = true }
+gloo-timers = { workspace = true }
+
+[dev-dependencies]
+toml = { workspace = true }
+
+[lints]
+workspace = true

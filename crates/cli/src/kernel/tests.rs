@@ -1,4 +1,5 @@
 use clap::Parser;
+use firemage_cli_support::upload;
 
 use super::Command;
 
@@ -55,7 +56,7 @@ fn aliases_are_required_for_catalog_mutations() {
 fn upload_rejects_empty_and_oversized_files_before_reading() {
     let path = std::env::temp_dir().join(format!("firemage-kernel-upload-{}", std::process::id()));
     let file = std::fs::File::create_new(&path).unwrap();
-    assert!(crate::upload::read(&path, 1024, true).unwrap().is_empty());
+    assert!(upload::read(&path, 1024, true).unwrap().is_empty());
     assert!(super::command::read_upload(&path).is_err());
     file.set_len(firemage_wire::KERNEL_MAX_BYTES + 1).unwrap();
     assert!(super::command::read_upload(&path).is_err());

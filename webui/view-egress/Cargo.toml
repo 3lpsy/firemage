@@ -5,18 +5,21 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-dioxus.workspace = true
-serde_json.workspace = true
-firemage-webui-provider-api = { path = "../provider-api" }
-firemage-webui-provider-auth = { path = "../provider-auth" }
-firemage-webui-component-controls = { path = "../component-controls" }
-firemage-webui-component-code = { path = "../component-code" }
-firemage-webui-component-layout = { path = "../component-layout" }
-firemage-webui-component-value-source = { path = "../component-value-source" }
+dioxus = { workspace = true }
+serde_json = { workspace = true }
+firemage-webui-provider-api = { workspace = true }
+firemage-webui-provider-auth = { workspace = true }
+firemage-webui-component-controls = { workspace = true }
+firemage-webui-component-code = { workspace = true }
+firemage-webui-component-layout = { workspace = true }
+firemage-webui-component-value-source = { workspace = true }
 
-firemage-wire = { path = "../../crates/wire" }
-firemage-webui-routes = { path = "../routes" }
-web-sys = { workspace = true, features = ["Document", "Element"] }
-gloo-timers.workspace = true
+firemage-wire = { workspace = true }
+firemage-webui-routes = { workspace = true }
+web-sys = { workspace = true, features = ["Document", "Element", "Location", "RequestCredentials"] }
+gloo-timers = { workspace = true }
 
-firemage-webui-page-credentials = { path = "../page-credentials" }
+firemage-webui-view-credentials = { workspace = true }
+
+[lints]
+workspace = true

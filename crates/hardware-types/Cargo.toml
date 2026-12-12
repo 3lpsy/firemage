@@ -1,13 +1,18 @@
 [package]
 name = "firemage-hardware-types"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow.workspace = true
-serde.workspace = true
-uuid.workspace = true
+firemage-errors = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
-serde_json.workspace = true
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

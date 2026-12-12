@@ -88,7 +88,7 @@ fn is_default_asset_auth(auth: &firemage_wire::AssetSourceAuth) -> bool {
 /// Environment variable names: `[A-Za-z_][A-Za-z0-9_]{0,127}`.
 pub fn ensure_env_name(name: &str) -> anyhow::Result<()> {
     let mut chars = name.chars();
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         name.len() <= 128
             && chars
                 .next()

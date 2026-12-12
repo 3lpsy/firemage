@@ -67,9 +67,13 @@ pub fn select(draft: Signal<Draft>, target: Target, selected: String) {
     );
 }
 fn set_connection(mut draft: Signal<Draft>, target: Target, connection: OutboundConnection) {
-    if let Some(row) = target.rows(&mut draft.write()).get_mut(target.index) {
-        row["connection"] = json!(connection);
-        row.as_object_mut().unwrap().remove("upstream");
+    if let Some(row) = target
+        .rows(&mut draft.write())
+        .get_mut(target.index)
+        .and_then(Value::as_object_mut)
+    {
+        row.insert("connection".into(), json!(connection));
+        row.remove("upstream");
     }
 }
 

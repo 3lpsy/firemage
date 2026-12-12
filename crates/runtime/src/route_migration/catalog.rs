@@ -49,7 +49,9 @@ impl Catalog {
             .iter()
             .find(|row| row.owner_id == owner && row.id == id)
             .ok_or_else(|| {
-                anyhow::anyhow!("migration proxy reference is not owned by resource owner")
+                firemage_errors::invalid!(
+                    "migration proxy reference is not owned by resource owner"
+                )
             })?;
         Ok(serde_json::from_str(&row.spec)?)
     }

@@ -1,19 +1,24 @@
 [package]
 name = "firemage-network"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow.workspace = true
-libc.workspace = true
-uuid.workspace = true
-serde.workspace = true
-tokio.workspace = true
-serde_json.workspace = true
-nix = { version = "0.29", features = ["net"] }
-firemage-network-types = { path = "../network-types" }
-firemage-wire = { path = "../wire" }
+anyhow = { workspace = true }
+libc = { workspace = true }
+uuid = { workspace = true }
+serde = { workspace = true }
+tokio = { workspace = true }
+serde_json = { workspace = true }
+nix = { workspace = true, features = ["net"] }
+firemage-network-types = { workspace = true }
+firemage-wire = { workspace = true }
 
 [dev-dependencies]
-tempfile.workspace = true
+firemage-test-support = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

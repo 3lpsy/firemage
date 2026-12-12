@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use super::proxy::{Pending, Proxy};
 use crate::{
     channel::Channel,
@@ -94,15 +95,16 @@ pub(crate) async fn run(channel: Arc<Channel>, uid: u32) -> Result<()> {
                 let (message,fd)=message?;
                 match (message,fd){
                     (Parent::Open{connection,domain},Some(fd))=>{
-                        ensure!(name.is_some()&&connection>0&&connections.len()<64&&!connections.contains_key(&connection),"invalid Bluetooth connection");
+                        let frontend=name.clone().ok_or_else(||anyhow::anyhow!("Bluetooth frontend is not ready"))?;
+                        ensure!(connection>0&&connections.len()<64&&!connections.contains_key(&connection),"invalid Bluetooth connection");
                         let guest=crate::transport::stream(fd,domain)?;
                         let private=tokio::net::UnixStream::connect("/bus/socket").await?;
-                        let token=cancel.child_token();connections.insert(connection,token.clone());let frontend=name.clone().unwrap();let observer=broker.clone();
+                        let token=cancel.child_token();connections.insert(connection,token.clone());let observer=broker.clone();
                         tasks.spawn(async move{let (up,down)=firemage_hardware_bluetooth::serve_edge_observed(guest,private,&frontend,token,Some(observer)).await.unwrap_or_default();(connection,up,down)});
                     }
                     (Parent::Close{connection},None)=>{if let Some(token)=connections.get(&connection){token.cancel();}},
-                    (Parent::BluetoothReply{request,length},Some(fd))=>pending.reply(request,Ok(crate::payload::read_bytes(fd,length)?)),
-                    (Parent::BluetoothDenied{request,reason},None)=>pending.reply(request,Err(reason)),
+                    (Parent::BluetoothReply{request,length},Some(fd))=>pending.reply(request,Ok(crate::payload::read_bytes(fd,length)?))?,
+                    (Parent::BluetoothDenied{request,reason},None)=>pending.reply(request,Err(reason))?,
                     (Parent::BluetoothEvent{length},Some(fd))=>{events.try_send(serde_json::from_slice(&crate::payload::read_bytes(fd,length)?)?).map_err(|_|anyhow::anyhow!("Bluetooth event capacity exceeded"))?;},
                     (Parent::Shutdown,None)=>break,
                     _=>anyhow::bail!("invalid Bluetooth control message"),

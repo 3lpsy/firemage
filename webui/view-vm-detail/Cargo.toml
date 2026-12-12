@@ -5,35 +5,40 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-firemage-wire = { path = "../../crates/wire" }
-firemage-webui-page-snapshots = { path = "../page-snapshots" }
+firemage-wire = { workspace = true }
+firemage-webui-view-snapshots = { workspace = true }
 dioxus = { workspace = true }
 serde_json = { workspace = true }
-firemage-webui-provider-api = { path = "../provider-api" }
-firemage-webui-provider-auth = { path = "../provider-auth" }
-firemage-webui-component-controls = { path = "../component-controls" }
-firemage-webui-routes = { path = "../routes" }
-firemage-webui-view-egress = { path = "../view-egress" }
-firemage-webui-view-environment = { path = "../view-environment" }
-firemage-webui-view-boot = { path = "../view-boot" }
-firemage-webui-view-security = { path = "../view-security" }
-firemage-webui-view-serial = { path = "../view-serial" }
-firemage-webui-view-vm-network = { path = "../view-vm-network" }
-firemage-webui-view-vm-transfer = { path = "../view-vm-transfer" }
+firemage-webui-provider-api = { workspace = true }
+firemage-webui-provider-auth = { workspace = true }
+firemage-webui-component-code = { workspace = true }
+firemage-webui-component-controls = { workspace = true }
+firemage-webui-routes = { workspace = true }
+firemage-webui-view-egress = { workspace = true }
+firemage-webui-component-environment = { workspace = true }
+firemage-webui-component-boot = { workspace = true }
+firemage-webui-component-security = { workspace = true }
+firemage-webui-vm-serial = { workspace = true }
+firemage-webui-vm-logs = { workspace = true }
+firemage-webui-vm-network = { workspace = true }
+firemage-webui-component-vm-transfer = { workspace = true }
 
-firemage-webui-view-guest-files = { path = "../view-guest-files" }
+firemage-webui-vm-guest-files = { workspace = true }
 
-firemage-webui-view-web-shell = { path = "../view-web-shell" }
+firemage-webui-component-web-shell = { workspace = true }
 
-firemage-webui-view-vm-runs = { path = "../view-vm-runs" }
-firemage-webui-view-run-start = { path = "../view-run-start" }
+firemage-webui-vm-runs = { workspace = true }
+firemage-webui-vm-run-start = { workspace = true }
 
-gloo-timers = { version = "0.3", features = ["futures"] }
+gloo-timers = { workspace = true }
 
-firemage-webui-view-mounts = { path = "../view-mounts" }
-firemage-webui-view-volumes = { path = "../view-volumes" }
+firemage-webui-component-mounts = { workspace = true }
+firemage-webui-component-volumes = { workspace = true }
 
-firemage-webui-view-services = { path = "../view-services" }
-firemage-webui-view-hardware = { path = "../view-hardware" }
+firemage-webui-component-services = { workspace = true }
+firemage-webui-component-hardware = { workspace = true }
 
-firemage-webui-page-credentials = { path = "../page-credentials" }
+firemage-webui-view-credentials = { workspace = true }
+
+[lints]
+workspace = true

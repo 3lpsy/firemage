@@ -67,7 +67,7 @@ impl Schedule {
                     } else {
                         return Ok(None);
                     };
-                    if overlaps(&mutations[side_index(side)], &operation.path) {
+                    if is_overlapping(&mutations[side_index(side)], &operation.path) {
                         return Ok(None);
                     }
                     if sizes
@@ -138,7 +138,7 @@ fn side_index(side: Side) -> usize {
     }
 }
 
-fn overlaps(paths: &BTreeSet<RelativePath>, path: &RelativePath) -> bool {
+fn is_overlapping(paths: &BTreeSet<RelativePath>, path: &RelativePath) -> bool {
     let bytes = path.as_bytes();
     if paths.contains(path)
         || bytes

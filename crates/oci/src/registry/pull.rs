@@ -3,7 +3,6 @@ use crate::{
     RegistryOptions,
     cache::{Cache, Lease, Source},
 };
-use anyhow::ensure;
 use oci_spec::image::{Descriptor, ImageManifest};
 use std::{
     fs::File,
@@ -110,18 +109,16 @@ impl Pull {
     ) -> anyhow::Result<Vec<u8>> {
         self.registry.options.ensure_authorized().await?;
         let max = size.unwrap_or(super::download::MAX_DOCUMENT);
-        ensure!(
-            max <= super::download::MAX_DOCUMENT,
-            "OCI document exceeds 4 MiB"
-        );
+        if !(max <= super::download::MAX_DOCUMENT) {
+            return Err(firemage_errors::upstream!("OCI document exceeds 4 MiB"));
+        };
         self.lease(digest);
         let slot = self.cache.slot(&self.source, digest).await?;
         if let Some(bytes) = slot.document(max)? {
             self.registry.options.ensure_authorized().await?;
-            ensure!(
-                size.is_none_or(|size| bytes.len() as u64 == size),
-                "OCI content size mismatch"
-            );
+            if !(size.is_none_or(|size| bytes.len() as u64 == size)) {
+                return Err(firemage_errors::upstream!("OCI content size mismatch"));
+            };
             return Ok(bytes);
         }
         let bytes = self.registry.fetch(kind, digest, size).await?;

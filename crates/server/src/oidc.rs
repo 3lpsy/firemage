@@ -1,6 +1,7 @@
-use crate::{App, error::Result};
+use crate::{App, error::Result, login::Peer};
 use anyhow::Context;
 use axum::{Json, extract::State};
+use firemage_errors::{ExpectedContext, Kind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -29,37 +30,49 @@ pub(crate) async fn discovery(
         .as_deref()
         .context("OIDC is not configured")?;
     let url = reqwest::Url::parse(issuer)?;
-    crate::ensure!(
+    anyhow::ensure!(
         is_secure_url(&url) && url.query().is_none() && url.fragment().is_none(),
         "OIDC issuer must be HTTPS without query or fragment"
     );
     let client = crate::oidc_transport::OidcClient::new(app).await?;
-    let response = client
-        .send(client.get(&format!(
-            "{}/.well-known/openid-configuration",
-            issuer.trim_end_matches('/')
-        )))
+    let document: Value = client
+        .fetch(
+            firemage_trace_context::Operation::OidcDiscovery,
+            client.get(&format!(
+                "{}/.well-known/openid-configuration",
+                issuer.trim_end_matches('/')
+            )),
+        )
         .await?;
-    let document: Value = bounded_json(response).await?;
-    crate::ensure!(
-        document["issuer"].as_str() == Some(issuer),
-        "OIDC discovery issuer mismatch"
-    );
+    if document["issuer"].as_str() != Some(issuer) {
+        return Err(firemage_errors::upstream!("OIDC discovery issuer mismatch"));
+    }
     Ok((client, document))
 }
 pub(crate) fn endpoint<'a>(document: &'a Value, name: &str) -> anyhow::Result<&'a str> {
     let endpoint = document[name]
         .as_str()
-        .context(format!("OIDC provider has no {name}"))?;
-    crate::ensure!(
-        is_secure_url(&reqwest::Url::parse(endpoint)?),
-        "OIDC endpoints must use HTTPS"
-    );
+        .expected(Kind::Upstream, format!("OIDC provider has no {name}"))?;
+    let url = reqwest::Url::parse(endpoint)
+        .map_err(|error| firemage_errors::mark(Kind::Upstream, error))?;
+    if !is_secure_url(&url) {
+        return Err(firemage_errors::upstream!("OIDC endpoints must use HTTPS"));
+    }
     Ok(endpoint)
 }
-// Unauthenticated and does a discovery fetch, so it draws on the global login budget like `exchange`.
-pub async fn configuration(State(app): State<App>) -> Result<Json<Value>> {
-    crate::login::budget(&app).await?;
+// Answers before the login budget is charged, so a host without OIDC cannot be drained here.
+// The caller chose a login method this host does not offer, so it is their request to fix.
+pub(crate) fn ensure_configured(app: &App) -> anyhow::Result<()> {
+    firemage_errors::ensure_valid!(
+        app.runtime.config.oidc_issuer.is_some(),
+        "OIDC is not configured"
+    );
+    Ok(())
+}
+// Unauthenticated and does a discovery fetch, so it draws on the login budget like `exchange`.
+pub async fn configuration(State(app): State<App>, peer: Peer) -> Result<Json<Value>> {
+    ensure_configured(&app)?;
+    crate::login::budget(&app, &peer).await?;
     let (_, doc) = discovery(&app).await?;
     Ok(Json(
         json!({"issuer":doc["issuer"],"client_id":app.runtime.config.oidc_client_id.as_deref().context("OIDC client ID is not configured")?,"device_authorization_endpoint":endpoint(&doc,"device_authorization_endpoint")?,"token_endpoint":endpoint(&doc,"token_endpoint")?}),
@@ -67,13 +80,15 @@ pub async fn configuration(State(app): State<App>) -> Result<Json<Value>> {
 }
 pub async fn exchange(
     State(app): State<App>,
+    peer: Peer,
     Json(input): Json<Exchange>,
 ) -> Result<Json<firemage_wire::Token>> {
-    crate::login::budget(&app).await?;
+    ensure_configured(&app)?;
+    crate::login::budget(&app, &peer).await?;
     crate::ensure!(input.id_token.len() <= 32768, "OIDC token too large");
     let (client, doc) = discovery(&app).await?;
     let user = verify(&app, &client, &doc, &input.id_token, None).await?;
-    Ok(Json(crate::login::session(&app, &user.id).await?))
+    Ok(Json(crate::login::session(&app, &user, "api", None).await?))
 }
 pub(crate) async fn verify(
     app: &App,
@@ -82,10 +97,15 @@ pub(crate) async fn verify(
     id_token: &str,
     nonce: Option<&str>,
 ) -> anyhow::Result<firemage_orm::users::Model> {
-    anyhow::ensure!(id_token.len() <= 32768, "OIDC token too large");
-    let response = client.send(client.get(endpoint(doc, "jwks_uri")?)).await?;
-    let keys: jsonwebtoken::jwk::JwkSet = bounded_json(response).await?;
-    let header = jsonwebtoken::decode_header(id_token).map_err(anyhow::Error::from)?;
+    firemage_errors::ensure_valid!(id_token.len() <= 32768, "OIDC token too large");
+    let keys: jsonwebtoken::jwk::JwkSet = client
+        .fetch(
+            firemage_trace_context::Operation::OidcJwks,
+            client.get(endpoint(doc, "jwks_uri")?),
+        )
+        .await?;
+    let header = jsonwebtoken::decode_header(id_token)
+        .map_err(|error| firemage_errors::mark(Kind::Invalid, error))?;
     crate::ensure!(
         matches!(
             header.alg,
@@ -94,8 +114,13 @@ pub(crate) async fn verify(
         "unsupported OIDC signing algorithm"
     );
     let key = keys
-        .find(header.kid.as_deref().context("OIDC token missing key id")?)
-        .context("OIDC signing key not found")?;
+        .find(
+            header
+                .kid
+                .as_deref()
+                .context_invalid("OIDC token missing key id")?,
+        )
+        .context_invalid("OIDC signing key not found")?;
     let client_id = app
         .runtime
         .config
@@ -117,7 +142,7 @@ pub(crate) async fn verify(
         &jsonwebtoken::DecodingKey::from_jwk(key).map_err(anyhow::Error::from)?,
         &validation,
     )
-    .map_err(|_| anyhow::anyhow!("invalid OIDC identity token"))?
+    .map_err(|_| firemage_errors::invalid!("invalid OIDC identity token"))?
     .claims;
     let now = firemage_queries::now() as u64;
     crate::ensure!(
@@ -135,15 +160,15 @@ pub(crate) async fn verify(
         );
     }
     if let Some(nonce) = nonce {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             claims.nonce.as_deref() == Some(nonce),
             "OIDC nonce mismatch"
         );
     }
     let user = firemage_queries::user_by_subject(&app.runtime.db, &claims.sub, &claims.iss)
         .await?
-        .context("OIDC identity is not linked to a user")?;
-    anyhow::ensure!(
+        .expected(Kind::Forbidden, "OIDC identity is not linked to a user")?;
+    firemage_errors::ensure_permitted!(
         !user.disabled,
         "OIDC identity is not linked to an active user"
     );
@@ -165,17 +190,15 @@ fn is_secure_url(url: &reqwest::Url) -> bool {
 pub(crate) async fn bounded_json<T: serde::de::DeserializeOwned>(
     mut response: reqwest::Response,
 ) -> anyhow::Result<T> {
-    anyhow::ensure!(
-        response.content_length().is_none_or(|size| size <= 131072),
-        "OIDC response too large"
-    );
+    if response.content_length().is_some_and(|size| size > 131072) {
+        return Err(firemage_errors::upstream!("OIDC response too large"));
+    }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await? {
-        anyhow::ensure!(
-            bytes.len() + chunk.len() <= 131072,
-            "OIDC response too large"
-        );
+        if bytes.len() + chunk.len() > 131072 {
+            return Err(firemage_errors::upstream!("OIDC response too large"));
+        }
         bytes.extend_from_slice(&chunk);
     }
-    Ok(serde_json::from_slice(&bytes)?)
+    serde_json::from_slice(&bytes).map_err(|error| firemage_errors::mark(Kind::Upstream, error))
 }

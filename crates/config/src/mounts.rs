@@ -11,6 +11,7 @@ pub struct MountHostPolicy {
     pub worker_uid: Option<u32>,
     pub worker_gid: Option<u32>,
     pub worker_address_space_mib: Option<u64>,
+    pub audit_interval_seconds: Option<u64>,
     pub limits: firemage_wire::MountLimits,
     pub max_mounts: usize,
 }
@@ -49,37 +50,43 @@ pub struct MountMetadataGrant {
 
 impl MountHostPolicy {
     pub fn validate(&self) -> anyhow::Result<()> {
-        self.limits.ensure_valid().map_err(anyhow::Error::msg)?;
-        anyhow::ensure!(
+        self.limits
+            .ensure_valid()
+            .map_err(|error| firemage_errors::invalid!("{error}"))?;
+        firemage_errors::ensure_valid!(
             (512..=65536).contains(&self.worker_address_space_mib()),
             "mount worker address-space limit must be 512..65536 MiB"
         );
-        anyhow::ensure!(
+        if let Some(seconds) = self.audit_interval_seconds {
+            firemage_wire::mount_audit_interval(seconds)
+                .map_err(|error| firemage_errors::invalid!("{error}"))?;
+        }
+        firemage_errors::ensure_valid!(
             self.worker_uid.is_some() == self.worker_gid.is_some()
                 && self.worker_uid != Some(0)
                 && self.worker_gid != Some(0),
             "mount worker identity needs non-root uid and gid"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.roots.len() <= 256
                 && self.object_storage.len() <= 256
                 && self.metadata_profiles.len() <= 64,
             "too many mount host grants"
         );
-        anyhow::ensure!(self.max_mounts <= 4096, "mount count limit exceeds 4096");
+        firemage_errors::ensure_valid!(self.max_mounts <= 4096, "mount count limit exceeds 4096");
         for root in &self.roots {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 root.path.is_absolute() && root.path != std::path::Path::new("/"),
                 "mount root must be an absolute non-root directory"
             );
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 root.uid > 0 && root.gid > 0,
                 "mount worker requires non-root uid and gid"
             );
         }
         for grant in &self.object_storage {
             let endpoint = url::Url::parse(&grant.endpoint)?;
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 (endpoint.scheme() == "https" || (grant.allow_http && endpoint.scheme() == "http"))
                     && endpoint.host_str().is_some()
                     && endpoint.username().is_empty()
@@ -89,13 +96,13 @@ impl MountHostPolicy {
                     && endpoint.path() == "/",
                 "object storage grants require an HTTPS origin without credentials"
             );
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 !grant.bucket.is_empty()
                     && !grant.bucket.contains('/')
                     && grant.bucket.len() <= 255,
                 "invalid object storage bucket grant"
             );
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 !grant.prefix.starts_with('/')
                     && !grant.prefix.split('/').any(|p| p == "." || p == "..")
                     && !grant.prefix.contains('\0'),
@@ -104,7 +111,10 @@ impl MountHostPolicy {
         }
         for (name, grant) in &self.metadata_profiles {
             firemage_wire::ensure_name(name)?;
-            grant.profile.ensure_valid().map_err(anyhow::Error::msg)?;
+            grant
+                .profile
+                .ensure_valid()
+                .map_err(|error| firemage_errors::invalid!("{error}"))?;
             for owner in &grant.owners {
                 firemage_wire::ensure_asset_id(owner)?;
             }
@@ -113,6 +123,12 @@ impl MountHostPolicy {
     }
     pub fn worker_address_space_mib(&self) -> u64 {
         self.worker_address_space_mib.unwrap_or(2048)
+    }
+    /// How often a watched directory re-hashes every file; see `DEFAULT_AUDIT_INTERVAL`.
+    pub fn audit_interval(&self) -> std::time::Duration {
+        self.audit_interval_seconds
+            .and_then(|seconds| firemage_wire::mount_audit_interval(seconds).ok())
+            .unwrap_or(firemage_wire::DEFAULT_MOUNT_AUDIT_INTERVAL)
     }
     pub fn mount_limit(&self) -> usize {
         if self.max_mounts == 0 {
@@ -123,28 +139,5 @@ impl MountHostPolicy {
     }
 }
 
-pub(crate) fn parse_mount_policy(value: &str) -> Result<MountHostPolicy, String> {
-    let policy: MountHostPolicy =
-        toml::from_str(value).map_err(|_| "mount-policy requires TOML policy fields".to_owned())?;
-    policy.validate().map_err(|e| e.to_string())?;
-    Ok(policy)
-}
-
 #[cfg(test)]
-mod tests {
-    use super::MountHostPolicy;
-
-    #[test]
-    fn worker_address_space_is_host_controlled_and_bounded() {
-        let mut policy = MountHostPolicy::default();
-        assert_eq!(policy.worker_address_space_mib(), 2048);
-        for mib in [512, 2048, 65536] {
-            policy.worker_address_space_mib = Some(mib);
-            assert!(policy.validate().is_ok());
-        }
-        for mib in [0, 511, 65537, u64::MAX] {
-            policy.worker_address_space_mib = Some(mib);
-            assert!(policy.validate().is_err());
-        }
-    }
-}
+mod tests;

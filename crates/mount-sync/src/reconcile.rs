@@ -29,7 +29,7 @@ pub struct Decision {
     pub conflict: bool,
 }
 
-fn equal(a: Option<&Entry>, b: Option<&Entry>) -> bool {
+fn is_equal(a: Option<&Entry>, b: Option<&Entry>) -> bool {
     match (a, b) {
         (None, None) => true,
         (Some(a), Some(b)) => a.is_content_equal(b),
@@ -92,7 +92,7 @@ pub(crate) fn reconcile_with_facts(
             });
             continue;
         }
-        if equal(s, g) {
+        if is_equal(s, g) {
             continue;
         }
         let (source_changed, guest_changed) = (
@@ -180,22 +180,14 @@ fn changed_paths(
             || baseline.and_then(|b| b.get(path)),
             |entry| entry.as_ref(),
         );
-        if equal(current.get(path), prior) {
+        if is_equal(current.get(path), prior) {
             continue;
         }
         changed.insert(path.clone());
-        for (index, byte) in path.as_bytes().iter().enumerate() {
-            if *byte == b'/' {
-                changed.insert(
-                    RelativePath::new(path.as_bytes()[..index].to_vec())
-                        .expect("validated parent path"),
-                );
-            }
-        }
+        changed.extend(path.ancestors());
     }
     changed
 }
 
 #[cfg(test)]
-#[path = "tests/reconcile_tests.rs"]
 mod tests;

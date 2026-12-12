@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use anyhow::{Result, ensure};
 use std::{
     ffi::CString,
@@ -65,7 +66,10 @@ pub(crate) fn pin(path: &Path, peer_uid: u32) -> Result<OwnedFd> {
         .split(|b| *b == b'/')
         .skip(1)
         .collect();
-    for part in &parts[..parts.len() - 1] {
+    let (name, directories) = parts
+        .split_last()
+        .ok_or_else(|| anyhow::anyhow!("missing Unix socket name"))?;
+    for part in directories {
         parent = open(
             parent.as_raw_fd(),
             &CString::new(*part)?,
@@ -73,11 +77,7 @@ pub(crate) fn pin(path: &Path, peer_uid: u32) -> Result<OwnedFd> {
         )?;
         ensure_directory(&parent, peer_uid)?;
     }
-    let leaf = open(
-        parent.as_raw_fd(),
-        &CString::new(*parts.last().unwrap())?,
-        libc::O_PATH,
-    )?;
+    let leaf = open(parent.as_raw_fd(), &CString::new(*name)?, libc::O_PATH)?;
     let stat = metadata(&leaf)?;
     ensure!(
         stat.st_mode & libc::S_IFMT == libc::S_IFSOCK && stat.st_uid == peer_uid,

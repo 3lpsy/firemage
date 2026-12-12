@@ -2,8 +2,9 @@ use crate::Runtime;
 use firemage_orm::networks;
 use firemage_wire::{Network, NetworkSpec, VmSpec};
 
-fn view(row: networks::Model) -> anyhow::Result<Network> {
+fn view(row: networks::Model, usage: &super::usage::Usage) -> anyhow::Result<Network> {
     Ok(Network {
+        vm_count: Some(usage.count(&row.id)),
         id: row.id,
         spec: serde_json::from_str(&row.spec)?,
     })
@@ -17,7 +18,8 @@ impl Runtime {
             Some(owner) => firemage_queries::networks(&self.db, owner).await?,
             None => firemage_queries::all_networks(&self.db).await?,
         };
-        rows.into_iter().map(view).collect()
+        let usage = self.network_usage(owner).await?;
+        rows.into_iter().map(|row| view(row, &usage)).collect()
     }
     /// Resolves `name` as an id first, then as a network name.
     pub async fn network_row(
@@ -38,7 +40,8 @@ impl Runtime {
         }
     }
     pub async fn network(&self, owner: Option<&str>, name: &str) -> anyhow::Result<Network> {
-        view(self.network_row(owner, name).await?)
+        let row = self.network_row(owner, name).await?;
+        view(row, &self.network_usage(owner).await?)
     }
     pub async fn create_network(&self, owner: &str, spec: NetworkSpec) -> anyhow::Result<Network> {
         spec.validate()?;
@@ -53,7 +56,11 @@ impl Runtime {
             serde_json::to_string(&spec)?,
         )
         .await?;
-        Ok(Network { id: row.id, spec })
+        Ok(Network {
+            id: row.id,
+            vm_count: Some(0),
+            spec,
+        })
     }
     /// Replaces access policy live; topology changes still require an unused network.
     pub async fn update_network(
@@ -76,7 +83,7 @@ impl Runtime {
     pub(super) async fn ensure_network_unused(&self, owner: &str, id: &str) -> anyhow::Result<()> {
         for vm in firemage_queries::vms(&self.db, Some(owner)).await? {
             let spec: VmSpec = serde_json::from_str(&vm.spec)?;
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 !spec.network.is_some_and(|n| n.network == id),
                 "network is referenced by a VM"
             );

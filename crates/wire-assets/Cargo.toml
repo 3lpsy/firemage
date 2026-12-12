@@ -1,0 +1,16 @@
+[package]
+name = "firemage-wire-assets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+firemage-errors = { workspace = true }
+anyhow.workspace = true
+firemage-request-signing.workspace = true
+serde.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true

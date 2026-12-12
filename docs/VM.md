@@ -18,6 +18,7 @@ The spec is a TOML table. Defaults apply when a field is omitted.
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `name` | required | Unique per owner |
+| `description` | none | One line of plain text shown beside the name: 1-200 characters, no control or bidirectional formatting characters, no surrounding whitespace |
 | `vcpus`, `memory_mib` | 1, 256 | Guest size |
 | `memory_management.reclaim` | false | Return unused guest memory to the host; requires kernel balloon and free-page reporting support |
 | `kernel` | required to boot | `{ kind = "kernel", name = "..." }` from the catalog, see [Kernels](KERNELS.md) |
@@ -40,7 +41,7 @@ The spec is a TOML table. Defaults apply when a field is omitted.
 | `services` | empty | Opt-in inbound routes by `service_map_id` and `route_id`; requires a managed network. Portable documents use map and route names. See [Services](SERVICES.md) |
 | `monitoring` | off | `metadata` or `pcap`. See [Monitoring](MONITORING.md) |
 | `metadata` | none | Table served through MMDS; requires a network |
-| `terminal`, `web_terminal` | off | Serial console input and the web shell. `web_terminal` takes `command`, `user` (root), `sessions`, `max_sessions` (8), `scrollback_kib` (256) and `detached_timeout_secs` (0, never). See [Guest agent](GUEST_AGENT.md) |
+| `terminal`, `web_terminal` | off | Serial console input and the web shell. `web_terminal` takes `command`, `user` (root), `sessions` (each with optional `command`, `user` and `cwd`), `max_sessions` (8), `scrollback_kib` (256) and `detached_timeout_secs` (0, never). See [Guest agent](GUEST_AGENT.md) |
 | `security` | jailed | Isolation mode and resource limits. See [Jailer](JAILER.md) |
 
 `security` also sets Firecracker process limits: `memory_overhead_mib` defaults to 256, `pids_max` to 128 and `open_files` to 256. `cpu_percent` and `file_size_mib` are optional.
@@ -112,19 +113,19 @@ firemage vm start build --wait --exit-code
 
 ## Live updates
 
-`vm update ID SPEC.toml` can change supported settings while running: name, a Job's `keep_latest`, monitoring, ordered egress policies, SOCKS listener settings, service routes, synchronized mounts, jailed CPU quota and shell access. Mounts and shell access require a compatible guest helper; mount changes pause the workload while files synchronize.
+`vm update ID SPEC.toml` can change supported settings while running: name, description, a Job's `keep_latest`, monitoring, ordered egress policies, SOCKS listener settings, service routes, synchronized mounts, jailed CPU quota and shell access. Mounts and shell access require a compatible guest helper; mount changes pause the workload while files synchronize.
 
 Managed OCI guests receive the required helper on their seed disk. Custom images must install `/usr/local/bin/firemage-guest` and implement its [startup contract](GUEST_AGENT.md#bring-your-own-init). Volumes and IPv6 need it at boot but do not, by themselves, keep a control service running.
 
 Adding the first mount or web terminal requires a restart if the VM did not boot with a resident guest agent. Set `guest_agent = true` before boot to enable those services later without restarting. Removing the last service can apply live; the control process remains available until the next boot.
 
-Environment, the guest-facing HTTP proxy port, boot inputs, memory settings, vCPU count, NIC identity, disk attachments, volumes and shell session limits require stopping the VM. Shell commands, users and configured session names can change live. A request mixing live and restart-only changes is rejected without saving either. The VM editor and detail tabs show current update support. Incomplete updates stay visible and can be retried with Refresh.
+Environment, the guest-facing HTTP proxy port, boot inputs, memory settings, vCPU count, NIC identity, disk attachments, volumes and shell session limits require stopping the VM. Shell commands, users and configured sessions can change live. A request mixing live and restart-only changes is rejected without saving either. The VM editor and detail tabs show current update support. Incomplete updates stay visible and can be retried with Refresh.
 
 `manifest apply` follows the same rules for each VM and each catalog section. Saved means stored now and used at the next start; live means applied to the running guest or host now; pending means nothing of that VM was saved and the apply reports it with the reason. Ready is a prepared VM that has not started. While a VM is starting, stopping or shutting down, any change to it is pending. An unchanged VM reports `unchanged` and is not rewritten, except while a Stop or an earlier live update is still in progress.
 
 | Section | Change | Stopped | Running | Paused | Ready | Rule |
 | --- | --- | --- | --- | --- | --- | --- |
-| `vms` | `keep_latest` (Job), `mounts.startup` | saved | live | live | live | Stored only |
+| `vms` | `description`, `keep_latest` (Job), `mounts.startup` | saved | live | live | live | Stored only |
 | `vms` | `web_terminal.command`, `.user`, `.sessions` | saved | live | live | live | Read per connection |
 | `vms` | `monitoring`, `egress_policies`, `egress`, `socks_listener`, `services` | saved | live | live | live | Needs a host-managed network interface; adding HTTP egress to a guest booted without the proxy bootstrap is pending |
 | `vms` | `mounts` | saved | live | pending | pending | Needs a resident guest agent with freezer support; a read-only guest mount change is pending |
@@ -160,7 +161,7 @@ A pending VM keeps every service route it holds, so a manifest that also removes
 | `vm refresh` | Reconcile the recorded state with the Firecracker process; a VM whose VMM is gone becomes `stopped`, or `failed` when it was still `starting` |
 | `vm launch` | Boot a trusted VM without Firemage's disk and seed preparation |
 | `vm wait --timeout 900 [--exit-code]` | Block until the VM stops; `vm start --wait` does both in one step |
-| `vm rebuild [--image REF] [--size-mib N]` | Rebuild a stopped Persistent VM's root disk; volumes stay. See [Persistent VMs](VMS.md#rebuild) |
+| `vm rebuild [--image REF] [--size-mib N]` | Replace a stopped Persistent root disk or refresh a Job base; volumes and finished runs stay. See [Persistent VMs](VMS.md#rebuild) and [Jobs](JOBS.md#refresh-the-base-image) |
 | `vm volume delete VM NAME` | Delete a stopped VM's volume disk; the next start recreates it empty |
 | `vm delete [--delete-snapshots]` | Remove the VM, its disks, volumes, runs and logs |
 
@@ -187,7 +188,7 @@ Custom guest init systems remain responsible for handling Ctrl-Alt-Del.
 
 ## Logs and files
 
-`vm logs ID --stream serial|firecracker [--run RUN] [--follow]` reads guest or VMM logs. Serial logs rotate at `serial_max_bytes`, 32 MiB by default, into numbered segments. `--segment N` reads one segment; `--full` prints them oldest first and then the live log. `--follow` follows the new live file after rotation. Firecracker logs are truncated at each launch.
+`vm logs ID --stream serial|firecracker [--run RUN] [--follow]` reads guest or VMM logs. Serial logs rotate at `serial_max_bytes`, 32 MiB by default, into numbered segments, of which the newest `serial_max_segments` (8) are kept. `--segment N` reads one segment; `--full` prints them oldest first and then the live log. `--follow` follows the new live file after rotation. Firecracker logs are truncated at each launch.
 
 `vm file ls|cp` reads files from a stopped root disk or finished run. Guest paths are relative to the disk root. `vm launch-plan` prints the resolved Firecracker calls without booting.
 

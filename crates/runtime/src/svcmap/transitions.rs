@@ -1,5 +1,7 @@
 use crate::Runtime;
+use crate::state_lock::StateLock;
 use firemage_wire::VmSpec;
+use tracing::Instrument;
 
 impl Runtime {
     /// Reconnects the VM's hardware and service maps; logs its own failure, which most callers
@@ -10,14 +12,14 @@ impl Runtime {
     ) -> anyhow::Result<()> {
         let started = self.start_vm_services(row).await;
         if let Err(error) = &started {
-            tracing::warn!(vm = %row.id, error = %format_args!("{error:#}"), "service start hook failed");
+            tracing::warn!(vm = %row.id, log_source = "service", error = %format_args!("{error:#}"), "service start hook failed");
         }
         started
     }
 
     async fn start_vm_services(&self, row: &firemage_orm::vms::Model) -> anyhow::Result<()> {
-        self.credentials_vm_started(row).await;
-        self.hardware_vm_started(row).await;
+        self.credentials().credentials_vm_started(row).await;
+        self.hardware().hardware_vm_started(row).await;
         if self.is_egress_recovery_pending(row) {
             self.services_vm_network_stopped(&row.id).await;
             return Ok(());
@@ -26,8 +28,7 @@ impl Runtime {
             let mut blocked = self
                 .services
                 .blocked_vms
-                .lock()
-                .expect("service blocked VMs");
+                .lock_checked("service blocked VMs")?;
             blocked.remove(&row.id);
         }
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
@@ -35,23 +36,35 @@ impl Runtime {
         for attachment in spec.services {
             maps.insert(attachment.service_map_id);
         }
-        for map in maps {
-            self.reconcile_service_map(&row.owner_id, &map).await?;
+        if maps.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        let span = firemage_vm_log_layer::vm_span!(row.id, Service);
+        let unit =
+            firemage_trace_context::Unit::new(firemage_trace_context::Operation::ServiceMapStart)
+                .with_vm(&row.id)
+                .with_items(maps.len());
+        unit.run_result(async {
+            for map in &maps {
+                self.reconcile_service_map(&row.owner_id, map).await?;
+            }
+            tracing::info!(maps = maps.len(), "service maps connected");
+            anyhow::Ok(())
+        })
+        .instrument(span)
+        .await
     }
     pub(crate) async fn services_vm_stopped(&self, id: &str) {
-        self.credentials_vm_stopped(id).await;
+        self.credentials().credentials_vm_stopped(id).await;
         self.forget_network_receipt(id).await;
-        let _ = self.stop_hardware_vm(id).await;
+        let _ = self.hardware().stop_hardware_vm(id).await;
         self.services_vm_network_stopped(id).await;
     }
     pub(crate) async fn services_vm_network_stopped(&self, id: &str) {
-        let _ = self.stop_hardware_services(id).await;
+        let _ = self.hardware().stop_hardware_services(id).await;
         self.services
             .blocked_vms
-            .lock()
-            .expect("service blocked VMs")
+            .lock_for_cleanup()
             .insert(id.into());
         let maps = self
             .services
@@ -60,12 +73,9 @@ impl Runtime {
             .await
             .iter()
             .filter(|(_, map)| {
-                map.session
-                    .targets
-                    .lock()
-                    .expect("service targets")
-                    .values()
-                    .any(|target| target.vm_id == id)
+                map.session.targets.lock().map_or(true, |targets| {
+                    targets.values().any(|target| target.vm_id == id)
+                })
             })
             .map(|(id, _)| id.clone())
             .collect::<Vec<_>>();
@@ -80,6 +90,7 @@ impl Runtime {
                 .map(|map| map.session.clone());
             if let Some(session) = session {
                 session.revoke_vm(id).await;
+                tracing::debug!(vm = id, log_source = "service", service_map = %map, "service routes revoked");
             }
         }
     }
@@ -131,7 +142,7 @@ impl Runtime {
     pub async fn activate_services(&self) -> anyhow::Result<()> {
         for vm in firemage_queries::vms(&self.db, None).await? {
             if vm.state == "running" {
-                self.credentials_vm_started(&vm).await;
+                self.credentials().credentials_vm_started(&vm).await;
             }
         }
         self.services
@@ -165,7 +176,6 @@ impl Runtime {
                 continue;
             }
             let spec: VmSpec = serde_json::from_str(&vm.spec)?;
-            self.ensure_runtime_network_identity(&vm, &spec).await?;
             if spec.services.is_empty()
                 || !matches!(vm.state.as_str(), "running" | "paused" | "ready")
             {
@@ -174,30 +184,36 @@ impl Runtime {
             let (Some(pid), Some(start)) = (vm.pid, vm.process_start.as_deref()) else {
                 continue;
             };
-            if !crate::process::is_alive(pid, start) {
+            if !firemage_runtime_process::is_alive(pid, start) {
                 continue;
             }
             let Some(attachment) = &spec.network else {
                 continue;
             };
-            let row =
-                firemage_queries::network(&self.db, &vm.owner_id, &attachment.network).await?;
-            let network = serde_json::from_str(&row.spec)?;
-            let ports = self
-                .effective_egress(&vm.owner_id, &spec)
-                .await?
-                .map(|policy| policy.ports())
-                .unwrap_or_default();
-            let reset = firemage_network::replace_rules(&[firemage_network::RulesReplacement {
-                routing: self.network_routing()?,
-                id: vm.id.clone(),
-                network,
-                attachment: attachment.clone(),
-                ports,
-                monitor: self.monitor_rules_for_replace(&vm.id).await,
-            }])
+            // A live VM that fails here is fenced with its maps; other VMs and startup go on.
+            let reset: anyhow::Result<()> = async {
+                self.ensure_runtime_network_identity(&vm, &spec).await?;
+                let row =
+                    firemage_queries::network(&self.db, &vm.owner_id, &attachment.network).await?;
+                let network = serde_json::from_str(&row.spec)?;
+                let ports = self
+                    .effective_egress(&vm.owner_id, &spec)
+                    .await?
+                    .map(|policy| policy.ports())
+                    .unwrap_or_default();
+                firemage_network::replace_rules(&[firemage_network::RulesReplacement {
+                    routing: self.network_routing()?,
+                    id: vm.id.clone(),
+                    network,
+                    attachment: attachment.clone(),
+                    ports,
+                    monitor: self.netmon().monitor_rules_for_replace(&vm.id).await,
+                }])
+                .await
+            }
             .await;
             if let Err(error) = reset {
+                tracing::warn!(vm = %vm.id, log_source = "service", error = %format_args!("{error:#}"), "service network recovery failed; network suspended");
                 let _ = firemage_network::suspend(&self.network_routing()?, &vm.id).await;
                 for binding in spec.services {
                     failed.insert(binding.service_map_id.clone());

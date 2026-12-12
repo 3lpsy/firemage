@@ -28,6 +28,14 @@ pub(super) struct Pack {
     pub checksum: Digest,
 }
 
+pub(super) fn field<const N: usize>(bytes: &[u8], offset: usize) -> io::Result<[u8; N]> {
+    bytes
+        .get(offset..)
+        .and_then(<[u8]>::first_chunk::<N>)
+        .copied()
+        .ok_or_else(invalid)
+}
+
 pub(super) fn invalid() -> io::Error {
     io::Error::other("invalid mount recovery pack")
 }
@@ -73,9 +81,9 @@ pub(super) fn read(file: &mut std::fs::File, id: PackId) -> io::Result<Pack> {
     file.seek(SeekFrom::End(-(FOOTER as i64)))?;
     let mut footer = [0; 64];
     file.read_exact(&mut footer)?;
-    let count = u32::from_le_bytes(footer[12..16].try_into().unwrap()) as usize;
-    let payload = u64::from_le_bytes(footer[16..24].try_into().unwrap());
-    let index_len = u64::from_le_bytes(footer[24..32].try_into().unwrap());
+    let count = u32::from_le_bytes(field(&footer, 12)?) as usize;
+    let payload = u64::from_le_bytes(field(&footer, 16)?);
+    let index_len = u64::from_le_bytes(field(&footer, 24)?);
     if &footer[..8] != FOOTER_MAGIC
         || footer[8..12] != 1u32.to_le_bytes()
         || !(1..=MAX_MEMBERS).contains(&count)
@@ -99,9 +107,9 @@ pub(super) fn read(file: &mut std::fs::File, id: PackId) -> io::Result<Pack> {
     let mut members = Vec::with_capacity(count);
     for entry in index.as_chunks::<48>().0 {
         let member = Member {
-            digest: entry[..32].try_into().unwrap(),
-            offset: u64::from_le_bytes(entry[32..40].try_into().unwrap()),
-            size: u64::from_le_bytes(entry[40..48].try_into().unwrap()),
+            digest: field(entry, 0)?,
+            offset: u64::from_le_bytes(field(entry, 32)?),
+            size: u64::from_le_bytes(field(entry, 40)?),
         };
         if !(1..=MAX_SMALL).contains(&member.size)
             || member.offset < HEADER

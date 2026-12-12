@@ -31,6 +31,6 @@ pub struct GuestDirectory {
 }
 
 pub fn ensure_guest_inode(inode: u32) -> anyhow::Result<()> {
-    anyhow::ensure!(inode >= 2, "guest inode must be at least 2");
+    firemage_errors::ensure_valid!(inode >= 2, "guest inode must be at least 2");
     Ok(())
 }

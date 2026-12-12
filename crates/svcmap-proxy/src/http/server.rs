@@ -45,7 +45,7 @@ pub(crate) async fn serve(
             Ok::<_, Infallible>(
                 forward(request, context)
                     .await
-                    .unwrap_or_else(|_| error(502)),
+                    .unwrap_or_else(|_| error(hyper::StatusCode::BAD_GATEWAY)),
             )
         }
     });
@@ -71,32 +71,32 @@ pub(crate) async fn serve(
 async fn forward(mut request: Request<Incoming>, context: Arc<Context>) -> io::Result<Reply> {
     let config = &context.config;
     if request.method().as_str().len() > 32 {
-        return Ok(error(400));
+        return Ok(error(hyper::StatusCode::BAD_REQUEST));
     }
     if request.method() == hyper::Method::CONNECT {
-        return Ok(error(405));
+        return Ok(error(hyper::StatusCode::METHOD_NOT_ALLOWED));
     }
     let secure = config.definition.listener.tls().is_some();
     let (hostname, authority) = match headers::authority(&request, secure) {
         Ok(v) => v,
-        Err(_) => return Ok(error(400)),
+        Err(_) => return Ok(error(hyper::StatusCode::BAD_REQUEST)),
     };
     if secure && context.sni.as_deref() != Some(&hostname) {
-        return Ok(error(421));
+        return Ok(error(hyper::StatusCode::MISDIRECTED_REQUEST));
     }
     let Some(route) = config.definition.route_for_hostname(&hostname).cloned() else {
-        return Ok(error(404));
+        return Ok(error(hyper::StatusCode::NOT_FOUND));
     };
     let upgrade = if firemage_http_upgrade::is_attempt(request.headers()) {
         match firemage_http_upgrade::Handshake::request(&request, &[]) {
             Ok(v) => Some(v),
-            Err(_) => return Ok(error(400)),
+            Err(_) => return Ok(error(hyper::StatusCode::BAD_REQUEST)),
         }
     } else {
         None
     };
     if upgrade.is_some() && !route.websocket {
-        return Ok(error(403));
+        return Ok(error(hyper::StatusCode::FORBIDDEN));
     }
     let client_upgrade = upgrade.as_ref().map(|_| hyper::upgrade::on(&mut request));
     let method = request.method().to_string();
@@ -109,7 +109,7 @@ async fn forward(mut request: Request<Incoming>, context: Arc<Context>) -> io::R
     *request.uri_mut() = path_and_query.parse().map_err(io::Error::other)?;
     *request.version_mut() = hyper::Version::HTTP_11;
     if headers::clean(request.headers_mut(), upgrade.is_some()).is_err() {
-        return Ok(error(400));
+        return Ok(error(hyper::StatusCode::BAD_REQUEST));
     }
     headers::forwarded(request.headers_mut(), context.peer, secure, &authority)?;
     request
@@ -122,15 +122,17 @@ async fn forward(mut request: Request<Incoming>, context: Arc<Context>) -> io::R
     };
     let guest = match crate::server::backend(config, &route, id).await {
         Ok(v) => v,
-        Err(_) => return Ok(error(503)),
+        Err(_) => return Ok(error(hyper::StatusCode::SERVICE_UNAVAILABLE)),
     };
     let start = Instant::now();
     let incoming = Arc::new(AtomicU64::new(0));
     let (uploaded, mut upload_done) = tokio::sync::oneshot::channel();
-    let mut uploaded = Some(uploaded);
-    if hyper::body::Body::is_end_stream(request.body()) {
-        let _ = uploaded.take().unwrap().send(());
-    }
+    let uploaded = if hyper::body::Body::is_end_stream(request.body()) {
+        let _ = uploaded.send(());
+        None
+    } else {
+        Some(uploaded)
+    };
     let idle = Duration::from_secs(config.definition.limits.idle_timeout_secs.into());
     let request = request.map(|inner| RequestBody {
         idle,
@@ -160,11 +162,11 @@ async fn forward(mut request: Request<Incoming>, context: Arc<Context>) -> io::R
         _=&mut upload_done=>tokio::time::timeout(Duration::from_secs(config.definition.limits.handshake_timeout_secs.into()),&mut response).await.map_err(|_|io::Error::other("guest HTTP response timeout"))?,
     }.map_err(|_|io::Error::other("guest HTTP response failed"))?;
     if response.status() == 101 {
-        let Some(expected) = upgrade else {
-            return Ok(error(502));
+        let (Some(expected), Some(client_upgrade)) = (upgrade, client_upgrade) else {
+            return Ok(error(hyper::StatusCode::BAD_GATEWAY));
         };
         if expected.response(&response).is_err() {
-            return Ok(error(502));
+            return Ok(error(hyper::StatusCode::BAD_GATEWAY));
         }
         let guest_upgrade = hyper::upgrade::on(&mut response);
         headers::clean(response.headers_mut(), true)?;
@@ -182,9 +184,7 @@ async fn forward(mut request: Request<Incoming>, context: Arc<Context>) -> io::R
             let _keep = (lease, guard, context);
             let streams = tokio::time::timeout(
                 Duration::from_secs(config.definition.limits.handshake_timeout_secs.into()),
-                async {
-                    Ok::<_, hyper::Error>((client_upgrade.unwrap().await?, guest_upgrade.await?))
-                },
+                async { Ok::<_, hyper::Error>((client_upgrade.await?, guest_upgrade.await?)) },
             )
             .await;
             if let Ok(Ok((client, guest))) = streams {
@@ -239,6 +239,8 @@ fn empty() -> BoxBody<Bytes, io::Error> {
         .map_err(|never| match never {})
         .boxed()
 }
-fn error(status: u16) -> Reply {
-    Response::builder().status(status).body(empty()).unwrap()
+fn error(status: hyper::StatusCode) -> Reply {
+    let mut response = Response::new(empty());
+    *response.status_mut() = status;
+    response
 }

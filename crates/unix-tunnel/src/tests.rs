@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use super::*;
 use std::os::{
     fd::AsRawFd,
@@ -60,6 +61,7 @@ fn ipc_rejects_truncation_and_malformed_payloads_without_retaining_descriptors()
 }
 
 #[test]
+#[ignore = "requires a home directory without shared-writable ancestors"]
 fn path_checks_reject_writable_ancestors_symlinks_and_preserve_a_pinned_leaf() {
     let peer = unsafe { libc::getuid() };
     let base = if peer == 0 {
@@ -176,3 +178,5 @@ async fn queued_cancellation_does_not_launch_or_retain_a_permit() {
     drop(held);
     assert_eq!(connect::CONNECTORS.available_permits(), 32);
 }
+
+mod decide;

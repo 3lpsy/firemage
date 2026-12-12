@@ -88,5 +88,4 @@ pub(crate) fn truncate(text: &str, max: usize) -> &str {
 }
 
 #[cfg(test)]
-#[path = "tests/tail_tests.rs"]
 mod tests;

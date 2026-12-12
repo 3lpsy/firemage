@@ -32,5 +32,4 @@ pub fn ensure_guest_destinations<'a>(
 }
 
 #[cfg(test)]
-#[path = "tests/destinations_tests.rs"]
 mod tests;

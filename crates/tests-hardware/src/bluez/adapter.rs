@@ -17,8 +17,8 @@ impl Adapter {
         #[zbus(object_server)] server: &ObjectServer,
         #[zbus(connection)] connection: &Connection,
     ) -> fdo::Result<()> {
-        self.state.count(self.index, "StartDiscovery");
-        self.state.0.lock().unwrap().discovering[self.index] = true;
+        self.state.count(self.index, "StartDiscovery")?;
+        self.state.lock()?.discovering[self.index] = true;
         add_device(server, self.state.clone(), self.index)
             .await
             .map_err(|e| fdo::Error::Failed(e.to_string()))?;
@@ -32,8 +32,8 @@ impl Adapter {
         Ok(())
     }
     async fn stop_discovery(&self, #[zbus(connection)] connection: &Connection) -> fdo::Result<()> {
-        self.state.count(self.index, "StopDiscovery");
-        self.state.0.lock().unwrap().discovering[self.index] = false;
+        self.state.count(self.index, "StopDiscovery")?;
+        self.state.lock()?.discovering[self.index] = false;
         changed(
             connection,
             &adapter_path(self.index),
@@ -44,7 +44,7 @@ impl Adapter {
         Ok(())
     }
     fn set_discovery_filter(&self, filter: HashMap<String, OwnedValue>) -> fdo::Result<()> {
-        self.state.count(self.index, "SetDiscoveryFilter");
+        self.state.count(self.index, "SetDiscoveryFilter")?;
         if filter.len() > 8 {
             return Err(fdo::Error::InvalidArgs("filter too large".into()));
         }
@@ -54,7 +54,7 @@ impl Adapter {
         vec!["UUIDs", "RSSI", "Pathloss", "Transport", "DuplicateData"]
     }
     fn remove_device(&self, _device: zbus::zvariant::OwnedObjectPath) -> fdo::Result<()> {
-        self.state.count(self.index, "RemoveDevice");
+        self.state.count(self.index, "RemoveDevice")?;
         Err(fdo::Error::AccessDenied(
             "fixture forbids removal through BlueZ".into(),
         ))
@@ -85,7 +85,7 @@ impl Adapter {
     }
     #[zbus(property)]
     fn set_powered(&self, powered: bool) -> fdo::Result<()> {
-        self.state.count(self.index, "SetPowered");
+        self.state.count(self.index, "SetPowered")?;
         if powered {
             Ok(())
         } else {
@@ -93,8 +93,8 @@ impl Adapter {
         }
     }
     #[zbus(property)]
-    fn discovering(&self) -> bool {
-        self.state.0.lock().unwrap().discovering[self.index]
+    fn discovering(&self) -> fdo::Result<bool> {
+        Ok(self.state.lock()?.discovering[self.index])
     }
     #[zbus(property, name = "UUIDs")]
     fn uuids(&self) -> Vec<&str> {

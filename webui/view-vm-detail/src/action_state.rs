@@ -125,5 +125,4 @@ fn expected_state(action: &str) -> Option<&'static str> {
 }
 
 #[cfg(test)]
-#[path = "tests/action_state_tests.rs"]
 mod tests;

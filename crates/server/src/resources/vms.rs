@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 pub async fn list_vms(identity: Identity, State(app): State<App>) -> Result<Json<Vec<Vm>>> {
     Ok(Json(
         firemage_queries::vms(
-            &app.runtime.db,
+            &app.runtime.reads,
             if identity.user.admin {
                 None
             } else {
@@ -75,10 +75,10 @@ pub async fn action(
     let label = action.label();
     // Rebuild saves the spec, so it honors If-Match like a VM update.
     let vm = match action {
-        VmAction::Rebuild { rootfs } => {
+        VmAction::Rebuild { rootfs, start } => {
             let revision = crate::if_match::expected_revision(&headers, "VM's spec_revision")?;
             app.runtime
-                .rebuild_vm(&owner, &id, rootfs, revision.as_deref())
+                .rebuild_vm_with_start(&owner, &id, rootfs, revision.as_deref(), start)
                 .await?
         }
         action => app.runtime.action(&owner, &id, action).await?,
@@ -119,7 +119,7 @@ pub async fn output(
             &owner,
             &id,
             &query.path,
-            crate::runs::run_param(&query.run)?,
+            firemage_server_extractors::run_param(&query.run)?,
         )
         .await?;
     use base64::Engine;
@@ -149,9 +149,5 @@ pub(crate) async fn owned_vm(
     identity: &Identity,
     id: &str,
 ) -> anyhow::Result<firemage_orm::vms::Model> {
-    if identity.user.admin {
-        firemage_queries::vm_by_id(&app.runtime.db, id).await
-    } else {
-        firemage_queries::vm(&app.runtime.db, &identity.user.id, id).await
-    }
+    firemage_server_extractors::owned_vm(&app.runtime, identity, id).await
 }

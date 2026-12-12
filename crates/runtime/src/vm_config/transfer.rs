@@ -1,6 +1,6 @@
 use super::ImportOptions;
 use crate::Runtime;
-use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_wire::{
     Asset, ConfigAttachment, ConfigReference, VmConfigDocument, VmConfigPreview, VmSpec,
 };
@@ -26,7 +26,10 @@ impl Runtime {
                 aliases
                     .iter()
                     .find(|item| item.name == name)
-                    .with_context(|| format!("assign an alias to kernel {name} before exporting"))?
+                    .expected(
+                        firemage_errors::Kind::Conflict,
+                        format!("assign an alias to kernel {name} before exporting"),
+                    )?
                     .alias
                     .clone(),
             )
@@ -92,7 +95,7 @@ impl Runtime {
                 .routes
                 .iter()
                 .find(|route| route.id == attachment.route_id)
-                .context("service route not found")?;
+                .expected(firemage_errors::Kind::Conflict, "service route not found")?;
             services.push(firemage_wire::ConfigServiceAttachment {
                 name: map.alias,
                 route: route.name.clone(),
@@ -110,6 +113,7 @@ impl Runtime {
             vm: spec,
         };
         document.ensure_portable(allow_local)?;
+        tracing::debug!(vm = id, log_source = "config", "vm config exported");
         Ok(toml::to_string_pretty(&document)?)
     }
 
@@ -141,8 +145,10 @@ impl Runtime {
         let mounts = firemage_queries::mounts_available(&self.db, owner).await?;
         for attachment in &doc.mounts {
             let mut matching = mounts.iter().filter(|mount| mount.name == attachment.name);
-            let mount = matching.next().context("mount reference not found")?;
-            anyhow::ensure!(matching.next().is_none(), "ambiguous mount reference");
+            let mount = matching
+                .next()
+                .expected(firemage_errors::Kind::Invalid, "mount reference not found")?;
+            firemage_errors::ensure_valid!(matching.next().is_none(), "ambiguous mount reference");
             doc.vm.mounts.push(attachment.resolve(mount.id.clone()));
             references.push(reference("Mount", &attachment.name));
         }
@@ -152,7 +158,7 @@ impl Runtime {
             let policy = policies
                 .iter()
                 .find(|policy| &policy.alias == alias)
-                .with_context(|| {
+                .expected(firemage_errors::Kind::Invalid, {
                     format!("egress policy alias {alias:?} was not found in this owner's library")
                 })?;
             policy_ids.push(policy.id.clone());
@@ -167,8 +173,12 @@ impl Runtime {
         if let Some(alias) = &doc.kernel_alias {
             self.kernels().await?;
             let aliases = firemage_queries::kernel_aliases(&self.db).await?;
-            let kernel = aliases.iter().find(|item| &item.alias == alias)
-                .with_context(|| format!("kernel alias {alias:?} was not found; add it in Kernels or edit this reference"))?;
+            let kernel = aliases.iter().find(|item| &item.alias == alias).expected(
+                firemage_errors::Kind::Invalid,
+                format!(
+                    "kernel alias {alias:?} was not found; add it in Kernels or edit this reference"
+                ),
+            )?;
             doc.vm.kernel = Some(Asset::Kernel {
                 name: kernel.name.clone(),
             });
@@ -180,7 +190,7 @@ impl Runtime {
                 .iter()
                 .find(|asset| asset.alias == alias)
                 .map(|asset| asset.id.clone())
-                .with_context(|| {
+                .expected(firemage_errors::Kind::Invalid, {
                     format!("asset alias {alias:?} was not found in this owner's library")
                 })
         };

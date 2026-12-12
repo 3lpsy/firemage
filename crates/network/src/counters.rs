@@ -12,13 +12,13 @@ pub struct Counter {
 /// Reads `nft -j list table netdev <table>` and keys the rule counters by their comment.
 pub async fn counters(id: &str) -> anyhow::Result<BTreeMap<String, Counter>> {
     let _guard = crate::services::network_lock().lock().await;
-    let mut totals = crate::services::counter_offset(id);
+    let mut totals = crate::services::counter_offset(id)?;
     add_counters(&mut totals, raw_counters(id).await?);
     Ok(totals)
 }
 
 /// The already-banked prefix is excluded when a new capture interval starts.
-pub fn counter_offset(id: &str) -> BTreeMap<String, Counter> {
+pub fn counter_offset(id: &str) -> anyhow::Result<BTreeMap<String, Counter>> {
     crate::services::counter_offset(id)
 }
 

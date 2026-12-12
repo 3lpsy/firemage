@@ -117,7 +117,7 @@ async fn duplicate_background_recovery_is_bounded_before_queue_admission_and_kee
     .await
     .unwrap();
     let pid = std::process::id() as i32;
-    let process_start = crate::process::identity(pid).unwrap();
+    let process_start = firemage_runtime_process::identity(pid).unwrap();
     firemage_queries::set_process(&db, &row.id, pid, process_start.clone())
         .await
         .unwrap();
@@ -266,3 +266,5 @@ async fn duplicate_background_recovery_is_bounded_before_queue_admission_and_kee
     runtime.mount_supervisors.lock().unwrap().remove(&row.id);
     server.abort();
 }
+
+mod shutdown;

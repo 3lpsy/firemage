@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use super::*;
 use crate::HardwareFence;
 use firemage_hardware_usbmuxd::{UsbmuxdBroker, UsbmuxdReply, UsbmuxdRequest, plist::Value};

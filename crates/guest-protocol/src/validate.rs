@@ -7,6 +7,7 @@ pub const RESERVED_SESSION: &str = "main";
 const MAX_ARGS: usize = 64;
 const MAX_ARG_BYTES: usize = 4096;
 const MAX_COMMAND_BYTES: usize = 16_384;
+const MAX_CWD_BYTES: usize = 4096;
 
 pub fn validate_size(rows: u16, cols: u16) -> io::Result<()> {
     if !(1..=1000).contains(&rows) || !(1..=1000).contains(&cols) {
@@ -48,6 +49,16 @@ pub fn validate_attach(
     validate_size(rows, cols)?;
     validate_command(command)?;
     user.map_or(Ok(()), validate_user)
+}
+
+/// An absolute guest directory of at most 4 KiB without NUL; the guest checks it exists.
+pub fn validate_cwd(cwd: &str) -> io::Result<()> {
+    if !cwd.starts_with('/') || cwd.len() > MAX_CWD_BYTES || cwd.contains('\0') {
+        return Err(invalid(
+            "working directory must be an absolute guest path of at most 4096 bytes",
+        ));
+    }
+    Ok(())
 }
 
 /// `^[a-z0-9][a-z0-9._-]{0,31}$`; callers refuse `RESERVED_SESSION` where it applies.

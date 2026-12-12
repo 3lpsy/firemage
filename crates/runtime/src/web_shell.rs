@@ -1,6 +1,8 @@
 use crate::Runtime;
 use anyhow::Context;
-use firemage_wire::{Asset, BootFile, FileEncoding, IsolationMode, ShellTarget, VmSpec};
+use firemage_wire::{
+    Asset, BootFile, FileEncoding, IsolationMode, ShellSessionDefinition, ShellTarget, VmSpec,
+};
 use std::path::PathBuf;
 use tokio::io::AsyncReadExt;
 
@@ -15,7 +17,7 @@ impl Runtime {
         {
             return Ok(());
         }
-        crate::ensure_socket_path_fits(&self.config.data_dir())
+        firemage_runtime_host_checks::ensure_socket_path_fits(&self.config.data_dir())
     }
 
     pub(crate) async fn guest_binary_file(&self) -> anyhow::Result<BootFile> {
@@ -42,7 +44,9 @@ impl Runtime {
             );
             bytes
         } else {
-            firemage_guest_bundle::bytes().to_vec()
+            firemage_guest_bundle::bytes()
+                .map_err(anyhow::Error::msg)?
+                .to_vec()
         };
         firemage_guest_bundle::validate(&bytes)
             .map_err(anyhow::Error::msg)
@@ -63,7 +67,7 @@ impl Runtime {
             && matches!(spec.rootfs, Some(Asset::Oci { .. }))
             && self.directory(id).join("rootfs.ext4").try_exists()?
         {
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 self.prepared_init_version(id, spec).is_some_and(|version| {
                     matches!(
                         version.as_slice(),
@@ -82,7 +86,7 @@ impl Runtime {
         } else {
             let legacy = self.directory(&row.id).join("shell/vsock.sock");
             // Keep every previously bindable path stable for running and prepared VMMs.
-            if legacy.as_os_str().len() < crate::sockets::UNIX_PATH_MAX {
+            if legacy.as_os_str().len() < firemage_runtime_host_checks::UNIX_PATH_MAX {
                 legacy
             } else {
                 self.compact_guest_directory(&row.id).join("s")
@@ -107,7 +111,7 @@ impl Runtime {
         let socket = self.shell_socket(row, spec);
         anyhow::ensure!(
             spec.security.mode == IsolationMode::Jailed
-                || socket.as_os_str().len() < crate::sockets::UNIX_PATH_MAX,
+                || socket.as_os_str().len() < firemage_runtime_host_checks::UNIX_PATH_MAX,
             "guest socket path exceeds Linux limit"
         );
         let parent = socket.parent().context("missing shell socket parent")?;
@@ -149,29 +153,30 @@ impl Runtime {
     ) -> anyhow::Result<()> {
         let row = firemage_queries::vm(&self.db, owner, id).await?;
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             spec.web_terminal.is_some() && spec.socket.is_none(),
             "Web Terminal is disabled"
         );
         if *target == ShellTarget::Main && firemage_wire::main_config(&spec).is_none() {
             return Err(NoMainTerminal.into());
         }
-        anyhow::ensure!(row.state == "running", "Web Shell requires a running VM");
+        firemage_errors::ensure_state!(row.state == "running", "Web Shell requires a running VM");
         Ok(())
     }
 
-    // Resolve the assigned socket under the VM lock; clients never supply host paths. The spec
-    // comes from the same locked read so the relay's default command matches this connection.
+    // Resolve the assigned socket under the VM lock; clients never supply host paths. The spec and
+    // added sessions come from the same locked read so the relay's launch matches this connection.
     pub async fn connect_shell(
         &self,
         owner: &str,
         id: &str,
         target: &ShellTarget,
-    ) -> anyhow::Result<(crate::ShellConnection, VmSpec)> {
+    ) -> anyhow::Result<(crate::ShellConnection, VmSpec, Vec<ShellSessionDefinition>)> {
         let _guard = self.lock(id).await;
         self.ensure_shell_access(owner, id, target).await?;
         let row = firemage_queries::vm(&self.db, owner, id).await?;
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
+        let added = firemage_queries::added_shell_sessions(&self.db, owner, id).await?;
         if spec.security.mode == IsolationMode::Jailed {
             self.ensure_jail_process(&row, true).await?;
         }
@@ -186,7 +191,7 @@ impl Runtime {
                 },
             )
             .await?;
-        Ok((self.track_shell_connection(id, stream)?, spec))
+        Ok((self.track_shell_connection(id, stream)?, spec, added))
     }
 }
 
@@ -205,5 +210,4 @@ impl std::fmt::Display for NoMainTerminal {
 impl std::error::Error for NoMainTerminal {}
 
 #[cfg(test)]
-#[path = "tests/web_shell_tests.rs"]
 mod tests;

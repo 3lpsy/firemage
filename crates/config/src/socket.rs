@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::Server;
 use anyhow::Context;
 use std::{

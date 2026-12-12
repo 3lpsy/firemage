@@ -1,0 +1,20 @@
+[package]
+name = "firemage-webui-view-vms"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dioxus = { workspace = true }
+serde_json = { workspace = true }
+firemage-webui-provider-api = { workspace = true }
+firemage-webui-provider-auth = { workspace = true }
+firemage-webui-component-controls = { workspace = true }
+firemage-webui-view-vm-detail = { workspace = true }
+firemage-webui-view-vm-editor = { workspace = true }
+firemage-webui-routes = { workspace = true }
+firemage-webui-component-vm-transfer = { workspace = true }
+gloo-timers = { workspace = true }
+
+[lints]
+workspace = true

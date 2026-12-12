@@ -16,10 +16,9 @@ pub use manager::{
     BrokerConnection, BrokerGroup, BrokerHandler, BrokerRoute, EgressManager, Replacement,
 };
 pub use sink::{EgressSink, NoopSink, ProxyEvent, ProxyKind, Redacted, WebSocketSink};
-mod transport;
 #[cfg(test)]
-#[path = "tests/transport_tests.rs"]
-mod transport_tests;
+mod tests;
+mod transport;
 pub use transport::validate_ca_pem;
 
 mod websocket;

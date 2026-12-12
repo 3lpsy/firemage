@@ -22,7 +22,9 @@ impl<'a> MetadataRequest<'a> {
         route: Option<&dyn MetadataRouteResolver>,
         resolver: &'a dyn SecretResolver,
     ) -> anyhow::Result<Self> {
-        profile.ensure_valid().map_err(anyhow::Error::msg)?;
+        profile
+            .ensure_valid()
+            .map_err(|error| firemage_errors::invalid!("{error}"))?;
         let mut route = match &profile.connection.route {
             firemage_credentials_types::OutboundRoute::Direct => MetadataRoute {
                 policy: firemage_outbound::ClientPolicy::default(),
@@ -35,7 +37,9 @@ impl<'a> MetadataRequest<'a> {
             firemage_credentials_types::OutboundRoute::Proxy { .. } => {
                 route
                     .ok_or_else(|| {
-                        anyhow::anyhow!("metadata proxy route requires host authorization")
+                        firemage_errors::invalid!(
+                            "metadata proxy route requires host authorization"
+                        )
                     })?
                     .resolve(profile)
                     .await?
@@ -45,10 +49,11 @@ impl<'a> MetadataRequest<'a> {
             profile.connection.route,
             firemage_credentials_types::OutboundRoute::Proxy { .. }
         ) {
-            anyhow::ensure!(
-                route.policy.proxy.is_some(),
-                "metadata proxy route is unavailable"
-            );
+            if !(route.policy.proxy.is_some()) {
+                return Err(firemage_errors::unavailable!(
+                    "metadata proxy route is unavailable"
+                ));
+            };
             route.policy.require_proxy = true;
         }
         route.policy.timeout = std::time::Duration::from_secs(5);

@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use std::ffi::CString;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};

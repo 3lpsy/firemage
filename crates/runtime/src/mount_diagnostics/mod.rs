@@ -8,7 +8,4 @@ mod watch;
 mod cleanup;
 mod failure;
 #[cfg(test)]
-#[path = "tests/resolution_tests.rs"]
-mod resolution_tests;
-#[cfg(test)]
 mod tests;

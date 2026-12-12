@@ -216,9 +216,4 @@ fn failure(error: &io::Error, version: u32) -> Response {
 }
 
 #[cfg(test)]
-#[path = "tests/server_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "tests/binding_tests.rs"]
-mod binding_tests;

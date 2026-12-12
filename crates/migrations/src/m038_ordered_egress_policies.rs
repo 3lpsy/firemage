@@ -59,7 +59,7 @@ impl MigrationTrait for Migration {
             .await?;
         let backend = tx.get_database_backend();
         let rows = tx
-            .query_all(
+            .query_all_raw(
                 backend.build(
                     &Query::select()
                         .columns(["id", "owner_id", "spec"].map(Alias::new))
@@ -113,7 +113,7 @@ impl MigrationTrait for Migration {
                 let policy = policy
                     .as_str()
                     .ok_or_else(|| DbErr::Custom("invalid policy ID".into()))?;
-                tx.execute(
+                tx.execute_raw(
                     backend.build(
                         &Query::insert()
                             .into_table(Alias::new("vm_egress_policies"))
@@ -129,7 +129,7 @@ impl MigrationTrait for Migration {
                 )
                 .await?;
             }
-            tx.execute(
+            tx.execute_raw(
                 backend.build(
                     &Query::update()
                         .table(Alias::new("vms"))

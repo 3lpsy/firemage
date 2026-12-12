@@ -112,5 +112,4 @@ fn lines<S: Default>(source: &str, tokenize: impl Fn(&str, &mut S, &mut Spans)) 
 }
 
 #[cfg(test)]
-#[path = "../tests/language_tests.rs"]
 mod tests;

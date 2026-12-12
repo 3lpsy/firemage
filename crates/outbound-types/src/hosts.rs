@@ -42,7 +42,7 @@ impl DelegatedHosts {
 
 pub(crate) fn ensure_pattern(pattern: &str) -> anyhow::Result<()> {
     let host = pattern.strip_prefix("*.").unwrap_or(pattern);
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         host.len() <= 253
             && host.parse::<std::net::IpAddr>().is_err()
             && host.contains('.')

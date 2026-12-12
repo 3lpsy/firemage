@@ -104,17 +104,19 @@ impl Worker {
         };
         let process = tokio::time::timeout_at(
             deadline,
-            tokio::task::spawn_blocking(move || {
-                let worker = firemage_worker_sandbox::launch(&config, &worker, None)?;
-                if canceled.is_cancelled() {
-                    drop(worker);
-                    return Err(std::io::Error::other("credential startup canceled"));
-                }
-                Ok::<_, std::io::Error>(Process {
-                    worker: Some(worker),
-                    permit: Some(permit),
-                })
-            }),
+            tokio::task::spawn_blocking(firemage_trace_context::in_current_context_blocking(
+                move || {
+                    let worker = firemage_worker_sandbox::launch(&config, &worker, None)?;
+                    if canceled.is_cancelled() {
+                        drop(worker);
+                        return Err(std::io::Error::other("credential startup canceled"));
+                    }
+                    Ok::<_, std::io::Error>(Process {
+                        worker: Some(worker),
+                        permit: Some(permit),
+                    })
+                },
+            )),
         )
         .await
         .map_err(|_| anyhow::anyhow!("credential startup exceeded 15 seconds"))???;

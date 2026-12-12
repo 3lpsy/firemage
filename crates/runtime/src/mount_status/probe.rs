@@ -32,7 +32,9 @@ impl Runtime {
             read_progress(&request, &mut stream).await
         })
         .await
-        .map_err(|_| anyhow::anyhow!("guest mount status timed out"))?
+        .map_err(|_| firemage_errors::upstream!("guest mount status timed out"))?
+        // Every failure past the request is the guest's: unreachable, slow or out of protocol.
+        .map_err(|error| firemage_errors::mark(firemage_errors::Kind::Upstream, error))
     }
 }
 

@@ -105,6 +105,7 @@ function terminalFixture(selection = "") {
     onSelectionChange(callback) { this.listeners.selection = callback; return { dispose() {} }; },
     onWriteParsed(callback) { this.listeners.parsed = callback; return { dispose() {} }; },
     attachCustomKeyEventHandler(callback) { this.key = callback; },
+    clearSelection() { this.selection = ""; this.listeners.selection?.(); },
   };
 }
 
@@ -113,6 +114,50 @@ test("terminal selection is exact, including whitespace; fallback joins wrapped 
     assert.equal(terminalText(terminalFixture(selection)), selection);
   }
   assert.equal(terminalText(terminalFixture()), "long  line\nnext");
+});
+
+test("Ctrl+C copies a selection and interrupts only without one", async () => {
+  globalThis.CustomEvent = class extends Event { constructor(type, { detail }) { super(type); this.detail = detail; } };
+  const container = new EventTarget();
+  container.id = "shell";
+  globalThis.document = new EventTarget();
+  document.getElementById = id => id === container.id ? container : null;
+  const terminal = terminalFixture("partial output");
+  const events = [];
+  const stop = observeTerminalCopy("shell", (kind, value) => events.push([kind, value]));
+  const binding = bindTerminalCopy(terminal, container);
+  const press = (type, more = {}) => {
+    const event = { type, ctrlKey: true, key: "c", preventDefault() { this.prevented = true; }, ...more };
+    return [terminal.key(event), event.prevented === true];
+  };
+  assert.deepEqual(press("keydown"), [false, true]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(copied, "partial output");
+  assert.deepEqual(events.at(-1), ["feedback", "Copied"]);
+  // The selection is gone, yet this press's repeat and keyup still stay out of the guest.
+  assert.equal(terminal.selection, "");
+  assert.deepEqual(press("keydown", { repeat: true }), [false, true]);
+  assert.deepEqual(press("keyup"), [false, true]);
+  copied = undefined;
+  assert.deepEqual(press("keydown"), [true, false]);
+  assert.deepEqual(press("keyup"), [true, false]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(copied, undefined);
+  // A refused clipboard keeps the selection for the Copy control.
+  terminal.selection = "kept";
+  navigator.clipboard.writeText = async () => { throw new Error("Permission denied"); };
+  assert.deepEqual(press("keydown"), [false, true]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(terminal.selection, "kept");
+  assert.deepEqual(events.at(-1), ["feedback", "Permission denied"]);
+  // Ctrl+Shift+C copies and leaves the selection in place.
+  navigator.clipboard.writeText = async value => { copied = value; };
+  assert.deepEqual(press("keydown", { shiftKey: true, key: "C" }), [false, true]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(copied, "kept");
+  assert.equal(terminal.selection, "kept");
+  binding.dispose();
+  stop();
 });
 
 test("terminal binding updates labels, reports keyboard denial and disposes listeners", async () => {
@@ -135,7 +180,6 @@ test("terminal binding updates labels, reports keyboard denial and disposes list
   assert.equal(key.prevented, true);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(events.at(-1), ["feedback", "Permission denied"]);
-  assert.equal(terminal.key({ ...key, shiftKey: false }), true);
   assert.equal(terminal.key({ ...key, altKey: true }), true);
   assert.equal(terminal.key({ ...key, metaKey: true }), true);
   terminal.selection = "";

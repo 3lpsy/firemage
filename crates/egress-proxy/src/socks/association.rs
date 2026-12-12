@@ -184,5 +184,4 @@ async fn forward_response(
 }
 
 #[cfg(test)]
-#[path = "tests/response_tests.rs"]
-mod response_tests;
+mod tests;

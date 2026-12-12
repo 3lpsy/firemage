@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use firemage_unix_tunnel::{HostEndpoint, ReservedPeers};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::PathBuf};
@@ -54,7 +54,7 @@ fn bus_socket() -> PathBuf {
 
 impl HardwareHost {
     pub fn ensure_valid(&self) -> Result<()> {
-        ensure!(
+        firemage_errors::ensure_valid!(
             self.uid > 0 && self.uid < u32::MAX && self.gid > 0 && self.gid < u32::MAX,
             "set [server.hardware] uid and gid to a dedicated non-root account"
         );
@@ -73,18 +73,18 @@ impl HardwareHost {
             .as_ref()
             .and_then(|bluetooth| bluetooth.adapters.as_ref())
         {
-            ensure!(
+            firemage_errors::ensure_valid!(
                 !adapters.is_empty(),
                 "omit adapters to use every BlueZ adapter"
             );
-            ensure!(
+            firemage_errors::ensure_valid!(
                 adapters.len() <= 16,
                 "Bluetooth accepts at most 16 host adapter identities"
             );
             let mut seen = BTreeSet::new();
             for adapter in adapters {
                 firemage_hardware_types::ensure_bluetooth_address(adapter)?;
-                ensure!(seen.insert(adapter), "duplicate Bluetooth adapter");
+                firemage_errors::ensure_valid!(seen.insert(adapter), "duplicate Bluetooth adapter");
             }
         }
         Ok(())
@@ -117,11 +117,4 @@ impl HardwareHost {
             reserved: reserved.clone(),
         }
     }
-}
-
-pub(crate) fn parse(value: &str) -> Result<HardwareHost, String> {
-    let config: HardwareHost = serde_json::from_str(value)
-        .map_err(|_| "hardware requires a JSON host configuration".to_owned())?;
-    config.ensure_valid().map_err(|error| error.to_string())?;
-    Ok(config)
 }

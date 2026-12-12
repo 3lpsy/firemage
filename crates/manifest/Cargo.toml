@@ -1,17 +1,22 @@
 [package]
 name = "firemage-manifest"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow.workspace = true
-libc.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-toml.workspace = true
-firemage-redact = { path = "../redact" }
-firemage-wire = { path = "../wire" }
+firemage-errors = { workspace = true }
+anyhow = { workspace = true }
+libc = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+firemage-redact = { workspace = true }
+firemage-wire = { workspace = true }
 
 [dev-dependencies]
-tempfile.workspace = true
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

@@ -13,9 +13,11 @@ impl S3Storage {
         self.ensure_visible(path)?;
         expected
             .ensure_valid(path, self.grant.limits.max_file_bytes)
-            .map_err(anyhow::Error::msg)?;
+            .map_err(|error| firemage_errors::invalid!("{error}"))?;
         let EntryKind::File { size, digest } = &expected.kind else {
-            anyhow::bail!("only regular files have readable data");
+            return Err(firemage_errors::invalid!(
+                "only regular files have readable data"
+            ));
         };
         let response = Self::checked(
             self.send(
@@ -28,7 +30,7 @@ impl S3Storage {
             .await?,
         )?;
         let (actual_size, actual_digest) = self.hash_response(response, output, *size).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             actual_size == *size && actual_digest == *digest,
             "object changed during read"
         );
@@ -70,14 +72,14 @@ impl S3Storage {
         }
         desired
             .ensure_valid(path, self.grant.limits.max_file_bytes)
-            .map_err(anyhow::Error::msg)?;
+            .map_err(|error| firemage_errors::invalid!("{error}"))?;
         let _guard = self.scan_lock.lock().await;
         let parent = crate::observe::implicit_directory();
         let expected =
             expected.or_else(|| matches!(desired.kind, EntryKind::Directory).then_some(&parent));
         let version = self.precondition(path, expected).await?;
         self.invalidate(path)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             expected.is_none_or(
                 |e| std::mem::discriminant(&e.kind) == std::mem::discriminant(&desired.kind)
             ),
@@ -121,7 +123,7 @@ impl S3Storage {
         if version.is_none() {
             return Ok(());
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             self.capabilities.conditional_delete || self.grant.allow_uncoordinated_writes,
             "backend lacks verified conditional delete support"
         );
@@ -155,7 +157,7 @@ impl S3Storage {
         } else {
             self.capabilities.conditional_put
         };
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             supported || self.grant.allow_uncoordinated_writes,
             "backend lacks verified conditional write support"
         );

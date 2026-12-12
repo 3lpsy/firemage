@@ -2,6 +2,7 @@ pub(super) use super::classification::classify;
 use super::classification::failure_code;
 use super::state::{Entry, Outcome};
 use crate::Runtime;
+use crate::state_lock::StateLock;
 use firemage_mount_types::MountErrorCode;
 use firemage_mount_worker::{AttachmentState, SyncResult, WorkerStatus};
 use std::time::Duration;
@@ -41,7 +42,7 @@ pub(super) async fn poll(runtime: &Runtime, entry: &mut Entry) {
                         .record_mount_failure(entry.work.id(), &entry.work.row.id, failure)
                         .await
                 {
-                    tracing::warn!(mount=entry.work.id(), %error, "mount failure diagnostics could not be saved");
+                    tracing::warn!(vm=%entry.work.row.id, mount=entry.work.id(), %error, "mount failure diagnostics could not be saved");
                 }
                 let (client, key) = (active.client.clone(), active.operation.clone());
                 let acknowledged =
@@ -118,6 +119,11 @@ async fn completed(
         )
         .await;
     } else {
+        if entry.outcome == Outcome::Committed {
+            tracing::debug!(vm=%entry.work.row.id, mount=entry.work.id(), "mount sync committed");
+        } else {
+            tracing::info!(vm=%entry.work.row.id, mount=entry.work.id(), after_failures=entry.failures, "mount synced");
+        }
         entry.active = None;
         entry.outcome = Outcome::Committed;
         entry.failures = 0;
@@ -164,8 +170,7 @@ async fn retry(runtime: &Runtime, entry: &mut Entry, health: Health) {
                     .is_some_and(|ids| ids.iter().any(|id| id == entry.work.id()))
                     && !runtime
                         .mount_leases
-                        .lock()
-                        .expect("mount leases")
+                        .lock_checked("mount leases")?
                         .contains_key(&(entry.work.row.id.clone(), entry.work.id().into())),
                 "mount reconnect stream retirement was not acknowledged"
             );
@@ -179,6 +184,7 @@ async fn retry(runtime: &Runtime, entry: &mut Entry, health: Health) {
     }
     runtime.publish_mount_failure(&entry.work, code).await;
     entry.retry(code);
+    tracing::warn!(vm=%entry.work.row.id, mount=entry.work.id(), code=?code, failures=entry.failures, "mount sync failed; retrying");
 }
 
 async fn health(runtime: &Runtime, entry: &Entry) -> Option<Health> {
@@ -200,7 +206,7 @@ async fn health(runtime: &Runtime, entry: &Entry) -> Option<Health> {
         .record_mount_diagnostics(entry.work.id(), &status)
         .await
     {
-        tracing::warn!(mount=entry.work.id(), %error, "mount diagnostics could not be saved");
+        tracing::warn!(vm=%entry.work.row.id, mount=entry.work.id(), %error, "mount diagnostics could not be saved");
     }
     status_health(&status, &entry.work.row.id)
 }
@@ -241,7 +247,6 @@ fn status_health(status: &WorkerStatus, vm: &str) -> Option<Health> {
 }
 
 #[cfg(test)]
-#[path = "tests/health_tests.rs"]
 mod tests;
 
 async fn capture_diagnostics(
@@ -254,6 +259,6 @@ async fn capture_diagnostics(
             .record_mount_diagnostics(entry.work.id(), &status)
             .await
     {
-        tracing::warn!(mount=entry.work.id(), %error, "mount diagnostics could not be saved");
+        tracing::warn!(vm=%entry.work.row.id, mount=entry.work.id(), %error, "mount diagnostics could not be saved");
     }
 }

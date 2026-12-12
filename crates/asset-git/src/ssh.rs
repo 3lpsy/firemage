@@ -37,14 +37,14 @@ pub(crate) fn connect(operation: Arc<Operation>, source: &str) -> anyhow::Result
         let url = url::Url::parse(source)?;
         let host = url
             .host_str()
-            .ok_or_else(|| anyhow::anyhow!("SSH host missing"))?;
+            .ok_or_else(|| firemage_errors::invalid!("SSH host missing"))?;
         let port = url.port().unwrap_or(22);
         let auth = captured
             .context
             .auth
             .ssh
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("SSH credentials missing"))?;
+            .ok_or_else(|| firemage_errors::invalid!("SSH credentials missing"))?;
         let probe = captured.context.client.connect_stream(host, port).await?;
         let key = firemage_identity_trust::probe_host_key(probe).await?;
         captured
@@ -102,7 +102,7 @@ fn repository_path(url: &url::Url) -> anyhow::Result<String> {
             let digits = [encoded.next(), encoded.next()];
             let digits = digits.map(|digit| digit.and_then(|digit| char::from(digit).to_digit(16)));
             let [Some(high), Some(low)] = digits else {
-                anyhow::bail!("invalid SSH repository escape")
+                return Err(firemage_errors::invalid!("invalid SSH repository escape"));
             };
             bytes.push((high * 16 + low) as u8);
         } else {
@@ -110,7 +110,7 @@ fn repository_path(url: &url::Url) -> anyhow::Result<String> {
         }
     }
     let path = String::from_utf8(bytes)?;
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         path.starts_with('/') && !path.contains('\'') && !path.chars().any(char::is_control),
         "invalid SSH repository path"
     );

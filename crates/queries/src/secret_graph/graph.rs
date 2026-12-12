@@ -95,7 +95,7 @@ pub async fn ensure_secret_graph_replacements(
             }
         }
     }
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         edges.len() <= 4096,
         "credential dependency graph exceeds 4096 resources"
     );
@@ -103,7 +103,7 @@ pub async fn ensure_secret_graph_replacements(
         if matches!(node, SecretDependency::Secret(_)) {
             for dependency in dependencies {
                 if let SecretDependency::Provider(id) = dependency {
-                    anyhow::ensure!(
+                    firemage_errors::ensure_valid!(
                         vault_providers.contains(id),
                         "Secret source requires a Vault provider owned by this account"
                     );
@@ -157,22 +157,22 @@ fn visit(
     complete: &mut BTreeMap<SecretDependency, usize>,
 ) -> anyhow::Result<usize> {
     if let Some(depth) = complete.get(node) {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             active.len() + depth <= 32,
             "credential dependency graph exceeds depth 32"
         );
         return Ok(*depth);
     }
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         active.len() < 32,
         "credential dependency graph exceeds depth 32"
     );
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         !active.contains(node),
         "credential dependency cycle: {active:?} -> {node:?}"
     );
     let next = edges.get(node).ok_or_else(|| {
-        anyhow::anyhow!("credential dependency does not belong to this owner: {node:?}")
+        firemage_errors::invalid!("credential dependency does not belong to this owner: {node:?}")
     })?;
     active.push(node.clone());
     let mut depth = 1;
@@ -189,10 +189,7 @@ pub async fn reserve_secret_graph(db: &impl ConnectionTrait, owner: &str) -> any
     firemage_wire::ensure_asset_id(owner)?;
     use firemage_orm::users;
     let result = users::Entity::update_many()
-        .col_expr(
-            users::Column::Disabled,
-            Expr::col(users::Column::Disabled).into(),
-        )
+        .col_expr(users::Column::Disabled, Expr::col(users::Column::Disabled))
         .filter(users::Column::Id.eq(owner))
         .filter(
             Condition::any()
@@ -201,6 +198,6 @@ pub async fn reserve_secret_graph(db: &impl ConnectionTrait, owner: &str) -> any
         )
         .exec(db)
         .await?;
-    anyhow::ensure!(result.rows_affected == 1, "credential owner is unavailable");
+    firemage_errors::ensure_state!(result.rows_affected == 1, "credential owner is unavailable");
     Ok(())
 }

@@ -133,5 +133,4 @@ pub fn apply_batch_sequential<E: Endpoint + ?Sized>(
 }
 
 #[cfg(test)]
-#[path = "tests/batch_tests.rs"]
 mod tests;

@@ -74,21 +74,21 @@ impl VmEntry {
     /// Exactly one of `file`, `config` or `base`; `base` needs `config.vm.name` and is the
     /// only form that takes `append`. `number` is the 1-based entry position.
     pub fn ensure_shape(&self, number: usize) -> anyhow::Result<()> {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.base.is_none() || self.file.is_none(),
             "VM entry {number}: base and file are exclusive"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.append.is_none() || self.base.is_some(),
             "VM entry {number}: append needs base"
         );
         if self.base.is_some() {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 self.config.as_ref().and_then(VmConfig::name).is_some(),
                 "VM entry {number}: base needs config.vm.name"
             );
         } else {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 self.file.is_some() != self.config.is_some(),
                 "VM entry {number} needs exactly one of file, config or base"
             );

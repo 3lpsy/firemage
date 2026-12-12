@@ -1,10 +1,8 @@
 use super::*;
 use firemage_wire::{NetworkAttachment, NetworkPolicy, NetworkSpec};
 
-#[path = "tests/guard_replacement_tests.rs"]
-mod guard_replacement_tests;
-#[path = "tests/recovery_tests.rs"]
-mod recovery_tests;
+mod guard_replacement;
+mod recovery;
 
 #[test]
 #[ignore = "requires unshare user/network namespaces and nft kernel support"]
@@ -49,7 +47,7 @@ fn validate_kernel_rules(udp_and_logging: bool) {
         NetworkPolicy::Unrestricted,
     ] {
         update.network.policy = policy;
-        remember(&update);
+        remember(&update).unwrap();
         {
             let mut all = states().lock().unwrap();
             let state = all.get_mut(id).unwrap();
@@ -97,7 +95,7 @@ fn validate_kernel_rules(udp_and_logging: bool) {
             "{}\n{rendered}",
             String::from_utf8_lossy(&result.stderr)
         );
-        forget(id);
+        forget(id).unwrap();
     }
 }
 
@@ -145,7 +143,7 @@ fn return_grants_follow_mac_drop_and_pin_both_transport_ports() {
             rate: 100,
         }),
     );
-    remember(&update);
+    remember(&update).unwrap();
     states().lock().unwrap().get_mut(id).unwrap().grants.insert(
         "lease".into(),
         ServiceConnectionGrant {
@@ -169,13 +167,13 @@ fn return_grants_follow_mac_drop_and_pin_both_transport_ports() {
     );
     assert!(!rendered.contains("elements = {  }"));
     assert!(!rendered.contains("tcp sport 3000 accept"));
-    forget(id);
+    forget(id).unwrap();
 }
 #[test]
 fn policy_replacement_retains_grants_but_other_vms_are_unchanged() {
     let id = "11111111-2222-4333-8444-999999999992";
     let mut update = context(id, None);
-    remember(&update);
+    remember(&update).unwrap();
     states().lock().unwrap().get_mut(id).unwrap().grants.insert(
         "lease".into(),
         ServiceConnectionGrant {
@@ -188,7 +186,7 @@ fn policy_replacement_retains_grants_but_other_vms_are_unchanged() {
     );
     update.ports = vec![3128];
     update.network.policy = NetworkPolicy::FiremageOnly;
-    remember(&update);
+    remember(&update).unwrap();
     let rendered = render(id, rules(&update)).unwrap();
     let mut moved = update.clone();
     moved.attachment.address = Some("172.30.0.3".parse().unwrap());
@@ -228,7 +226,7 @@ fn policy_replacement_retains_grants_but_other_vms_are_unchanged() {
     let other = context("11111111-2222-4333-8444-999999999993", None);
     let unchanged = rules(&other);
     assert_eq!(render(&other.id, unchanged.clone()).unwrap(), unchanged);
-    forget(id);
+    forget(id).unwrap();
 }
 
 #[test]
@@ -241,7 +239,7 @@ fn monitoring_replacements_keep_service_grants_and_bank_each_counter_interval() 
             rate: 100,
         }),
     );
-    remember(&update);
+    remember(&update).unwrap();
     states().lock().unwrap().get_mut(id).unwrap().grants.insert(
         "lease".into(),
         ServiceConnectionGrant {
@@ -262,10 +260,11 @@ fn monitoring_replacements_keep_service_grants_and_bank_each_counter_interval() 
             },
         )]
         .into(),
-    );
+    )
+    .unwrap();
     update.monitor = None;
-    remember(&update);
-    assert!(!is_monitored(id));
+    remember(&update).unwrap();
+    assert!(!is_monitored(id).unwrap());
     assert!(
         render(id, rules(&update))
             .unwrap()
@@ -275,7 +274,7 @@ fn monitoring_replacements_keep_service_grants_and_bank_each_counter_interval() 
         group: Some(32),
         rate: 100,
     });
-    remember(&update);
+    remember(&update).unwrap();
     bank_counters(
         id,
         [(
@@ -286,9 +285,10 @@ fn monitoring_replacements_keep_service_grants_and_bank_each_counter_interval() 
             },
         )]
         .into(),
-    );
+    )
+    .unwrap();
     assert_eq!(
-        counter_offset(id)["denied"],
+        counter_offset(id).unwrap()["denied"],
         crate::Counter {
             packets: 5,
             bytes: 50
@@ -299,8 +299,8 @@ fn monitoring_replacements_keep_service_grants_and_bank_each_counter_interval() 
             .unwrap()
             .contains("tcp . 45000 . 8080 timeout 30s")
     );
-    forget(id);
-    assert!(counter_offset(id).is_empty());
+    forget(id).unwrap();
+    assert!(counter_offset(id).unwrap().is_empty());
 }
 
 #[test]
@@ -316,7 +316,7 @@ fn ipv6_lease_guards_keep_family_identity_and_current_quote_authority() {
     update.network.subnet6 = Some("fd12::/64".parse().unwrap());
     update.network.gateway6 = Some("fd12::1".parse().unwrap());
     update.attachment.address6 = Some("fd12::2".parse().unwrap());
-    remember(&update);
+    remember(&update).unwrap();
     let grant = ServiceConnectionGrant {
         family: firemage_wire::AddressFamily::Ipv6,
         transport: ServiceTransport::Udp,
@@ -351,7 +351,7 @@ fn ipv6_lease_guards_keep_family_identity_and_current_quote_authority() {
     let revoked = guard(&update).unwrap();
     assert!(!revoked.contains("socket mark 42"));
     assert!(!revoked.contains("proto-src 5353"));
-    forget(id);
+    forget(id).unwrap();
 }
 
 #[test]
@@ -361,7 +361,7 @@ fn isolated_brokers_open_only_exact_ports_in_both_families() {
     update.network.subnet6 = Some("fd12::/64".parse().unwrap());
     update.network.gateway6 = Some("fd12::1".parse().unwrap());
     update.attachment.address6 = Some("fd12::2".parse().unwrap());
-    remember(&update);
+    remember(&update).unwrap();
     states().lock().unwrap().get_mut(id).unwrap().broker_ports = vec![41000];
     let rendered = render(id, rules(&update)).unwrap();
     for tuple in [
@@ -373,14 +373,14 @@ fn isolated_brokers_open_only_exact_ports_in_both_families() {
     let guard = guard(&update).unwrap();
     assert!(guard.contains("tcp dport { 41000 } return"));
     assert!(!rendered.contains("tcp dport { 3128 }"));
-    forget(id);
+    forget(id).unwrap();
 }
 
 #[test]
 fn socks_udp_initial_grant_is_one_guest_and_relay_then_narrows_to_client_port() {
     let id = "11111111-2222-4333-8444-999999999971";
     let update = context(id, None);
-    remember(&update);
+    remember(&update).unwrap();
     let mut grant = ServiceConnectionGrant {
         family: firemage_wire::AddressFamily::Ipv4,
         transport: ServiceTransport::Udp,
@@ -422,5 +422,5 @@ fn socks_udp_initial_grant_is_one_guest_and_relay_then_narrows_to_client_port() 
     states().lock().unwrap().get_mut(id).unwrap().grants.clear();
     let revoked = render(id, rules(&update)).unwrap() + &guard(&update).unwrap();
     assert!(!revoked.contains("40000"));
-    forget(id);
+    forget(id).unwrap();
 }

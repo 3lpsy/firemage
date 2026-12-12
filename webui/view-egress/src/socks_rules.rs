@@ -17,7 +17,9 @@ pub fn serialize(value: &Value) -> Result<Value, String> {
     }
     if row["action"] == "deny" {
         for key in ["connection", "allowed_ips"] {
-            row.as_object_mut().unwrap().remove(key);
+            row.as_object_mut()
+                .ok_or("SOCKS rule must be an object")?
+                .remove(key);
         }
     } else {
         row["allowed_ips"] = json!(

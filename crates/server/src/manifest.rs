@@ -7,7 +7,7 @@ use axum::{
 };
 use firemage_wire::{
     AppliedAction, AppliedResource, FailedResource, ManifestApplied, ManifestApply,
-    ManifestApplyFailure,
+    ManifestApplyFailure, ManifestPreflight,
 };
 
 /// The API error shape plus what was applied before the failure; boxed to keep the
@@ -59,14 +59,18 @@ pub async fn apply(
 ) -> Result<Json<ManifestApplied>, ManifestApplyError> {
     identity.ensure_admin()?;
     let input: ManifestApply = serde_json::from_value(body)
-        .map_err(|error| anyhow::anyhow!("invalid manifest: {error}"))?;
+        .map_err(|error| firemage_errors::invalid!("invalid manifest: {error}"))?;
     input.validate()?;
     input.document.validate(false)?;
     let owner = identity.user.id.as_str();
     let start = input.start_names();
+    // VMs are matched by name before import, so overlapping applies would each create one.
+    let _apply = app.runtime.lock(&format!("manifest-apply:{owner}")).await;
     firemage_manifest_apply::preflight(&app.runtime, owner, &input.document).await?;
     let started = std::time::Instant::now();
-    let result = firemage_manifest_apply::apply(&app.runtime, owner, &input.document, &start).await;
+    let result =
+        firemage_manifest_apply::apply(&app.runtime, owner, &input.document, &start, input.rebuild)
+            .await;
     let elapsed_ms = started.elapsed().as_millis() as u64;
     match &result {
         Ok(_) => tracing::info!(user = owner, elapsed_ms, "manifest applied"),
@@ -89,6 +93,29 @@ pub async fn apply(
     Ok(Json(result?))
 }
 
+/// `POST /v1/manifests/preflight` (administrator): apply's checks with the secrets and uploads
+/// the client writes afterwards counted as present, so a bad reference fails before any write.
+pub async fn preflight(
+    identity: Identity,
+    State(app): State<App>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<StatusCode, Error> {
+    identity.ensure_admin()?;
+    let input: ManifestPreflight = serde_json::from_value(body)
+        .map_err(|error| firemage_errors::invalid!("invalid manifest: {error}"))?;
+    input.document.validate(false)?;
+    input.validate()?;
+    let owner = identity.user.id.as_str();
+    firemage_manifest_apply::preflight_pending(
+        &app.runtime,
+        owner,
+        &input.document,
+        &input.pending,
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// The start names that ran before a failure at `failed`; none unless it was a start.
 fn started_before<'a>(start: &'a [String], failed: Option<&FailedResource>) -> &'a [String] {
     match failed {
@@ -101,38 +128,90 @@ fn started_before<'a>(start: &'a [String], failed: Option<&FailedResource>) -> &
 
 /// Activity for what landed, with the labels the single-resource routes write. A failed
 /// insert is logged and never changes the response.
-async fn record(app: &App, identity: &Identity, applied: &ManifestApplied, started: &[String]) {
-    let sections: [(&[AppliedResource], &str, &str, bool); 8] = [
+pub(crate) async fn record(
+    app: &App,
+    identity: &Identity,
+    applied: &ManifestApplied,
+    started: &[String],
+) {
+    let mut entries = vec![("manifest.apply", identity.user.id.as_str())];
+    entries.extend(entries_for(applied));
+    for name in started {
+        if let Some(id) = applied
+            .vms
+            .iter()
+            .find(|entry| &entry.key == name)
+            .and_then(|entry| entry.id.as_deref())
+        {
+            entries.push(("vm.start", id));
+        }
+    }
+    for (label, resource) in entries {
+        if let Err(error) = app.record(identity, label, resource).await {
+            // VM activity also belongs in that VM's log.
+            let vm = label.starts_with("vm.").then_some(resource);
+            tracing::warn!(vm, label, resource, "activity not recorded: {error:#}");
+        }
+    }
+}
+
+/// A create or update row per changed resource, in apply order. The pattern names every
+/// section, so a new one fails to compile until it is given its labels here.
+fn entries_for(applied: &ManifestApplied) -> Vec<(&'static str, &str)> {
+    let ManifestApplied {
+        secret_sources,
+        server_trust,
+        identity_bindings,
+        service_maps,
+        mounts,
+        credential_providers,
+        kernels,
+        assets,
+        networks,
+        upstream_proxies,
+        egress,
+        vms,
+    } = applied;
+    let sections: [(&[AppliedResource], &'static str, &'static str, bool); 12] = [
+        (secret_sources, "secret.source", "secret.source", false),
         (
-            &applied.server_trust,
+            server_trust,
             "credential.trust.create",
             "credential.trust.update",
             true,
         ),
         (
-            &applied.identity_bindings,
+            identity_bindings,
             "credential.bindings.update",
             "credential.bindings.update",
             true,
         ),
-        (&applied.kernels, "kernel.import", "kernel.alias", false),
-        (&applied.assets, "asset.import", "asset.replace", true),
-        (&applied.networks, "network.create", "network.update", false),
         (
-            &applied.upstream_proxies,
+            service_maps,
+            "service-map.create",
+            "service-map.update",
+            true,
+        ),
+        (mounts, "mount.create", "mount.update", true),
+        (
+            credential_providers,
+            "credential-provider.create",
+            "credential-provider.update",
+            true,
+        ),
+        (kernels, "kernel.import", "kernel.alias", false),
+        (assets, "asset.import", "asset.replace", true),
+        (networks, "network.create", "network.update", false),
+        (
+            upstream_proxies,
             "egress.proxy.create",
             "egress.proxy.update",
             true,
         ),
-        (
-            &applied.egress,
-            "egress.policy.create",
-            "egress.policy.update",
-            true,
-        ),
-        (&applied.vms, "vm.import", "vm.import-config", true),
+        (egress, "egress.policy.create", "egress.policy.update", true),
+        (vms, "vm.import", "vm.import-config", true),
     ];
-    let mut entries = vec![("manifest.apply", identity.user.id.as_str())];
+    let mut entries = Vec::new();
     for (resources, created, updated, by_id) in sections {
         for entry in resources {
             let label = match entry.action {
@@ -147,19 +226,8 @@ async fn record(app: &App, identity: &Identity, applied: &ManifestApplied, start
             entries.push((label, resource));
         }
     }
-    for name in started {
-        if let Some(id) = applied
-            .vms
-            .iter()
-            .find(|entry| &entry.key == name)
-            .and_then(|entry| entry.id.as_deref())
-        {
-            entries.push(("vm.start", id));
-        }
-    }
-    for (label, resource) in entries {
-        if let Err(error) = app.record(identity, label, resource).await {
-            tracing::warn!(label, resource, "activity not recorded: {error:#}");
-        }
-    }
+    entries
 }
+
+#[cfg(test)]
+mod tests;

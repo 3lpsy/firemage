@@ -11,5 +11,4 @@ pub(crate) fn SessionBoundary(revision: u64, children: Element) -> Element {
 }
 
 #[cfg(test)]
-#[path = "tests/session_tests.rs"]
 mod tests;

@@ -25,7 +25,7 @@ pub(super) fn rewrite(
             !rule.allowed_ips.is_empty(),
         )?;
         if inherited {
-            resources::grant(after, owner, rule.connection.as_ref().unwrap(),
+            resources::grant(after, owner, rule.connection.as_ref().context("inherited route has no connection")?,
                 rule.rewrite_host.as_deref().unwrap_or(&rule.host))
                 .context("legacy HTTP proxy DNS requires an exact destination or *.domain suffix; narrow the rule or explicitly select server DNS before migration")?;
         }
@@ -45,7 +45,7 @@ pub(super) fn rewrite(
                 !tunnel.allowed_ips.is_empty(),
             )?;
             if inherited && let TunnelDestination::Tcp { host, .. } = &tunnel.destination {
-                resources::grant(after, owner, tunnel.connection.as_ref().unwrap(), host)
+                resources::grant(after, owner, tunnel.connection.as_ref().context("inherited tunnel has no connection")?, host)
                     .context("legacy tunnel proxy DNS requires a delegable hostname; explicitly select server DNS before migration")?;
             }
         }

@@ -33,15 +33,27 @@ impl VaultHttpTransport {
 #[async_trait::async_trait]
 impl VaultTransport for VaultHttpTransport {
     async fn read(&self, request: VaultRequest) -> anyhow::Result<serde_json::Value> {
+        let read = self.read_unit(request);
+        // The error can name the secret's path.
+        firemage_trace_context::Unit::new(firemage_trace_context::Operation::SecretRead)
+            .run_reported(read, |_| "secret read failed")
+            .await
+    }
+}
+
+impl VaultHttpTransport {
+    async fn read_unit(&self, request: VaultRequest) -> anyhow::Result<serde_json::Value> {
         tokio::time::timeout(std::time::Duration::from_secs(15), async {
             let host = request
                 .url
                 .host_str()
-                .ok_or_else(|| anyhow::anyhow!("Vault host missing"))?;
+                .ok_or_else(|| firemage_errors::invalid!("Vault host missing"))?;
+            // The host only: the path names the secret.
+            firemage_trace_context::note_peer(host, None);
             let port = request
                 .url
                 .port_or_known_default()
-                .ok_or_else(|| anyhow::anyhow!("Vault port missing"))?;
+                .ok_or_else(|| firemage_errors::invalid!("Vault port missing"))?;
             let targets = firemage_outbound::destination_targets(
                 host,
                 port,
@@ -52,13 +64,15 @@ impl VaultTransport for VaultHttpTransport {
             .await?;
             let target = targets
                 .first()
-                .ok_or_else(|| anyhow::anyhow!("Vault destination has no addresses"))?;
+                .ok_or_else(|| firemage_errors::upstream!("Vault destination has no addresses"))?;
             let client = reqwest::Client::builder()
                 .no_proxy()
                 .redirect(reqwest::redirect::Policy::none())
                 .build()?;
             let mut token = reqwest::header::HeaderValue::from_str(request.token.expose())
-                .map_err(|_| anyhow::anyhow!("Vault token is not a valid HTTP credential"))?;
+                .map_err(|_| {
+                    firemage_errors::invalid!("Vault token is not a valid HTTP credential")
+                })?;
             token.set_sensitive(true);
             let mut outgoing = client.get(request.url).header("X-Vault-Token", token);
             if let Some(namespace) = request.namespace {
@@ -76,19 +90,34 @@ impl VaultTransport for VaultHttpTransport {
                 131072,
             )
             .await?;
+            firemage_trace_context::note_status(response.status().as_u16());
             match response.status().as_u16() {
                 200 => {}
-                403 => anyhow::bail!("Vault denied the secret read; check the token and policy"),
-                404 => anyhow::bail!("Vault secret or version was not found"),
-                300..=399 => anyhow::bail!("Vault redirects are not allowed"),
-                status => anyhow::bail!("Vault returned HTTP {status}"),
+                403 => {
+                    return Err(firemage_errors::upstream!(
+                        "Vault denied the secret read; check the token and policy"
+                    ));
+                }
+                404 => {
+                    return Err(firemage_errors::upstream!(
+                        "Vault secret or version was not found"
+                    ));
+                }
+                300..=399 => {
+                    return Err(firemage_errors::upstream!(
+                        "Vault redirects are not allowed"
+                    ));
+                }
+                status => {
+                    return Err(firemage_errors::upstream!("Vault returned HTTP {status}"));
+                }
             }
             response
                 .json()
                 .await
-                .map_err(|_| anyhow::anyhow!("Vault returned invalid JSON"))
+                .map_err(|_| firemage_errors::upstream!("Vault returned invalid JSON"))
         })
         .await
-        .map_err(|_| anyhow::anyhow!("Vault secret read timed out"))?
+        .map_err(|_| firemage_errors::upstream!("Vault secret read timed out"))?
     }
 }

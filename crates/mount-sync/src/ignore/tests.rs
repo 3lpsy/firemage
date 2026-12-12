@@ -1,4 +1,4 @@
-use super::{IgnoreRules, matches};
+use super::{IgnoreRules, is_match};
 #[test]
 fn trailing_slash_ignores_directory_subtrees() {
     let rules = IgnoreRules::new(&["target/".into(), "vendor/generated/".into()]).unwrap();
@@ -31,9 +31,9 @@ fn default_rules_cover_common_credential_files() {
 }
 #[test]
 fn wildcard_matching() {
-    assert!(matches(b"target/*", b"target/a/b"));
-    assert!(matches(b"*.tmp", b"a.tmp"));
-    assert!(!matches(b"*.tmp", b"a.txt"));
+    assert!(is_match(b"target/*", b"target/a/b"));
+    assert!(is_match(b"*.tmp", b"a.tmp"));
+    assert!(!is_match(b"*.tmp", b"a.txt"));
 }
 
 fn rules(patterns: &[&str]) -> IgnoreRules {

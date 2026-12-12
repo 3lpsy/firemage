@@ -34,7 +34,7 @@ impl PreparedTls {
                     .transpose()?
                     .ok_or_else(|| anyhow::anyhow!("service private key missing"))?;
                 let certified = rustls::sign::CertifiedKey::from_der(chain, key, &provider)?;
-                let (_, leaf) = x509_parser::parse_x509_certificate(certified.cert[0].as_ref())
+                let (_, leaf) = x509_parser16::parse_x509_certificate(certified.cert[0].as_ref())
                     .map_err(|_| anyhow::anyhow!("invalid service certificate"))?;
                 anyhow::ensure!(
                     leaf.validity().is_valid(),
@@ -74,16 +74,12 @@ impl PreparedTls {
                 let config = match trust {
                     ServiceTlsTrust::System | ServiceTlsTrust::Ca { .. } => {
                         let mut roots = rustls::RootCertStore::empty();
-                        match trust {
-                            ServiceTlsTrust::System => {
-                                roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned())
+                        if let ServiceTlsTrust::Ca { certificate } = trust {
+                            for cert in certificates(material, &certificate.secret)? {
+                                roots.add(cert)?;
                             }
-                            ServiceTlsTrust::Ca { certificate } => {
-                                for cert in certificates(material, &certificate.secret)? {
-                                    roots.add(cert)?;
-                                }
-                            }
-                            _ => unreachable!(),
+                        } else {
+                            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
                         }
                         builder.with_root_certificates(roots).with_no_client_auth()
                     }

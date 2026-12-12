@@ -7,12 +7,7 @@ use std::{
 };
 
 #[cfg(test)]
-#[path = "tests/mount_storage_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "tests/mount_storage_refresh_tests.rs"]
-mod refresh_tests;
 
 impl Runtime {
     /// The worker receives one scoped endpoint socket. Cloud credentials stay in this broker.
@@ -36,7 +31,9 @@ impl Runtime {
         requested_epoch: Option<u64>,
     ) -> anyhow::Result<(UnixStream, String, u64)> {
         self.stop_mount_storage_broker(mount_id).await?;
-        definition.ensure_valid().map_err(anyhow::Error::msg)?;
+        definition
+            .ensure_valid()
+            .map_err(|error| firemage_errors::invalid!("{error}"))?;
         let MountSource::S3 {
             backend,
             endpoint,
@@ -48,10 +45,12 @@ impl Runtime {
             connection,
         } = &definition.source
         else {
-            anyhow::bail!("mount source is not object storage")
+            return Err(firemage_errors::invalid!(
+                "mount source is not object storage"
+            ));
         };
         let row = firemage_queries::mount_owned(&self.db, owner, mount_id).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             serde_json::from_str::<MountDefinition>(&row.spec)? == *definition,
             "mount source changed"
         );
@@ -66,24 +65,19 @@ impl Runtime {
                         || grant.prefix.trim_end_matches('/') == prefix.trim_end_matches('/')
                         || prefix.starts_with(&format!("{}/", grant.prefix.trim_end_matches('/'))))
             })
-            .ok_or_else(|| anyhow::anyhow!("object storage source is not host-authorized"))?;
+            .ok_or_else(|| {
+                firemage_errors::invalid!("object storage source is not host-authorized")
+            })?;
         let provider =
             firemage_queries::credential_provider(&self.db, owner, credential_provider).await?;
         let source = serde_json::from_str(&provider.spec)?;
         let resolver = Arc::new(self.credentials_resolver(owner)?);
         let secrets = Arc::new(self.secrets().await?.scoped(owner.into()));
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             connection.is_some() && upstream_proxy.is_none(),
             "S3 connection must explicitly select Direct or an owned proxy"
         );
-        let epoch = requested_epoch.unwrap_or_else(|| {
-            u64::from_le_bytes(
-                uuid::Uuid::new_v4().as_bytes()[..8]
-                    .try_into()
-                    .expect("UUID prefix"),
-            )
-            .max(1)
-        });
+        let epoch = requested_epoch.unwrap_or_else(|| uuid::Uuid::new_v4().as_u64_pair().0.max(1));
         anyhow::ensure!(epoch > 0, "invalid object source epoch");
         let grant = StorageGrant {
             mount_id: mount_id.into(),
@@ -102,7 +96,7 @@ impl Runtime {
             allow_uncoordinated_writes: granted.allow_uncoordinated_writes,
         };
         let cancelled = Arc::new(AtomicBool::new(false));
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !granted.require_proxy
                 || connection.as_ref().is_some_and(|connection| {
                     matches!(connection.route, firemage_wire::OutboundRoute::Proxy { .. })
@@ -134,7 +128,7 @@ impl Runtime {
         storage.ensure_namespace().await?;
         storage.recover_uploads().await?;
         let capabilities = storage.verify_capabilities().await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             granted.allow_uncoordinated_writes
                 || capabilities.conditional_put
                     && capabilities.conditional_delete

@@ -10,7 +10,7 @@ impl Runtime {
             firemage_queries::vm(&self.db, owner, id).await?
         };
         let mut spec: VmSpec = serde_json::from_str(&row.spec)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             spec.socket.is_none(),
             "external socket VMs cannot be duplicated; create a managed definition instead"
         );
@@ -21,10 +21,11 @@ impl Runtime {
         if let Some(network) = spec.network.take() {
             spec.network = Some(NetworkAttachment::unassigned(network.network));
         }
-        self.define(owner, spec).await
+        let unit =
+            firemage_trace_context::Unit::new(firemage_trace_context::Operation::VmDuplicate);
+        unit.with_vm(id).run_result(self.define(owner, spec)).await
     }
 }
 
 #[cfg(test)]
-#[path = "tests/duplicate_tests.rs"]
 mod tests;

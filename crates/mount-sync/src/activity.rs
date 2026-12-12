@@ -196,5 +196,4 @@ fn nanos(duration: std::time::Duration) -> u64 {
 }
 
 #[cfg(test)]
-#[path = "tests/activity_tests.rs"]
 mod tests;

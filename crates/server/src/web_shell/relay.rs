@@ -76,13 +76,13 @@ async fn relay(
         send(socket, &greeting).await?;
     }
     let target = request.target();
-    let (stream, spec) = app
+    let (stream, spec, added) = app
         .runtime
         .connect_shell(&row.owner_id, &row.id, &target)
         .await?;
-    // Resolved against the locked spec, so a live edit applies from the next connection.
+    // Resolved against the locked spec and added sessions, so edits apply from the next connection.
     let terminal = spec.web_terminal.context("Web Terminal is disabled")?;
-    let opening = opening(request, terminal.launch(request)?);
+    let opening = opening(request, terminal.launch(request, &added)?);
     let mut readiness = Readiness::new(&opening);
     let (read, mut write) = stream.into_split();
     write_message(&mut write, &opening, Duration::from_secs(5)).await?;
@@ -140,7 +140,7 @@ async fn relay(
                     let error = writer_error(&mut writer).await;
                     return last_frame(socket, &mut readiness, &mut incoming, error, &mut flow).await;
                 };
-                slot.send(pending.take().expect("reserved for a pending frame"));
+                slot.send(pending.take().context("guest shell frame missing from the writer queue")?);
                 last_client_frame = std::time::Instant::now();
             }
             Some(()) = completions.recv(), if flow.is_enabled() => {
@@ -156,9 +156,9 @@ async fn relay(
                 anyhow::ensure!(readiness.is_ready() || opened.elapsed() < Duration::from_secs(10), "guest shell did not become ready");
                 // The client is not read while input waits for the guest; the writer bounds that.
                 anyhow::ensure!(pending.is_some() || last_client_frame.elapsed() < Duration::from_secs(90), "shell client stopped responding");
-                let (user, current) = firemage_queries::authenticate_id(&app.runtime.db, &credential.id).await?.context("shell session authorization expired")?;
+                let (user, current) = firemage_queries::authenticate_id(&app.runtime.reads, &credential.id).await?.context("shell session authorization expired")?;
                 anyhow::ensure!(user.admin && current.id == credential.id, "shell session authorization expired");
-                let current = firemage_queries::vm(&app.runtime.db, &row.owner_id, &row.id).await?;
+                let current = firemage_queries::vm(&app.runtime.reads, &row.owner_id, &row.id).await?;
                 anyhow::ensure!(current.pid == row.pid && current.process_start == row.process_start,
                     "VM process changed; reconnect the shell");
                 app.runtime.ensure_shell_access(&row.owner_id, &row.id, &target).await?;

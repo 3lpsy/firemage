@@ -19,6 +19,10 @@ impl Runtime {
                 }
             }
         }
+        if !result.is_empty() {
+            let names: Vec<_> = result.iter().map(|grant| grant.name()).collect();
+            tracing::debug!(log_source = "service", grants = ?names, "unix tunnel grants resolved");
+        }
         Ok(result)
     }
 
@@ -83,7 +87,7 @@ impl Runtime {
     }
 
     pub async fn shutdown_egress(&self) {
-        self.shutdown_hardware().await;
+        self.hardware().shutdown_hardware().await;
         if let Some(manager) = self.egress.get() {
             manager.shutdown().await;
         }

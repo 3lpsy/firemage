@@ -106,7 +106,7 @@ impl Groups {
         }
         Ok(Self { eligible, reserved })
     }
-    pub fn can_extend(&self, plan: &ActivePlan, start: usize, index: usize) -> bool {
+    pub fn is_extendable(&self, plan: &ActivePlan, start: usize, index: usize) -> bool {
         if index >= plan.operations.len() || index - start >= MAX_OPERATIONS {
             return false;
         }
@@ -126,7 +126,7 @@ impl Groups {
     }
     pub fn end(&self, plan: &ActivePlan, start: usize) -> usize {
         let mut end = start + 1;
-        while self.can_extend(plan, start, end) {
+        while self.is_extendable(plan, start, end) {
             end += 1;
         }
         end
@@ -178,7 +178,7 @@ impl Cursor {
             Event::Intent { index } => {
                 *index == self.start + self.intents
                     && self.outcomes == 0
-                    && groups.can_extend(plan, self.start, *index)
+                    && groups.is_extendable(plan, self.start, *index)
             }
             Event::Accepted { index, .. } | Event::Skipped { index } => {
                 self.outcomes < self.intents && *index == self.start + self.outcomes
@@ -198,5 +198,4 @@ impl Cursor {
 }
 
 #[cfg(test)]
-#[path = "tests/length_tests.rs"]
 mod tests;

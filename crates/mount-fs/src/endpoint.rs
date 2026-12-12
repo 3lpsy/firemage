@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::sys;
 use firemage_mount_sync::{Endpoint, changed};
 use firemage_mount_types::{Entry, EntryKind, Limits, Manifest, Permissions, RelativePath};

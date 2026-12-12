@@ -6,7 +6,8 @@ use axum::{
 };
 
 pub fn router(app: App) -> Router {
-    Router::new()
+    let tracing_enabled = app.tracing_enabled;
+    let router = Router::new()
         .merge(crate::egress_catalog::routes())
         .merge(crate::mounts::routes())
         .merge(crate::services::routes())
@@ -25,100 +26,122 @@ pub fn router(app: App) -> Router {
         )
         .route(
             "/v1/assets",
-            get(crate::file_assets::list)
-                .post(crate::file_assets::upload)
-                .layer(DefaultBodyLimit::max(
-                    app.runtime.config.asset_max_bytes() as usize
-                )),
+            get(firemage_server_file_assets::list).post(firemage_server_file_assets::upload),
         )
         .route(
             "/v1/assets/{id}/source",
-            get(crate::file_assets::source).put(crate::file_assets::update_source),
+            get(firemage_server_file_assets::source)
+                .put(firemage_server_file_assets::update_source),
         )
-        .route("/v1/assets/git", post(crate::file_assets::git))
-        .route("/v1/assets/{id}/refresh", post(crate::file_assets::refresh))
-        .route("/v1/assets/limits", get(crate::file_assets::limits))
+        .route("/v1/assets/git", post(firemage_server_file_assets::git))
+        .route(
+            "/v1/assets/{id}/refresh",
+            post(firemage_server_file_assets::refresh),
+        )
+        .route(
+            "/v1/assets/limits",
+            get(firemage_server_file_assets::limits),
+        )
         .route(
             "/v1/assets/import",
-            axum::routing::post(crate::file_assets::import),
+            axum::routing::post(firemage_server_file_assets::import),
         )
         .route(
             "/v1/assets/{id}",
-            axum::routing::put(crate::file_assets::alias).delete(crate::file_assets::delete),
+            axum::routing::put(firemage_server_file_assets::alias)
+                .delete(firemage_server_file_assets::delete),
         )
         .route(
             "/v1/assets/{id}/import",
-            axum::routing::put(crate::file_assets::import_over),
+            axum::routing::put(firemage_server_file_assets::import_over),
         )
         .route(
             "/v1/assets/{id}/text",
-            get(crate::asset_text::read).put(crate::asset_text::write),
+            get(firemage_server_file_assets::read_text)
+                .put(firemage_server_file_assets::write_text),
         )
         .route(
             "/v1/assets/{id}/content",
-            get(crate::file_assets::content)
-                .put(crate::file_assets::replace)
-                .layer(DefaultBodyLimit::max(
-                    app.runtime.config.asset_max_bytes() as usize
-                )),
+            get(firemage_server_file_assets::content).put(firemage_server_file_assets::replace),
         )
         .route("/v1/vms/page", get(crate::catalog_pages::vms))
         .route("/v1/assets/page", get(crate::catalog_pages::assets))
         .route("/v1/kernels/page", get(crate::catalog_pages::kernels))
-        .route("/v1/kernels/{name}/source", get(crate::kernels::source))
-        .route("/v1/kernels", get(crate::kernels::list))
-        .route("/v1/kernels/import", post(crate::kernels::import))
+        .route(
+            "/v1/kernels/{name}/source",
+            get(firemage_server_kernels::source),
+        )
+        .route("/v1/kernels", get(firemage_server_kernels::list))
+        .route("/v1/kernels/import", post(firemage_server_kernels::import))
         .route(
             "/v1/kernels/{name}",
-            axum::routing::put(crate::kernels::alias).delete(crate::kernels::delete),
+            axum::routing::put(firemage_server_kernels::alias)
+                .delete(firemage_server_kernels::delete),
         )
         .route(
             "/v1/kernels/{name}/content",
-            axum::routing::put(crate::kernels::upload).layer(DefaultBodyLimit::max(
-                firemage_wire::KERNEL_MAX_BYTES as usize,
-            )),
+            axum::routing::put(firemage_server_kernels::upload),
         )
         .route(
             "/v1/snapshots",
-            get(crate::snapshots::list)
-                .post(crate::snapshots::upload)
+            get(firemage_server_snapshots::list)
+                .post(firemage_server_snapshots::upload)
                 .layer(DefaultBodyLimit::disable()),
         )
-        .route("/v1/snapshots/limits", get(crate::snapshots::limits))
+        .route(
+            "/v1/snapshots/limits",
+            get(firemage_server_snapshots::limits),
+        )
         .route(
             "/v1/snapshots/{id}",
-            axum::routing::delete(crate::snapshots::delete),
+            axum::routing::delete(firemage_server_snapshots::delete),
         )
         .route(
             "/v1/snapshots/{id}/download",
-            get(crate::snapshots::download),
+            get(firemage_server_snapshots::download),
         )
-        .route("/v1/snapshots/{id}/trust", post(crate::snapshots::trust))
-        .route("/v1/vms/{id}/snapshots", post(crate::snapshots::save))
+        .route(
+            "/v1/snapshots/{id}/trust",
+            post(firemage_server_snapshots::trust),
+        )
+        .route(
+            "/v1/vms/{id}/snapshots",
+            post(firemage_server_snapshots::save),
+        )
         .route(
             "/v1/vms/{id}/snapshots/restore",
-            post(crate::snapshots::restore),
+            post(firemage_server_snapshots::restore),
         )
-        .route("/v1/secrets", get(crate::secrets::list))
+        .route("/v1/secrets", get(firemage_server_secrets::list))
         .route(
             "/v1/secrets/{name}/source",
-            axum::routing::put(crate::secrets::source),
+            axum::routing::put(firemage_server_secrets::source),
         )
-        .route("/v1/secrets/{name}/check", post(crate::secrets::check))
-        .route("/v1/secrets/{name}/refresh", post(crate::secrets::refresh))
+        .route(
+            "/v1/secrets/{name}/check",
+            post(firemage_server_secrets::check),
+        )
+        .route(
+            "/v1/secrets/{name}/refresh",
+            post(firemage_server_secrets::refresh),
+        )
         .route(
             "/v1/secrets/{name}",
-            axum::routing::put(crate::secrets::put).delete(crate::secrets::delete),
+            axum::routing::put(firemage_server_secrets::put)
+                .delete(firemage_server_secrets::delete),
         )
         .route("/v1/me", get(identity::me))
         .route("/v1/host", get(management::host))
         .route("/v1/host/updates/check", post(crate::updater::check))
         .route("/v1/host/updates/status", get(crate::updater::status))
         .route("/v1/host/updates/install", post(crate::updater::install))
-        .route("/v1/host/image-cache", get(crate::image_cache::usage))
+        .route(
+            "/v1/host/image-cache",
+            get(firemage_server_image_cache::usage),
+        )
         .route(
             "/v1/host/image-cache/prune",
-            post(crate::image_cache::prune),
+            post(firemage_server_image_cache::prune),
         )
         .route("/v1/activity/page", get(crate::catalog_pages::activity))
         .route("/v1/activity", get(management::activity))
@@ -132,6 +155,7 @@ pub fn router(app: App) -> Router {
             axum::routing::put(users::update).delete(users::delete),
         )
         .route("/v1/apitokens", get(tokens::list).post(tokens::create))
+        .route("/v1/apitokens/rotate", post(tokens::rotate))
         .route("/v1/apitokens/{id}", axum::routing::delete(tokens::delete))
         .route("/v1/users", get(users::list).post(users::create))
         .route(
@@ -141,6 +165,15 @@ pub fn router(app: App) -> Router {
         .route("/v1/vm-config/preview", post(crate::vm_config::preview))
         .route("/v1/vm-config/import", post(crate::vm_config::import))
         .route("/v1/manifests/apply", post(crate::manifest::apply))
+        .route("/v1/manifests/preflight", post(crate::manifest::preflight))
+        .route(
+            "/v1/manifests/bundle/plan",
+            post(crate::manifest_bundle::plan).layer(crate::manifest_bundle::body_limit()),
+        )
+        .route(
+            "/v1/manifests/bundle/apply",
+            post(crate::manifest_bundle::apply).layer(crate::manifest_bundle::body_limit()),
+        )
         .route(
             "/v1/vms/{id}/config",
             get(crate::vm_config::export).put(crate::vm_config::import_existing),
@@ -163,49 +196,75 @@ pub fn router(app: App) -> Router {
         )
         .route("/v1/vms/{id}/duplicate", post(crate::duplicate::duplicate))
         .route("/v1/vms/{id}/actions", post(resources::action))
-        .route("/v1/vms/{id}/volumes", get(crate::volumes::list))
+        .route("/v1/vms/{id}/volumes", get(firemage_server_volumes::list))
         .route(
             "/v1/vms/{id}/volumes/{name}",
-            axum::routing::delete(crate::volumes::delete),
+            axum::routing::delete(firemage_server_volumes::delete),
         )
         .route("/v1/vms/{id}/firecracker", post(resources::raw))
         .route("/v1/vms/{id}/files", get(resources::output))
-        .route("/v1/vms/{id}/directory", get(crate::guest_files::directory))
+        .route(
+            "/v1/vms/{id}/directory",
+            get(firemage_server_guest_files::directory),
+        )
         .route(
             "/v1/vms/{id}/files/download",
-            get(crate::guest_files::download),
+            get(firemage_server_guest_files::download),
         )
-        .route("/v1/vms/{id}/logs", get(crate::logs::read))
-        .route("/v1/vms/{id}/runs", get(crate::runs::list))
-        .route("/v1/vms/{id}/runs/delete", post(crate::runs::delete_many))
+        .route("/v1/vms/{id}/logs", get(firemage_server_logs::read))
+        .route("/v1/vms/{id}/vm-logs", get(firemage_server_vm_logs::query))
+        .route(
+            "/v1/vms/{id}/vm-logs/summary",
+            get(firemage_server_vm_logs::summary),
+        )
+        .route(
+            "/v1/vms/{id}/vm-logs/export",
+            get(firemage_server_vm_logs::export),
+        )
+        .route(
+            "/v1/vms/{id}/vm-logs/stream",
+            get(firemage_server_vm_logs::stream),
+        )
+        .route(
+            "/v1/vms/{id}/vm-logs/clear",
+            post(firemage_server_vm_logs::clear),
+        )
+        .route("/v1/vms/{id}/runs", get(firemage_server_runs::list))
+        .route(
+            "/v1/vms/{id}/runs/delete",
+            post(firemage_server_runs::delete_many),
+        )
         .route(
             "/v1/vms/{id}/runs/{run}",
-            get(crate::runs::get).delete(crate::runs::delete),
+            get(firemage_server_runs::get).delete(firemage_server_runs::delete),
         )
-        .route("/v1/vms/{id}/network", get(crate::network_monitor::list))
+        .route(
+            "/v1/vms/{id}/network",
+            get(firemage_server_network_monitor::list),
+        )
         .route(
             "/v1/vms/{id}/network/summary",
-            get(crate::network_monitor::summary),
+            get(firemage_server_network_monitor::summary),
         )
         .route(
             "/v1/vms/{id}/network/clear",
-            post(crate::network_monitor::clear),
+            post(firemage_server_network_monitor::clear),
         )
         .route(
             "/v1/vms/{id}/network/export",
-            get(crate::network_monitor::export),
+            get(firemage_server_network_monitor::export),
         )
         .route(
             "/v1/vms/{id}/network/pcap",
-            get(crate::network_monitor::pcap),
+            get(firemage_server_network_monitor::pcap),
         )
         .route(
             "/v1/network-events/clear",
-            post(crate::network_monitor::clear_all),
+            post(firemage_server_network_monitor::clear_all),
         )
         .route(
             "/v1/networks/{name}/traffic",
-            get(crate::network_monitor::traffic),
+            get(firemage_server_network_monitor::traffic),
         )
         .route("/v1/vms/{id}/launch-plan", get(crate::launch_plan::read))
         .route(
@@ -221,6 +280,14 @@ pub fn router(app: App) -> Router {
         .route(
             "/v1/vms/{id}/shell/sessions/{name}",
             axum::routing::delete(crate::web_shell::kill),
+        )
+        .route(
+            "/v1/vms/{id}/shell/added-sessions",
+            get(crate::web_shell::added::list).post(crate::web_shell::added::add),
+        )
+        .route(
+            "/v1/vms/{id}/shell/added-sessions/{name}",
+            axum::routing::delete(crate::web_shell::added::delete),
         )
         .route("/v1/vms/{id}/shell/ws", get(crate::web_shell::connect))
         .route("/v1/vms/{id}/egress", get(crate::egress::status))
@@ -244,7 +311,8 @@ pub fn router(app: App) -> Router {
         .layer(axum::middleware::map_response(crate::error::json_errors))
         .merge(crate::browser::routes())
         .fallback(crate::assets::serve)
-        .layer(axum::middleware::map_response(
+        .layer(axum::middleware::map_response_with_state(
+            crate::browser::content_security_policy(&app.runtime.config.rum()),
             crate::browser::security_headers,
         ))
         .layer(axum::middleware::from_fn(crate::request_log::log_requests))
@@ -252,5 +320,9 @@ pub fn router(app: App) -> Router {
             app.clone(),
             crate::update_install::admission::admit,
         ))
-        .with_state(app)
+        .with_state(app);
+    router.layer(axum::middleware::from_fn_with_state(
+        tracing_enabled,
+        firemage_telemetry::trace_request,
+    ))
 }

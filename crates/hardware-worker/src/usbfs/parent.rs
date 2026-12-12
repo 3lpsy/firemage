@@ -30,7 +30,15 @@ impl UsbfsWorker {
     }
 
     pub fn status(&self) -> UsbfsWorkerStatus {
-        self.status.lock().unwrap().clone()
+        match self.status.lock() {
+            Ok(status) => status.clone(),
+            Err(_) => {
+                self.revoke();
+                let mut status = UsbfsWorkerStatus::default();
+                status.fail("USB worker status unavailable");
+                status
+            }
+        }
     }
 
     /// Observe terminal failure or revocation when coupling this worker to another transport.
@@ -39,7 +47,11 @@ impl UsbfsWorker {
     }
 
     pub fn is_running(&self) -> bool {
-        !self.cancel.is_cancelled() && self.status.lock().unwrap().phase == RawUsbPhase::Running
+        !self.cancel.is_cancelled()
+            && self
+                .status
+                .lock()
+                .is_ok_and(|status| status.phase == RawUsbPhase::Running)
     }
 
     /// Signals the owned child immediately; device restoration still requires an empty lease cgroup.
@@ -51,7 +63,10 @@ impl UsbfsWorker {
     pub async fn shutdown(&self) -> Result<()> {
         self.revoke();
         let result = self.process.0.wait(Duration::from_secs(10)).await;
-        let mut status = self.status.lock().unwrap();
+        let mut status = self
+            .status
+            .lock()
+            .map_err(|_| anyhow::anyhow!("USB worker status unavailable"))?;
         if let Err(error) = &result {
             status.fail(error);
         } else if status.phase == RawUsbPhase::Running {
@@ -144,7 +159,9 @@ pub async fn spawn_usbfs(
         };
         stopped.cancel();
         owned.kill();
-        let mut status = progress.lock().unwrap();
+        let Ok(mut status) = progress.lock() else {
+            return;
+        };
         if let Err(error) = result {
             status.fail(error);
         } else if status.phase == RawUsbPhase::Running {

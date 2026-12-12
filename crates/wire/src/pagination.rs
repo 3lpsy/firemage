@@ -20,15 +20,15 @@ impl Default for PageQuery {
 }
 impl PageQuery {
     pub fn validate(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             (1..=u32::MAX as u64).contains(&self.page),
             "page is out of range"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             [10, 25, 50, 100, 200, 500].contains(&self.per_page),
             "per_page must be 10, 25, 50, 100, 200 or 500"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.search.len() <= 256 && !self.search.chars().any(char::is_control),
             "search must contain at most 256 bytes without control characters"
         );
@@ -73,5 +73,4 @@ pub struct VmPage {
     pub summary: VmInventorySummary,
 }
 #[cfg(test)]
-#[path = "tests/pagination_tests.rs"]
 mod tests;

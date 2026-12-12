@@ -3,27 +3,44 @@ use std::path::{Path, PathBuf};
 
 impl Runtime {
     /// Removes temps of interrupted private writes from the runtime's own record directories
-    /// (jailer identities, base stamps, snapshot records) and OCI staging trees a crashed pull
-    /// left in VM directories. Runs under the data directory lock, before any pull.
+    /// (jailer identities, base stamps, snapshot records), OCI staging trees a crashed pull left
+    /// in VM directories, and Git checkouts. Runs under the data directory lock, before any fetch.
     pub fn sweep_private_temps(&self) -> anyhow::Result<()> {
         let data = self.config.data_dir();
-        sweep(&data.join("jailer-identities"))?;
+        sweep(&data.join("jailer-identities"), None)?;
         for vm in directories(&data.join("vms"))? {
-            sweep(&vm)?;
-            sweep(&vm.join("snapshots"))?;
-            sweep_oci_staging(&vm);
+            let id = vm
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_owned);
+            sweep(&vm, id.as_deref())?;
+            sweep(&vm.join("snapshots"), id.as_deref())?;
+            sweep_oci_staging(&vm, id.as_deref());
         }
+        sweep_git_checkouts(&self.assets().git_checkout_dir());
         Ok(())
     }
 }
 
-/// Removes `.firemage-oci-*` directories directly inside `vm`. Never follows a symlink, and a
-/// tree it cannot remove is logged rather than keeping the server from starting.
-fn sweep_oci_staging(vm: &Path) {
+/// Removes the checkouts interrupted Git imports left. Like OCI staging, a failure is logged
+/// rather than keeping the server from starting.
+fn sweep_git_checkouts(directory: &Path) {
+    match std::fs::remove_dir_all(directory) {
+        Ok(()) => tracing::info!(path = %directory.display(), "removed stale Git checkouts"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            tracing::warn!(%error, path = %directory.display(), "cannot remove stale Git checkouts")
+        }
+    }
+}
+
+/// Removes `.firemage-oci-*` directories directly inside `vm`, VM `id`'s directory. Never
+/// follows a symlink; a tree it cannot remove is logged instead of keeping the server down.
+fn sweep_oci_staging(vm: &Path, id: Option<&str>) {
     let entries = match read_dir(vm) {
         Ok(entries) => entries,
         Err(error) => {
-            tracing::warn!(%error, vm = %vm.display(), "cannot list VM directory for OCI staging");
+            tracing::warn!(%error, vm = id, directory = %vm.display(), "cannot list VM directory for OCI staging");
             return;
         }
     };
@@ -37,9 +54,9 @@ fn sweep_oci_staging(vm: &Path) {
         }
         let path = entry.path();
         match std::fs::remove_dir_all(&path) {
-            Ok(()) => tracing::info!(path = %path.display(), "removed stale OCI staging"),
+            Ok(()) => tracing::info!(vm = id, path = %path.display(), "removed stale OCI staging"),
             Err(error) => {
-                tracing::warn!(%error, path = %path.display(), "cannot remove stale OCI staging")
+                tracing::warn!(%error, vm = id, path = %path.display(), "cannot remove stale OCI staging")
             }
         }
     }
@@ -57,15 +74,16 @@ fn directories(path: &Path) -> anyhow::Result<Vec<PathBuf>> {
     Ok(found)
 }
 
-/// Deletes `write_private` temps (`<name>.<6 random>.tmp`) directly inside `directory`.
-fn sweep(directory: &Path) -> anyhow::Result<()> {
+/// Deletes `write_private` temps (`<name>.<6 random>.tmp`) directly inside `directory`, which
+/// belongs to VM `vm` when given.
+fn sweep(directory: &Path, vm: Option<&str>) -> anyhow::Result<()> {
     for entry in read_dir(directory)? {
         let entry = entry?;
         let path = entry.path();
         let is_temp = entry.file_name().to_str().is_some_and(is_private_temp);
         if is_temp && entry.file_type()?.is_file() {
             std::fs::remove_file(&path)?;
-            tracing::info!(path = %path.display(), "removed stale private write temp file");
+            tracing::info!(vm, path = %path.display(), "removed stale private write temp file");
         }
     }
     Ok(())
@@ -95,5 +113,4 @@ fn read_dir(
 }
 
 #[cfg(test)]
-#[path = "tests/sweep_tests.rs"]
 mod tests;

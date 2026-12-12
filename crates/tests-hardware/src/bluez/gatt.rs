@@ -15,7 +15,7 @@ impl Service {
         SERVICE_UUID
     }
     #[zbus(property)]
-    fn device(&self) -> OwnedObjectPath {
+    fn device(&self) -> fdo::Result<OwnedObjectPath> {
         path(device_path(self.index))
     }
     #[zbus(property)]
@@ -35,11 +35,11 @@ pub(super) struct Characteristic {
 #[zbus::interface(name = "org.bluez.GattCharacteristic1")]
 impl Characteristic {
     async fn read_value(&self, options: HashMap<String, OwnedValue>) -> fdo::Result<Vec<u8>> {
-        self.state.count(self.index, "ReadValue");
-        let delay = self.state.0.lock().unwrap().delay_ms[self.index];
+        self.state.count(self.index, "ReadValue")?;
+        let delay = self.state.lock()?.delay_ms[self.index];
         tokio::time::sleep(Duration::from_millis(delay)).await;
-        self.state.count(self.index, "ReadCompleted");
-        let value = self.state.0.lock().unwrap().values[self.index].clone();
+        self.state.count(self.index, "ReadCompleted")?;
+        let value = self.state.lock()?.values[self.index].clone();
         let offset = offset(&options)?;
         value
             .get(offset..)
@@ -52,12 +52,12 @@ impl Characteristic {
         options: HashMap<String, OwnedValue>,
         #[zbus(connection)] connection: &Connection,
     ) -> fdo::Result<()> {
-        self.state.count(self.index, "WriteValue");
+        self.state.count(self.index, "WriteValue")?;
         if value.len() > 512 || offset(&options)? != 0 {
             return Err(fdo::Error::InvalidArgs("unsupported fixture write".into()));
         }
-        self.state.0.lock().unwrap().values[self.index] = value.clone();
-        if self.state.0.lock().unwrap().notifying[self.index] {
+        self.state.lock()?.values[self.index] = value.clone();
+        if self.state.lock()?.notifying[self.index] {
             changed(
                 connection,
                 &characteristic_path(self.index),
@@ -69,8 +69,8 @@ impl Characteristic {
         Ok(())
     }
     async fn start_notify(&self, #[zbus(connection)] connection: &Connection) -> fdo::Result<()> {
-        self.state.count(self.index, "StartNotify");
-        self.state.0.lock().unwrap().notifying[self.index] = true;
+        self.state.count(self.index, "StartNotify")?;
+        self.state.lock()?.notifying[self.index] = true;
         changed(
             connection,
             &characteristic_path(self.index),
@@ -81,8 +81,8 @@ impl Characteristic {
         Ok(())
     }
     async fn stop_notify(&self, #[zbus(connection)] connection: &Connection) -> fdo::Result<()> {
-        self.state.count(self.index, "StopNotify");
-        self.state.0.lock().unwrap().notifying[self.index] = false;
+        self.state.count(self.index, "StopNotify")?;
+        self.state.lock()?.notifying[self.index] = false;
         changed(
             connection,
             &characteristic_path(self.index),
@@ -93,13 +93,13 @@ impl Characteristic {
         Ok(())
     }
     fn acquire_notify(&self, _options: HashMap<String, OwnedValue>) -> fdo::Result<(OwnedFd, u16)> {
-        self.state.count(self.index, "AcquireNotify");
+        self.state.count(self.index, "AcquireNotify")?;
         Err(fdo::Error::AccessDenied(
             "fixture forbids FD acquisition".into(),
         ))
     }
     fn acquire_write(&self, _options: HashMap<String, OwnedValue>) -> fdo::Result<(OwnedFd, u16)> {
-        self.state.count(self.index, "AcquireWrite");
+        self.state.count(self.index, "AcquireWrite")?;
         Err(fdo::Error::AccessDenied(
             "fixture forbids FD acquisition".into(),
         ))
@@ -109,16 +109,16 @@ impl Characteristic {
         CHARACTERISTIC_UUID
     }
     #[zbus(property)]
-    fn service(&self) -> OwnedObjectPath {
+    fn service(&self) -> fdo::Result<OwnedObjectPath> {
         path(service_path(self.index))
     }
     #[zbus(property)]
-    fn value(&self) -> Vec<u8> {
-        self.state.0.lock().unwrap().values[self.index].clone()
+    fn value(&self) -> fdo::Result<Vec<u8>> {
+        Ok(self.state.lock()?.values[self.index].clone())
     }
     #[zbus(property)]
-    fn notifying(&self) -> bool {
-        self.state.0.lock().unwrap().notifying[self.index]
+    fn notifying(&self) -> fdo::Result<bool> {
+        Ok(self.state.lock()?.notifying[self.index])
     }
     #[zbus(property)]
     fn flags(&self) -> Vec<&str> {
@@ -136,19 +136,23 @@ pub(super) struct Descriptor {
 }
 #[zbus::interface(name = "org.bluez.GattDescriptor1")]
 impl Descriptor {
-    fn read_value(&self, _options: HashMap<String, OwnedValue>) -> Vec<u8> {
-        self.state.count(self.index, "DescriptorReadValue");
-        vec![1, 0]
+    fn read_value(&self, _options: HashMap<String, OwnedValue>) -> fdo::Result<Vec<u8>> {
+        self.state.count(self.index, "DescriptorReadValue")?;
+        Ok(vec![1, 0])
     }
-    fn write_value(&self, _value: Vec<u8>, _options: HashMap<String, OwnedValue>) {
-        self.state.count(self.index, "DescriptorWriteValue");
+    fn write_value(
+        &self,
+        _value: Vec<u8>,
+        _options: HashMap<String, OwnedValue>,
+    ) -> fdo::Result<()> {
+        self.state.count(self.index, "DescriptorWriteValue")
     }
     #[zbus(property, name = "UUID")]
     fn uuid(&self) -> &str {
         "00002902-0000-1000-8000-00805f9b34fb"
     }
     #[zbus(property)]
-    fn characteristic(&self) -> OwnedObjectPath {
+    fn characteristic(&self) -> fdo::Result<OwnedObjectPath> {
         path(characteristic_path(self.index))
     }
     #[zbus(property)]

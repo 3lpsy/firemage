@@ -32,7 +32,7 @@ impl Runtime {
         let identity = self
             .validate_mount_source(owner, &mut input.definition)
             .await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             identity == previous.source_identity,
             "mount source identity cannot change; create a new mount"
         );

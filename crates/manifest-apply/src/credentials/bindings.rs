@@ -1,6 +1,6 @@
 use super::{catalog::key_ids, credential_pins};
 use crate::error::{Failure, at};
-use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_runtime::Runtime;
 use firemage_wire::*;
 use std::collections::BTreeMap;
@@ -12,7 +12,7 @@ pub async fn apply_credential_bindings(
     document: &ManifestDocument,
 ) -> anyhow::Result<Vec<AppliedResource>> {
     let mut applied = ManifestApplied::default();
-    if let Err(error) = bindings(runtime, owner, document, &mut applied).await {
+    if let Err(error) = bindings(runtime, owner, document, &mut applied, crate::Mode::Apply).await {
         return Err(error.into_error("identity_bindings", applied).into());
     }
     Ok(applied.identity_bindings)
@@ -23,12 +23,13 @@ pub(crate) async fn bindings(
     owner: &str,
     document: &ManifestDocument,
     applied: &mut ManifestApplied,
+    mode: crate::Mode<'_>,
 ) -> Result<(), Failure> {
     let keys = key_ids(runtime, owner, document).await?;
     let pins = credential_pins(runtime, owner, document).await?;
     let trusts = runtime.server_trusts(owner).await?;
     for entry in &document.identity_bindings {
-        let receipt = binding(runtime, owner, entry, &keys, &pins, &trusts)
+        let receipt = binding(runtime, owner, entry, &keys, &pins, &trusts, mode)
             .await
             .map_err(at(&entry.vm))?;
         applied.identity_bindings.push(receipt);
@@ -43,9 +44,10 @@ async fn binding(
     keys: &BTreeMap<String, String>,
     pins: &CredentialPins,
     trusts: &[ServerTrust],
+    mode: crate::Mode<'_>,
 ) -> anyhow::Result<AppliedResource> {
     let rows = firemage_queries::vms_by_name(&runtime.db, owner, &entry.vm).await?;
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         rows.len() == 1,
         "VM credential binding requires exactly one matching VM"
     );
@@ -55,9 +57,9 @@ async fn binding(
     for binding in &mut bindings {
         binding.identity_id = keys
             .get(&binding.identity_id)
-            .context("unknown credential")?
+            .context_invalid("unknown credential")?
             .clone();
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             pins.identities.contains_key(&binding.identity_id),
             "credential changed during manifest resolution; retry apply"
         );
@@ -65,10 +67,10 @@ async fn binding(
             ssh.trust_id = trusts
                 .iter()
                 .find(|row| row.alias == ssh.trust_id)
-                .context("unknown SSH server trust")?
+                .context_invalid("unknown SSH server trust")?
                 .id
                 .clone();
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 pins.trusts.contains_key(&ssh.trust_id),
                 "server trust changed during manifest resolution; retry apply"
             );
@@ -84,6 +86,8 @@ async fn binding(
     let same = previous.into_iter().eq(bindings.iter());
     let action = if same {
         AppliedAction::Unchanged
+    } else if mode.is_plan() {
+        AppliedAction::Updated
     } else {
         runtime
             .set_vm_identity_bindings_pinned(

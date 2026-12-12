@@ -1,4 +1,5 @@
 use crate::Runtime;
+use anyhow::Context;
 use firemage_config::{DestinationDns, OidcOutbound, OutboundRoute};
 use firemage_outbound::ClientPolicy;
 use firemage_request_signing::{ResolutionStamp, SecretResolver};
@@ -49,7 +50,10 @@ impl Runtime {
             stamps: tokio::sync::Mutex::new(Vec::new()),
         };
         if let OutboundRoute::Proxy { proxy } = &config.connection.route {
-            let owner = config.owner.as_deref().expect("validated owner");
+            let owner = config
+                .owner
+                .as_deref()
+                .context("proxied OIDC connection requires a credential owner")?;
             anyhow::ensure!(
                 !firemage_queries::user(&self.db, owner).await?.disabled,
                 "OIDC credential owner is disabled"
@@ -102,7 +106,7 @@ impl OidcConnection {
             );
             let current =
                 firemage_queries::upstream_proxy(&self.runtime.db, owner, &expected.id).await?;
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 current == *expected,
                 "OIDC proxy changed during login; retry"
             );
@@ -116,7 +120,7 @@ impl OidcConnection {
             for expected in &self.secrets {
                 let current =
                     firemage_queries::secret(&self.runtime.db, owner, &expected.name).await?;
-                anyhow::ensure!(
+                firemage_errors::ensure_state!(
                     current == *expected,
                     "OIDC credential changed during login; retry"
                 );
@@ -135,7 +139,7 @@ impl OidcConnection {
             self.send_inner(request, destination_ca),
         )
         .await
-        .map_err(|_| anyhow::anyhow!("OIDC request timed out"))?
+        .map_err(|_| firemage_errors::upstream!("OIDC request timed out"))?
     }
 
     async fn send_inner(
@@ -172,7 +176,7 @@ impl OidcConnection {
         .await?;
         let target = targets
             .first()
-            .ok_or_else(|| anyhow::anyhow!("OIDC destination has no addresses"))?;
+            .ok_or_else(|| firemage_errors::upstream!("OIDC destination has no addresses"))?;
         let mut policy = ClientPolicy {
             timeout: Duration::from_secs(15),
             ..Default::default()

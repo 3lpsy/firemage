@@ -4,8 +4,7 @@ use firemage_wire::{
 };
 use serde_json::json;
 
-#[path = "tests/socks_tests.rs"]
-mod socks_tests;
+mod socks;
 
 async fn fixture() -> (tempfile::TempDir, Runtime, String) {
     let directory = tempfile::tempdir().unwrap();
@@ -85,6 +84,7 @@ async fn shared_policy_references_survive_rename_and_export_by_alias() {
                 toml: exported,
                 name: Some("imported".into()),
                 keep_address: false,
+                rebuild: false,
             },
             None,
         )
@@ -719,6 +719,7 @@ async fn ordered_attachments_preserve_references_exports_and_legacy_update_guard
                 toml: export,
                 name: Some("copy".into()),
                 keep_address: false,
+                rebuild: false,
             },
             None,
         )

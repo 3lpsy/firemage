@@ -1,5 +1,5 @@
 use crate::Runtime;
-use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_wire::VmSpec;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
@@ -141,7 +141,9 @@ impl Runtime {
         };
         // Cold preparation retires the previous boot's suspension before publishing its identity.
         self.clear_mounts_frozen(&row.id)?;
-        self.write_guest_boot(&row.id, &record)
+        self.write_guest_boot(&row.id, &record)?;
+        tracing::info!(vm = %row.id, log_source = "agent", pid = record.pid, vsock = record.vsock, control = record.control, "guest boot recorded");
+        Ok(())
     }
     pub(crate) fn record_guest_control_status(
         &self,
@@ -169,7 +171,7 @@ impl Runtime {
         record.pid = row.pid;
         record.process_start = row.process_start;
         if let Some(run) = record.mount_run.as_mut() {
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 run.phase == firemage_mount_types::MountRunPhase::Suspended,
                 "mounted snapshot lacks owned suspension"
             );
@@ -177,13 +179,18 @@ impl Runtime {
             run.boot_bindings = record
                 .status
                 .as_ref()
-                .context("mounted snapshot has no saved bindings")?
+                .expected(
+                    firemage_errors::Kind::Conflict,
+                    "mounted snapshot has no saved bindings",
+                )?
                 .mounts
                 .iter()
                 .map(firemage_guest_control_protocol::MountRunBinding::from)
                 .collect();
         }
-        self.write_guest_boot(&row.id, &record)
+        self.write_guest_boot(&row.id, &record)?;
+        tracing::info!(vm = %row.id, log_source = "agent", pid = record.pid, mount_run = record.mount_run.is_some(), "guest boot adopted after restore");
+        Ok(())
     }
 }
 

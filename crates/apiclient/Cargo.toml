@@ -1,0 +1,25 @@
+# Dual-target HTTP API client for the browser web UI and host tests.
+[package]
+name = "firemage-apiclient"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+reqwest = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+gloo-net = { workspace = true }
+web-sys = { workspace = true, features = ["Blob", "RequestCredentials", "RequestRedirect"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+tokio = { workspace = true }
+
+[lints]
+workspace = true

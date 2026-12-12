@@ -1,3 +1,5 @@
+#![cfg(test)]
+#![allow(unsafe_code)]
 use anyhow::Context;
 use firemage_runtime::Runtime;
 use firemage_wire::{ServiceMapCreate, ServiceMapUpdate};
@@ -47,9 +49,7 @@ async fn run(with_tls: bool) -> anyhow::Result<()> {
     let owner = firemage_queries::add_user(&db, "owner".into(), None, true, None)
         .await?
         .id;
-    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-    let port = listener.local_addr()?.port();
-    drop(listener);
+    let port = firemage_test_support::reserve_port();
     let uid = match unsafe { libc::geteuid() } {
         0 => 65534,
         uid => uid,
@@ -156,8 +156,7 @@ fn main() {
                             .context("TLS reload fixture exceeded 45 seconds")?
                     })
                     .map_err(|error: anyhow::Error| format!("{error:#}").into())
-            })
-            .with_ignored_flag(true),
+            }),
             libtest_mimic::Trial::test("same_definition_save_preserves_plain_connection", || {
                 tokio::runtime::Runtime::new()
                     .unwrap()
@@ -167,8 +166,7 @@ fn main() {
                             .context("plain service fixture exceeded 45 seconds")?
                     })
                     .map_err(|error: anyhow::Error| format!("{error:#}").into())
-            })
-            .with_ignored_flag(true),
+            }),
         ],
     )
     .exit();

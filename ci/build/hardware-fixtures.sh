@@ -8,4 +8,4 @@ if [[ -z "${FIREMAGE_GUEST_BIN_PATH:-}" ]]; then
 fi
 bash ci/fixtures/hardware/build-ios.sh "$clients"
 bash ci/build/hardware-ble.sh "$clients"
-python3 ci/fixtures/hardware/package.py "$clients" "$clients" "$PWD/dist/hardware-fixtures.tar.gz"
+bash ci/fixtures/hardware/package.sh "$clients" "$clients" "$PWD/dist/hardware-fixtures.tar.gz"

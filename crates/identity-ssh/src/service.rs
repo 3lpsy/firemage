@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{KeyLoad, Policy};
 use firemage_identity_worker::Channel;
 use std::{

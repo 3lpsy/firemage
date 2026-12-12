@@ -1,0 +1,20 @@
+[package]
+name = "firemage-webui-component-web-shell"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dioxus = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+wasm-bindgen = { workspace = true }
+gloo-timers = { workspace = true }
+firemage-guest-protocol = { workspace = true }
+firemage-wire = { workspace = true }
+firemage-webui-component-controls = { workspace = true }
+firemage-webui-provider-api = { workspace = true }
+firemage-webui-provider-auth = { workspace = true }
+
+[lints]
+workspace = true

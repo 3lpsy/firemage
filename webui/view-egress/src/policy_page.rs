@@ -64,7 +64,7 @@ pub fn PolicyEditor(
         options: proxies,
     });
     if !auth.is_admin() {
-        return rsx! { AccessRequired { resource: "an egress policy", href: "#egress/policies", page: "Egress" } };
+        return rsx! { AccessRequired { resource: "an egress policy", href: "/egress/policies", page: "Egress" } };
     }
     let heading = FormHeading {
         crumbs: vec![Crumb::link(
@@ -73,7 +73,7 @@ pub fn PolicyEditor(
             } else {
                 "Egress policies"
             },
-            "#egress/policies",
+            "/egress/policies",
         )],
         current: if existing { "Edit" } else { "Create" }.into(),
         title: if existing {

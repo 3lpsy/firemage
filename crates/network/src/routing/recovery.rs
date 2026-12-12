@@ -28,7 +28,10 @@ pub(crate) async fn recover_locked(
     gateway_mac: &str,
     admission: RecoveryAdmission,
 ) -> anyhow::Result<()> {
-    let snapshot = Snapshot::gather(mutation).await?;
+    // Nothing has changed yet, so a failed read leaves the last proven network in place.
+    let snapshot = Snapshot::gather(mutation)
+        .await
+        .map_err(|error| error.context(crate::HostUnavailable::Inspection))?;
     let (tap, _) = crate::identifiers(&update.id)?;
     let link = snapshot.link(&tap).context("managed TAP is missing")?;
     if link.tag.is_none()
@@ -90,7 +93,7 @@ pub(crate) async fn recover_locked(
             &tag,
             &link.name,
             &network.policy.host_addresses(),
-            &crate::services::marks(&id),
+            &crate::services::marks(&id)?,
         )
         .await?;
         if !needs_repair {
@@ -110,6 +113,6 @@ pub(crate) async fn recover_locked(
         }
         return Err(error);
     }
-    crate::services::restore_context(update);
+    crate::services::restore_context(update)?;
     Ok(())
 }

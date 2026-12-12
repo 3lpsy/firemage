@@ -17,6 +17,12 @@ pub(crate) struct ProgressStore {
     pub owners: BTreeMap<String, OwnerProgress>,
 }
 impl ProgressStore {
+    pub(crate) fn active(&self) -> io::Result<&ActiveProgress> {
+        self.active
+            .as_ref()
+            .ok_or_else(|| io::Error::other("no active mount progress"))
+    }
+
     pub fn open(root: &Path, limits: &Limits) -> io::Result<Self> {
         let directory = root.join("progress");
         std::fs::create_dir_all(&directory)?;

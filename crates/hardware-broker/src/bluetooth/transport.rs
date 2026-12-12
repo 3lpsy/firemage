@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use std::os::fd::{AsRawFd, OwnedFd};
 
 pub(super) struct Transport(pub OwnedFd);

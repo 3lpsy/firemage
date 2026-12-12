@@ -1,10 +1,10 @@
 use crate::{EgressPolicy, HttpRule, RuleAction, SchemeMatch};
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use std::{collections::HashSet, net::IpAddr};
 
 impl EgressPolicy {
     pub fn validate(&self) -> Result<()> {
-        ensure!(
+        firemage_errors::ensure_valid!(
             self.socks.len() <= 256,
             "at most 256 SOCKS rules are supported"
         );
@@ -17,26 +17,32 @@ impl EgressPolicy {
         for upstream in self.upstream_routes().flatten() {
             upstream.validate()?;
         }
-        ensure!(
+        firemage_errors::ensure_valid!(
             self.tunnels.len() <= 64,
             "at most 64 TCP tunnels are supported"
         );
         let mut ports = HashSet::new();
         for port in self.ports() {
-            ensure!(port >= 1024, "egress listener ports must be at least 1024");
-            ensure!(
+            firemage_errors::ensure_valid!(
+                port >= 1024,
+                "egress listener ports must be at least 1024"
+            );
+            firemage_errors::ensure_valid!(
                 port != firemage_network_types::CREDENTIAL_BROKER_PORT,
                 "port 39022 is reserved for the managed credential broker; choose another egress listener port"
             );
-            ensure!(ports.insert(port), "egress listener ports must be unique");
+            firemage_errors::ensure_valid!(
+                ports.insert(port),
+                "egress listener ports must be unique"
+            );
         }
         if let Some(http) = &self.http {
-            ensure!(
+            firemage_errors::ensure_valid!(
                 http.rules.len() <= 256,
                 "at most 256 HTTP rules are supported"
             );
             if let Some(pem) = &http.upstream_ca_pem {
-                ensure!(
+                firemage_errors::ensure_valid!(
                     pem.len() <= 65536
                         && pem.contains("-----BEGIN CERTIFICATE-----")
                         && !pem.contains("PRIVATE KEY"),
@@ -57,7 +63,7 @@ impl EgressPolicy {
             for net in &tunnel.allowed_ips {
                 firemage_network_types::canonical_net(*net)?;
             }
-            ensure!(
+            firemage_errors::ensure_valid!(
                 !tunnel.name.is_empty()
                     && tunnel.name.len() <= 64
                     && tunnel
@@ -66,22 +72,25 @@ impl EgressPolicy {
                         .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
                 "tunnel names use 1-64 letters, numbers, hyphens or underscores"
             );
-            ensure!(names.insert(&tunnel.name), "tunnel names must be unique");
+            firemage_errors::ensure_valid!(
+                names.insert(&tunnel.name),
+                "tunnel names must be unique"
+            );
             match &tunnel.destination {
                 crate::TunnelDestination::Tcp { host, port } => {
-                    ensure!(is_host(host), "invalid tunnel target host");
-                    ensure!(*port > 0, "tunnel target port must be nonzero");
+                    firemage_errors::ensure_valid!(is_host(host), "invalid tunnel target host");
+                    firemage_errors::ensure_valid!(*port > 0, "tunnel target port must be nonzero");
                 }
                 crate::TunnelDestination::Unix { grant } => {
-                    ensure!(
+                    firemage_errors::ensure_valid!(
                         crate::tunnel::is_grant_name(grant),
                         "invalid Unix grant name"
                     );
-                    ensure!(
+                    firemage_errors::ensure_valid!(
                         tunnel.allowed_ips.is_empty(),
                         "Unix tunnels cannot filter IP addresses"
                     );
-                    ensure!(
+                    firemage_errors::ensure_valid!(
                         matches!(tunnel.upstream, None | Some(crate::UpstreamRoute::Direct))
                             && tunnel
                                 .connection
@@ -101,7 +110,7 @@ impl EgressPolicy {
     /// rules stay valid, and the proxy injects their credentials over HTTPS only.
     pub fn ensure_explicit_credential_schemes(&self) -> Result<()> {
         for rule in self.http.iter().flat_map(|http| &http.rules) {
-            ensure!(
+            firemage_errors::ensure_valid!(
                 rule.scheme != SchemeMatch::Any
                     || (rule.headers.is_empty() && rule.signing.is_none()),
                 "rules with headers or signing must set scheme to https, or http to allow plaintext credentials"
@@ -120,7 +129,7 @@ impl HttpRule {
         )?;
         firemage_request_signing::validate(&self.headers, self.signing.as_ref())?;
         if let Some(identity) = &self.client_identity {
-            ensure!(
+            firemage_errors::ensure_valid!(
                 self.action == RuleAction::Allow
                     && self.scheme == SchemeMatch::Https
                     && !self.host.contains('*'),
@@ -137,21 +146,21 @@ impl HttpRule {
         for net in &self.allowed_ips {
             firemage_network_types::canonical_net(*net)?;
         }
-        ensure!(
+        firemage_errors::ensure_valid!(
             self.action == RuleAction::Allow
                 || (self.upstream.is_none() && self.connection.is_none()),
             "deny rules cannot select an upstream route"
         );
-        ensure!(
+        firemage_errors::ensure_valid!(
             self.action == RuleAction::Allow || (self.headers.is_empty() && self.signing.is_none()),
             "deny rules cannot inject headers or sign requests"
         );
-        ensure!(
+        firemage_errors::ensure_valid!(
             is_host_pattern(&self.host),
             "HTTP rules require a hostname, IP address or * pattern"
         );
-        ensure!(self.port != Some(0), "HTTP rule port must be nonzero");
-        ensure!(
+        firemage_errors::ensure_valid!(self.port != Some(0), "HTTP rule port must be nonzero");
+        firemage_errors::ensure_valid!(
             self.path_prefix.starts_with('/')
                 && self.path_prefix.len() <= 2048
                 && !self.path_prefix.bytes().any(|b| b <= 32
@@ -162,19 +171,19 @@ impl HttpRule {
                 && !self.path_prefix.split('/').any(|p| p == "." || p == ".."),
             "invalid HTTP path prefix"
         );
-        ensure!(
+        firemage_errors::ensure_valid!(
             self.methods.len() <= 16,
             "at most 16 method patterns per rule"
         );
         for method in &self.methods {
-            ensure!(
+            firemage_errors::ensure_valid!(
                 !method.is_empty()
                     && method.len() <= 16
                     && method.bytes().all(|b| b.is_ascii_uppercase() || b == b'*'),
                 "HTTP method patterns use upper-case letters and * only"
             );
         }
-        ensure!(
+        firemage_errors::ensure_valid!(
             self.timeout_secs
                 .is_none_or(|secs| crate::UPSTREAM_TIMEOUT_SECS.contains(&secs)),
             "HTTP rule timeout_secs must be between {} and {}",
@@ -212,8 +221,11 @@ impl crate::UpstreamProxy {
     pub fn validate(&self) -> Result<()> {
         let url = url::Url::parse(&self.url)?;
         if let Some(udp) = &self.udp {
-            ensure!(url.scheme() == "socks5", "UDP requires a SOCKS5 upstream");
-            ensure!(
+            firemage_errors::ensure_valid!(
+                url.scheme() == "socks5",
+                "UDP requires a SOCKS5 upstream"
+            );
+            firemage_errors::ensure_valid!(
                 udp.approved_relays.len() <= 64,
                 "too many approved SOCKS5 relay networks"
             );
@@ -221,7 +233,7 @@ impl crate::UpstreamProxy {
                 firemage_network_types::canonical_net(*net)?;
             }
         }
-        ensure!(
+        firemage_errors::ensure_valid!(
             matches!(url.scheme(), "http" | "https" | "socks5")
                 && url.host_str().is_some()
                 && url.username().is_empty()
@@ -231,11 +243,11 @@ impl crate::UpstreamProxy {
                 && url.fragment().is_none(),
             "upstream proxy must be an HTTP, HTTPS or SOCKS5 URL without embedded credentials or paths"
         );
-        ensure!(
+        firemage_errors::ensure_valid!(
             url.port_or_known_default().is_some() || url.scheme() == "socks5",
             "invalid upstream proxy port"
         );
-        ensure!(
+        firemage_errors::ensure_valid!(
             self.username.is_some() == self.password.is_some(),
             "upstream proxy username and password must be set together"
         );
@@ -243,14 +255,17 @@ impl crate::UpstreamProxy {
             firemage_request_signing::ensure_source(source)?;
         }
         if let Some(password) = &self.password {
-            ensure!(
+            firemage_errors::ensure_valid!(
                 matches!(password, crate::ValueSource::Secret {prefix, ..} if prefix.is_empty()),
                 "upstream passwords must reference a named secret without a prefix"
             );
         }
-        ensure!(url.port() != Some(0), "upstream proxy port must be nonzero");
+        firemage_errors::ensure_valid!(
+            url.port() != Some(0),
+            "upstream proxy port must be nonzero"
+        );
         if let Some(pem) = &self.ca_pem {
-            ensure!(
+            firemage_errors::ensure_valid!(
                 pem.len() <= 65536
                     && pem.contains("-----BEGIN CERTIFICATE-----")
                     && !pem.contains("PRIVATE KEY"),
@@ -267,12 +282,12 @@ fn ensure_connection(
     allowed_ips: &[ipnet::IpNet],
 ) -> Result<()> {
     if let Some(connection) = connection {
-        ensure!(
+        firemage_errors::ensure_valid!(
             upstream.is_none(),
             "choose connection or legacy upstream, not both"
         );
         connection.validate()?;
-        ensure!(
+        firemage_errors::ensure_valid!(
             allowed_ips.is_empty() || connection.dns != Some(crate::DestinationDns::Proxy),
             "CIDR-filtered rules require server DNS"
         );

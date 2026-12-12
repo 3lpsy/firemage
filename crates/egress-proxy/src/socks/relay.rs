@@ -28,10 +28,17 @@ pub(super) async fn relay(
     let expiry = async {
         let idle = Duration::from_secs(u64::from(limits.idle_secs));
         loop {
-            let expires = *activity.lock().expect("SOCKS activity") + idle;
+            let expires = *activity
+                .lock()
+                .map_err(|_| anyhow::anyhow!("SOCKS activity is unavailable"))?
+                + idle;
             tokio::time::sleep_until(expires).await;
             ensure!(
-                activity.lock().expect("SOCKS activity").elapsed() < idle,
+                activity
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("SOCKS activity is unavailable"))?
+                    .elapsed()
+                    < idle,
                 "SOCKS idle limit reached"
             );
         }
@@ -60,8 +67,12 @@ async fn pump(
                 .is_ok(),
             "SOCKS byte limit reached"
         );
-        *activity.lock().expect("SOCKS activity") = Instant::now();
+        *activity
+            .lock()
+            .map_err(|_| anyhow::anyhow!("SOCKS activity is unavailable"))? = Instant::now();
         writer.write_all(&bytes[..length]).await?;
-        *activity.lock().expect("SOCKS activity") = Instant::now();
+        *activity
+            .lock()
+            .map_err(|_| anyhow::anyhow!("SOCKS activity is unavailable"))? = Instant::now();
     }
 }

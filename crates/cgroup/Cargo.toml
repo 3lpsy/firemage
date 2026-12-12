@@ -1,12 +1,16 @@
 [package]
 name = "firemage-cgroup"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow.workspace = true
-libc.workspace = true
+anyhow = { workspace = true }
+libc = { workspace = true }
 
 [dev-dependencies]
-tempfile.workspace = true
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

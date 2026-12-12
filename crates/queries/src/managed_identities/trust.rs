@@ -114,7 +114,7 @@ pub async fn delete_server_trust(
         .await?
     {
         let spec: firemage_wire::IdentityBindingInput = serde_json::from_str(&row.spec)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !spec.ssh.is_some_and(|ssh| ssh.trust_id == id),
             "server trust is used by a VM credential binding; revoke access first"
         );

@@ -6,11 +6,11 @@ use std::collections::BTreeMap;
 
 pub(super) fn ensure_target(manifest: &SnapshotManifest, target: &VmSpec) -> anyhow::Result<()> {
     target.validate()?;
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         target.security.mode == IsolationMode::Jailed && target.socket.is_none(),
         "snapshot restore requires a managed jailed VM"
     );
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         manifest.architecture == std::env::consts::ARCH,
         "snapshot architecture differs from this host"
     );
@@ -23,16 +23,16 @@ pub(super) fn ensure_target(manifest: &SnapshotManifest, target: &VmSpec) -> any
             .files
             .get("rootfs.ext4")
             .context("snapshot root disk is missing")?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             saved.size_bytes <= capacity,
             "snapshot root disk exceeds target root size; increase the target size before restoring"
         );
     }
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         source.mounts.is_empty() || manifest.files.contains_key("mounts-frozen"),
         "mounted snapshot lacks the workload-freeze contract"
     );
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         source.web_terminal.is_some() == target.web_terminal.is_some(),
         "snapshot Web Terminal capability differs from target VM"
     );
@@ -41,11 +41,11 @@ pub(super) fn ensure_target(manifest: &SnapshotManifest, target: &VmSpec) -> any
         target.web_terminal.as_ref(),
     )?;
     // The restored guest runs its main process with or without the PTY it booted with.
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         firemage_wire::main_config(source) == firemage_wire::main_config(target),
         "workload.tty settings changed since this snapshot; restore them to restore it"
     );
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         source.mounts.len() == target.mounts.len()
             && source
                 .mounts
@@ -67,20 +67,20 @@ pub(super) fn ensure_target(manifest: &SnapshotManifest, target: &VmSpec) -> any
             .and_then(|policy| policy.http.as_ref())
             .map(|http| http.port)
             .unwrap_or(source.egress_http_port);
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             source_port == target.egress_http_port,
             "snapshot guest HTTP proxy port differs from target VM; use the saved guest-facing port"
         );
     }
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         source.vcpus == target.vcpus && source.memory_mib == target.memory_mib,
         "snapshot CPU or memory differs from target VM"
     );
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         source.memory_management == target.memory_management,
         "snapshot memory management differs from target VM"
     );
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         source.initrd.is_some() == target.initrd.is_some(),
         "snapshot initrd configuration differs from target VM"
     );
@@ -90,18 +90,22 @@ pub(super) fn ensure_target(manifest: &SnapshotManifest, target: &VmSpec) -> any
             .map(|drive| (drive.id.clone(), drive.read_only))
             .collect::<BTreeMap<_, _>>()
     };
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         drives(source) == drives(target),
         "snapshot drives differ from target VM"
     );
     match (&source.network, &target.network) {
         (None, None) => (),
-        (Some(source), Some(target)) => anyhow::ensure!(
+        (Some(source), Some(target)) => firemage_errors::ensure_state!(
             source.addresses() == target.addresses()
                 && source.mac()?.eq_ignore_ascii_case(target.mac()?),
             "snapshot guest IP or MAC differs from target VM"
         ),
-        _ => anyhow::bail!("snapshot network interface differs from target VM"),
+        _ => {
+            return Err(firemage_errors::conflict!(
+                "snapshot network interface differs from target VM"
+            ));
+        }
     }
     Ok(())
 }
@@ -117,7 +121,7 @@ pub(super) fn ensure_firecracker(manifest: &SnapshotManifest, host: &Value) -> a
         (Some(host), Some(saved)) => host == saved,
         _ => host == saved,
     };
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         is_compatible,
         "snapshot was saved by Firecracker {saved}; this host runs {host}, which cannot restore it"
     );
@@ -148,19 +152,19 @@ fn ensure_config_with_vsock(config: &Value, spec: &VmSpec, vsock: bool) -> anyho
             "snapshot vsock differs from managed Web Terminal device"
         );
     } else {
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             config["vsock"].is_null(),
             "snapshots do not support unmanaged vsock configuration"
         );
     }
     crate::memory_reclaim::ensure_configuration(&config["balloon"], spec)?;
     for field in ["cpu-config", "memory-hotplug"] {
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             config[field].is_null(),
             "snapshots do not support unmanaged {field} configuration"
         );
     }
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         config["pmem"].is_null() || config["pmem"].as_array().is_some_and(Vec::is_empty),
         "snapshots do not support persistent memory devices"
     );
@@ -169,11 +173,11 @@ fn ensure_config_with_vsock(config: &Value, spec: &VmSpec, vsock: bool) -> anyho
         machine["vcpu_count"] == spec.vcpus && machine["mem_size_mib"] == spec.memory_mib,
         "Firecracker CPU or memory differs from VM definition"
     );
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         !machine["smt"].as_bool().unwrap_or(false),
         "snapshots do not support SMT"
     );
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         machine["huge_pages"].is_null() || machine["huge_pages"] == "None",
         "snapshots do not support huge-page guests"
     );

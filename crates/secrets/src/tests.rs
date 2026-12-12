@@ -14,10 +14,10 @@ async fn encrypted_values_are_owner_scoped_and_bound_to_their_names() {
         .put(&alice.id, "key", "sensitive-value")
         .await
         .unwrap();
-    assert_eq!(
-        vault.resolve(&alice.id, "key").await.unwrap(),
-        "sensitive-value"
-    );
+    // A resolved value prints redacted, so logging or a `{:?}` of a result cannot leak it.
+    let resolved = vault.resolve(&alice.id, "key").await;
+    assert!(!format!("{resolved:?}").contains("sensitive-value"));
+    assert_eq!(resolved.unwrap().expose(), "sensitive-value");
     assert!(vault.resolve(&bob.id, "key").await.is_err());
     assert!(!vault.delete(&bob.id, "key").await.unwrap());
     assert!(vault.list(&bob.id).await.unwrap().is_empty());
@@ -36,7 +36,11 @@ async fn encrypted_values_are_owner_scoped_and_bound_to_their_names() {
     vault.put(&alice.id, "key", "new-value").await.unwrap();
     let reopened = Vault::new(db, dir.path()).await.unwrap();
     assert_eq!(
-        reopened.resolve(&alice.id, "key").await.unwrap(),
+        reopened
+            .resolve(&alice.id, "key")
+            .await
+            .unwrap()
+            .into_inner(),
         "new-value"
     );
     assert!(reopened.delete(&alice.id, "key").await.unwrap());
@@ -66,7 +70,11 @@ async fn only_existing_secrets_keep_older_names() {
         .await
         .unwrap();
     assert_eq!(
-        vault.resolve(&alice.id, "GITHUB_TOKEN").await.unwrap(),
+        vault
+            .resolve(&alice.id, "GITHUB_TOKEN")
+            .await
+            .unwrap()
+            .into_inner(),
         "rotated"
     );
     vault.put(&alice.id, "GITHUB-TOKEN", "new").await.unwrap();
@@ -146,3 +154,5 @@ async fn managed_material_is_bound_to_owner_identity_revision_and_purpose() {
     );
     assert!(!sealed.contains("private-material"));
 }
+
+mod remote;

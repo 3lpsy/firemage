@@ -1,6 +1,6 @@
 use crate::read::{DOCUMENT_MAX_BYTES, read_toml};
 use crate::{Output, RelPath, VmConfig, VmEntry};
-use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_wire::{Asset, RunOverrides, VmConfigDocument};
 use serde::Deserialize;
 use std::path::Path;
@@ -21,20 +21,24 @@ pub(crate) fn resolve(base: &Path, number: usize, vm: &VmEntry) -> anyhow::Resul
         (None, Some(file), config) => {
             let name = config.as_ref().and_then(VmConfig::name).unwrap_or_default();
             merged(base, file, config.as_ref(), vm.append.as_ref())
-                .with_context(|| format!("VM {name} (base {})", file.as_str()))?
+                .context_invalid(format!("VM {name} (base {})", file.as_str()))?
         }
         (None, None, Some(config)) => config.document()?,
-        (None, None, None) => anyhow::bail!("VM entry {number} has no document"),
+        (None, None, None) => {
+            return Err(firemage_errors::invalid!(
+                "VM entry {number} has no document"
+            ));
+        }
     };
     absolutize_local(base, &mut document)?;
     let mut overrides = vm.overrides.clone();
     if let Some(file) = &vm.userdata_file {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             overrides.as_ref().is_none_or(|o| o.userdata.is_none()),
             "a VM entry names userdata_file or overrides.userdata, not both"
         );
         let text = crate::read::read_text(&file.resolve(base)?, DOCUMENT_MAX_BYTES)
-            .with_context(|| file.as_str().to_owned())?;
+            .context_invalid(file.as_str().to_owned())?;
         overrides.get_or_insert_default().userdata = Some(crate::interpolate(&text)?);
     }
     Ok(ResolvedVm {
@@ -85,12 +89,12 @@ fn absolutize_local(base: &Path, document: &mut VmConfigDocument) -> anyhow::Res
 }
 
 fn normalize_policies(table: &mut toml::Table) -> anyhow::Result<()> {
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         !(table.contains_key("egress_policy_alias") && table.contains_key("egress_policy_aliases")),
         "choose egress_policy_aliases or legacy egress_policy_alias, not both"
     );
     if let Some(legacy) = table.remove("egress_policy_alias") {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             legacy.is_str(),
             "legacy egress policy alias must be a string"
         );

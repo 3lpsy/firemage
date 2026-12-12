@@ -16,7 +16,7 @@ Per-run overrides are a Job feature. Persistent VMs boot their saved definition 
 
 `terminal = true` in the spec attaches the serial console so an administrator can type into `ttyS0` from the web UI; each write is 1 to 4096 bytes. `vm logs ID --stream serial|firecracker [--follow]` reads the same console and the VMM log from the CLI; the serial log spans boots and rotates into numbered segments at `serial_max_bytes` (`--segment N`, `--full`, see [VM](VM.md)). A server restart drops the console; stop and start the VM to reattach it.
 
-With `web_terminal`, `vm shell ID NAME` starts a named shell session that keeps running after the client disconnects, the server restarts or the VM is paused. Reattach with the same command; `vm session list|kill ID` manages them. `web_terminal.sessions` fixes what a name runs and `web_terminal.user` the default account. See [Guest agent](GUEST_AGENT.md#named-sessions).
+With `web_terminal`, `vm shell ID NAME` starts a named shell session that keeps running after the client disconnects, the server restarts or the VM is paused. Reattach with the same command; `vm session list|kill ID` manages them. `web_terminal.sessions` fixes what a name runs and `web_terminal.user` the default account; `vm session add|delete` keeps extra named sessions on the VM outside its definition. See [Guest agent](GUEST_AGENT.md#named-sessions).
 
 For an interactive agent as the main program, set `workload.tty` and attach to it with `vm attach ID`; detaching (`ctrl-p,ctrl-q`) leaves it running, and the VM keeps running when it exits:
 
@@ -38,7 +38,7 @@ volumes = [{ name = "cache", size_mib = 131072, guest_path = "/cache" }]
 ```
 
 - `name` matches `[a-z][a-z0-9_]{0,15}`, labels the filesystem and names the disk `volume-<name>.ext4` in the VM directory. `rootfs` and `firemage*` are reserved, and a drive cannot use the id `volume_<name>`.
-- `size_mib` is 64 to 262144 (256 GiB). The disk is sparse: space is allocated as the guest writes and is not returned when it deletes files. Firemage checks no free space up front.
+- `size_mib` is 64 to 2097152 (2 TiB). A volume with a disk can grow: raise `size_mib` and restart, and the host extends the disk and the guest grows the mounted filesystem. It never shrinks. The disk is sparse: space is allocated as the guest writes and is not returned when it deletes files. Firemage checks no free space up front.
 - `guest_path` is a normalized absolute path outside `/firemage`, `/proc`, `/sys`, `/dev` and `/run`, not nested in another volume and not at or under a synchronized mount. At most eight volumes.
 - Volumes require the guest helper, automatically provided to managed OCI guests. Custom images must install it and follow the [startup contract](GUEST_AGENT.md#bring-your-own-init). The first start creates each volume empty. `setup.sh` mounts them `nodev,nosuid` before installing files; a missing or ambiguous label stops boot. An init that skips setup must mount them itself, for example `mount LABEL=cache /cache`. Other drives must not reuse the label.
 - A volume with a disk keeps its size, and removing it from the spec is refused. `vm volume delete ID NAME` deletes the disk of a stopped VM; while the definition stays, the next start creates it empty, so this is also the reset. New volumes and new guest paths apply on the next start.
@@ -53,9 +53,15 @@ volumes = [{ name = "cache", size_mib = 131072, guest_path = "/cache" }]
 
 `--image REF` and `--size-mib N` change the OCI image or capacity while preserving registry access and connection settings. Rebuild resolves the image tag again and reuses cached layers. The host needs space for both disks during preparation, plus uncached image data. A failed pull leaves the old disk in place. See `oci_cache_max_bytes` in [Configuration](CONFIG.md).
 
+In the web UI, open Storage → Root Disk → Rebuild root disk. Keep the current
+reference to repull its tag, or enter another tag or digest. Confirm the loss of
+root disk data; Start this VM after rebuilding is optional and off by default.
+View progress reopens an accepted operation after closing its dialog. An interrupted
+server operation is reported for review and never replays an automatic start.
+
 ## Grow the root disk
 
-To grow an existing managed OCI root disk without losing its data, stop the VM, increase only `rootfs.size_mib` with Storage → Root Disk → Increase size, `vm update`, the API, or a manifest, then start it. Sizes up to 65536 MiB are supported. The next cold start checks and grows the sparse image and its ext4 filesystem in place before launching the VM. Shrinking, changing the image, or changing registry access still requires an explicit rebuild.
+To grow an existing managed OCI root disk without losing its data, stop the VM, increase only `rootfs.size_mib` with Storage → Root Disk → Increase size, `vm update`, the API, or a manifest, then start it. Sizes up to 65536 MiB are supported. The next cold start checks and grows the sparse image and its ext4 filesystem in place before launching the VM. Changing only `rootfs.registry.auth` updates credentials for the next pull on a running or stopped VM and preserves its disk. Shrinking, replacing the image, or changing the registry realm, CA or connection requires an explicit rebuild.
 
 A failed check or resize prevents boot; the pending resize is retried on the next start. The host needs free space for filesystem metadata and future guest writes. Memory-only snapshots from before a resize can no longer restore over that disk; library snapshots retain their matching disk copies.
 

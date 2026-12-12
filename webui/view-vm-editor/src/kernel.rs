@@ -123,7 +123,7 @@ pub fn KernelPicker(mut selected: Signal<String>) -> Element {
                     }
                     div { class: "actions",
                         button { r#type: "button", onclick: move |_| rows.restart(), "Refresh kernels" }
-                        a { href: "#kernels", target: "_blank", rel: "noopener", "Manage kernels" }
+                        a { href: "/kernels", target: "_blank", rel: "noopener", "Manage kernels" }
                     }
                 }
             }

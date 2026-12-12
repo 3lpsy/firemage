@@ -8,7 +8,7 @@ use std::{
 /// Offline migration holds the same exclusive lock as serve/direct and starts no workers.
 pub struct OutboundMigration {
     runtime: Runtime,
-    _lock: std::fs::File,
+    _lock: std::sync::Arc<firemage_runtime_host::DataDirectoryLock>,
     _scratch: Option<tempfile::TempDir>,
 }
 impl OutboundMigration {
@@ -28,6 +28,7 @@ impl OutboundMigration {
             .open(data_dir.join("server.lock"))?;
         lock.try_lock()
             .map_err(|_| anyhow::anyhow!("stop serve/direct before migrating outbound routes"))?;
+        let lock = firemage_runtime_host::DataDirectoryLock::new(lock);
         let scratch = if dry_run {
             Some(tempfile::tempdir_in(&data_dir)?)
         } else {
@@ -91,5 +92,4 @@ impl OutboundMigration {
 }
 
 #[cfg(test)]
-#[path = "tests/outbound_migration_tests.rs"]
 mod tests;

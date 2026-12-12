@@ -44,9 +44,10 @@ pub fn init(profile: Profile) {
         file_layer(Format::Text),
         file_layer(Format::Json),
     ];
+    // The sinks share the operator's filter; VM logs keep debug and above under their own.
     let _ = tracing_subscriber::registry()
-        .with(layers)
-        .with(env)
+        .with(layers.with_filter(env))
+        .with(firemage_vm_log_layer::layer())
         .with(filter::secret_cap())
         .try_init();
     install_panic_hook(true);
@@ -81,9 +82,7 @@ fn file_layer(format: Format) -> Boxed {
             .boxed(),
         Format::Json => layer
             .json()
-            .flatten_event(true)
-            .with_current_span(true)
-            .with_span_list(false)
+            .event_format(crate::json::CorrelatedJson)
             .with_filter(attached)
             .boxed(),
     }

@@ -86,7 +86,7 @@ impl Coordinator {
                         Side::Source => &mut source,
                         Side::Guest => &mut guest,
                     };
-                    tree.apply(&operation.path, entry.clone());
+                    tree.apply(&operation.path, entry.clone())?;
                     match operation.side {
                         Side::Source => accepted_source.push(operation),
                         Side::Guest => accepted_guest.push(operation),

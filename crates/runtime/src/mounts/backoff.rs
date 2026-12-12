@@ -26,11 +26,12 @@ impl Retries {
     pub fn ensure_due(&self, vm: &str) -> anyhow::Result<()> {
         if let Some((next, _, cause)) = self.entries().get(vm) {
             let wait = next.saturating_duration_since(Instant::now());
-            anyhow::ensure!(
-                wait.is_zero(),
-                "mount synchronization failed: {cause}; next retry in {}s",
-                wait.as_secs().max(1)
-            );
+            if !wait.is_zero() {
+                return Err(firemage_errors::unavailable!(
+                    "mount synchronization failed: {cause}; next retry in {}s",
+                    wait.as_secs().max(1)
+                ));
+            }
         }
         Ok(())
     }

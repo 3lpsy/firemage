@@ -23,18 +23,18 @@ pub(crate) struct Group {
 impl Group {
     // Caller already validated the full wire frame; every allocation has a bounded, stable address.
     pub fn new(frame: &[u8], kind: TransferType, interval: u32) -> Result<Self> {
-        let direction = number(frame, 12);
-        let requested = number(frame, 24) as usize;
+        let direction = number(frame, 12)?;
+        let requested = number(frame, 24)? as usize;
         let mut group = Self {
             parts: Vec::new(),
-            sequence: number(frame, 4),
+            sequence: number(frame, 4)?,
             remaining: 0,
             submitted: Vec::new(),
             failure: None,
             unlink: None,
             requested,
             direction,
-            start_frame: number(frame, 28),
+            start_frame: number(frame, 28)?,
             packets: Vec::new(),
             iso: kind == TransferType::Isochronous,
         };
@@ -43,20 +43,20 @@ impl Group {
         } else {
             let descriptors = &frame[48 + if direction == 0 { requested } else { 0 }..];
             for packet in descriptors.as_chunks::<16>().0 {
-                group.packets.push((number(packet, 0), number(packet, 4)));
+                group.packets.push((number(packet, 0)?, number(packet, 4)?));
             }
             if group.packets.is_empty()
                 || interval == 0
                 || group.packets.iter().any(|(_, length)| *length > 98304)
             {
                 group.failure = Some(-libc::EINVAL);
-            } else if number(frame, 36) != interval {
+            } else if number(frame, 36)? != interval {
                 group.failure = Some(-libc::EOPNOTSUPP);
             } else {
                 for (chunk, packets) in group.packets.chunks(128).enumerate() {
                     group
                         .parts
-                        .push(iso_part(frame, packets, chunk * 128, interval));
+                        .push(iso_part(frame, packets, chunk * 128, interval)?);
                 }
             }
         }
@@ -139,8 +139,8 @@ impl Group {
     }
 }
 
-fn iso_part(frame: &[u8], packets: &[(u32, u32)], first: usize, interval: u32) -> Transfer {
-    let incoming = number(frame, 12) == 1;
+fn iso_part(frame: &[u8], packets: &[(u32, u32)], first: usize, interval: u32) -> Result<Transfer> {
+    let incoming = number(frame, 12)? == 1;
     let mut buffer = vec![0; packets.iter().map(|(_, length)| *length as usize).sum()];
     let mut position = 0;
     let mut native = [IsoPacket::default(); 128];
@@ -156,16 +156,16 @@ fn iso_part(frame: &[u8], packets: &[(u32, u32)], first: usize, interval: u32) -
     // USBFS does not report HCD-adjusted frames; preserve the requested frame and ASAP flag only.
     let header = Urb {
         kind: 0,
-        endpoint: number(frame, 16) as u8 | if incoming { 0x80 } else { 0 },
-        flags: number(frame, 20) & (1 | 2 | 0x80),
+        endpoint: number(frame, 16)? as u8 | if incoming { 0x80 } else { 0 },
+        flags: number(frame, 20)? & (1 | 2 | 0x80),
         buffer: buffer.as_mut_ptr(),
         buffer_length: buffer.len() as i32,
-        start_frame: number(frame, 28).wrapping_add((first as u32).wrapping_mul(interval)) as i32,
+        start_frame: number(frame, 28)?.wrapping_add((first as u32).wrapping_mul(interval)) as i32,
         packets: packets.len() as i32,
         ..Urb::default()
     };
-    Transfer {
-        sequence: number(frame, 4),
+    Ok(Transfer {
+        sequence: number(frame, 4)?,
         urb: Storage::Iso(Box::new(IsoUrb {
             header,
             packets: native,
@@ -174,5 +174,5 @@ fn iso_part(frame: &[u8], packets: &[(u32, u32)], first: usize, interval: u32) -
         direction: u32::from(incoming),
         setup_bytes: 0,
         unlink: None,
-    }
+    })
 }

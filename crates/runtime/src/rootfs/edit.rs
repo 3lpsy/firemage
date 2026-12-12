@@ -1,5 +1,5 @@
 use crate::Runtime;
-use firemage_wire::{Asset, VmSpec};
+use firemage_wire::VmSpec;
 
 impl Runtime {
     pub(crate) async fn ensure_rootfs_edit(
@@ -17,42 +17,21 @@ impl Runtime {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error.into()),
         }
-        if serde_json::to_value(&previous.rootfs)? == serde_json::to_value(&spec.rootfs)?
+        if previous.rootfs == spec.rootfs
+            || previous.is_rootfs_auth_edit(spec)
             || self.is_rebuilt_rootfs(&row.id, spec)
         {
             return Ok(());
         }
-        anyhow::ensure!(
-            is_size_increase(previous, spec)?,
-            "existing VM rootfs cannot shrink or be replaced; increase only its OCI size_mib, or run `firemage vm rebuild` (root data is lost; volumes are kept)"
+        firemage_errors::ensure_valid!(
+            previous.is_rootfs_growth(spec),
+            "existing VM rootfs cannot shrink or be replaced; change only its OCI pull credentials, increase its size_mib while stopped, or run `firemage vm rebuild` (root data is lost; volumes are kept)"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             self.is_vm_stopped(row).await,
             "stop the VM before growing its root disk"
         );
         self.ensure_rootfs_size_limit(spec)?;
         self.ensure_stopped_process(row).await
     }
-}
-
-fn is_size_increase(previous: &VmSpec, spec: &VmSpec) -> anyhow::Result<bool> {
-    if !previous.is_managed_oci() || !spec.is_managed_oci() {
-        return Ok(false);
-    }
-    let (
-        Some(Asset::Oci {
-            size_mib: before, ..
-        }),
-        Some(Asset::Oci {
-            size_mib: after, ..
-        }),
-    ) = (&previous.rootfs, &spec.rootfs)
-    else {
-        return Ok(false);
-    };
-    let mut expected = previous.rootfs.clone();
-    if let Some(Asset::Oci { size_mib, .. }) = &mut expected {
-        *size_mib = *after;
-    }
-    Ok(after > before && serde_json::to_value(expected)? == serde_json::to_value(&spec.rootfs)?)
 }

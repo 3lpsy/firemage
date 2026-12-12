@@ -6,6 +6,8 @@ mod catalog_assets;
 pub use catalog::apply_resource_catalog;
 mod egress;
 mod error;
+mod mode;
+pub(crate) use mode::Mode;
 mod names;
 mod network;
 mod preflight;

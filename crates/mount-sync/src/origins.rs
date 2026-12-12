@@ -55,5 +55,4 @@ fn is_covered(roots: &BTreeSet<RelativePath>, path: &RelativePath) -> bool {
 }
 
 #[cfg(test)]
-#[path = "tests/origins_tests.rs"]
 mod tests;

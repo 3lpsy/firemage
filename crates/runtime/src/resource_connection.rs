@@ -21,7 +21,7 @@ impl ConnectionAuthorizer for Authorization {
             let current =
                 firemage_queries::upstream_proxy(&self.runtime.db, &self.owner, &expected.id)
                     .await?;
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 current == *expected,
                 "resource proxy changed during transfer"
             );
@@ -39,9 +39,13 @@ impl Runtime {
     pub async fn authorize_locked_resource_owner(
         &mut self,
         owner: &str,
-        lock: &std::fs::File,
+        lock: &Arc<firemage_runtime_host::DataDirectoryLock>,
     ) -> anyhow::Result<()> {
-        self.local_resource_actor = Some(self.hardware_actor_for_locked_engine(owner, lock).await?);
+        self.local_resource_actor = Some(
+            self.hardware()
+                .hardware_actor_for_locked_engine(owner, lock)
+                .await?,
+        );
         // A read-only clone may have opened the store before the engine gained local authority.
         let vault = self
             .secrets
@@ -180,5 +184,4 @@ impl Runtime {
 }
 
 #[cfg(test)]
-#[path = "tests/resource_connection_tests.rs"]
 mod tests;

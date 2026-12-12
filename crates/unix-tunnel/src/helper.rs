@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{

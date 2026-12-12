@@ -12,8 +12,12 @@ impl HostBluetoothBackend {
         target: &BluetoothTarget,
         position: Sequence,
     ) -> Vec<Uuid> {
-        let leases = self.leases.lock().unwrap();
-        let inventory = self.inventory.read().unwrap();
+        let Ok(leases) = self.leases.lock() else {
+            return Vec::new();
+        };
+        let Ok(inventory) = self.inventory.read() else {
+            return Vec::new();
+        };
         if self.cancel.is_cancelled() || !target.is_current(&inventory) {
             return Vec::new();
         }
@@ -29,19 +33,22 @@ impl HostBluetoothBackend {
         position: Sequence,
         value: &[u8],
     ) -> Vec<Uuid> {
-        let mut leases = self.leases.lock().unwrap();
-        let inventory = self.inventory.read().unwrap();
+        let Ok(mut leases) = self.leases.lock() else {
+            return Vec::new();
+        };
+        let Ok(inventory) = self.inventory.read() else {
+            return Vec::new();
+        };
         if self.cancel.is_cancelled() || !target.is_current(&inventory) {
             return Vec::new();
         }
         let Some(owner) = notification_owner(&leases, target, position) else {
             return Vec::new();
         };
-        leases
-            .notifications
-            .get_mut(&target.id)
-            .expect("current notification lease")
-            .value = Some(value.to_vec());
+        let Some(lease) = leases.notifications.get_mut(&target.id) else {
+            return Vec::new();
+        };
+        lease.value = Some(value.to_vec());
         vec![owner]
     }
 }
@@ -85,7 +92,10 @@ impl BluetoothAuthority {
         else {
             return Ok(());
         };
-        let events = self.events.lock().unwrap();
+        let events = self
+            .events
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Bluetooth event stream unavailable"))?;
         self.fence.ensure_open()?;
         if !self.backend.visibility(self.id, target).notifying {
             return Ok(());

@@ -31,6 +31,9 @@ impl Runtime {
         if changed {
             self.services_vm_started(&row).await?;
         }
+        if is_start {
+            tracing::info!(vm = %row.id, pid, state, run = started_run_id.as_deref(), "vm start completed");
+        }
         let mut vm = self.view_current(row)?;
         vm.started_run_id = started_run_id;
         if let Some(pending) = pending {

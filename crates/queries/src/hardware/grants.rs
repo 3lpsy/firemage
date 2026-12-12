@@ -47,7 +47,7 @@ pub async fn update_vm_hardware(
     input.desired.ensure_valid()?;
     endpoints.ensure_valid()?;
     let revision = i64::try_from(input.revision)?;
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         (0..i64::MAX).contains(&revision),
         "invalid hardware revision"
     );
@@ -55,7 +55,7 @@ pub async fn update_vm_hardware(
     ensure_vm(&tx, owner, vm).await?;
     let previous = binding::Entity::find_by_id(vm).one(&tx).await?;
     if let Some(row) = &previous {
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             row.owner_id == owner,
             "hardware grants require reconciliation after an ownership change"
         );
@@ -80,7 +80,7 @@ pub async fn update_vm_hardware(
             .await?
             .ok_or(crate::NotFound("hardware device"))?;
         let identity: HardwareIdentity = serde_json::from_str(&device.identity)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             identity.method() == grant.access.method(),
             "hardware access profile does not match device"
         );
@@ -147,7 +147,7 @@ pub async fn allocate_usbmuxd_ids(
         .filter(binding::Column::UsbmuxdIdHighWater.eq(i64::from(old)))
         .exec(&tx)
         .await?;
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         result.rows_affected == 1,
         "usbmuxd identity allocation changed"
     );
@@ -175,6 +175,6 @@ pub async fn finish_hardware_update(
         .filter(binding::Column::Generation.eq(generation))
         .exec(db)
         .await?;
-    anyhow::ensure!(changed.rows_affected == 1, "hardware authorization changed");
+    firemage_errors::ensure_state!(changed.rows_affected == 1, "hardware authorization changed");
     Ok(())
 }

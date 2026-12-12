@@ -1,12 +1,13 @@
 use crate::fields::Fields;
 use crate::registry;
 use dioxus::prelude::*;
+use firemage_webui_component_web_shell::TerminalForm;
 use firemage_webui_provider_api::text;
-use firemage_webui_view_web_shell::TerminalForm;
 use serde_json::Value;
 
 pub fn use_fields(initial: &Value) -> Fields {
     let name = use_signal(|| text(initial, "name"));
+    let description = use_signal(|| text(initial, "description"));
     let mode = use_signal(|| {
         if initial["socket"].is_string() {
             "socket".into()
@@ -89,11 +90,11 @@ pub fn use_fields(initial: &Value) -> Fields {
             .unwrap_or("console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw")
             .to_owned()
     });
-    let attachments = use_signal(|| firemage_webui_view_asset_attachments::from_spec(initial));
-    let services = use_signal(|| firemage_webui_view_services::from_spec(initial));
-    let mounts = use_signal(|| firemage_webui_view_mounts::from_spec(initial));
+    let attachments = use_signal(|| firemage_webui_component_asset_attachments::from_spec(initial));
+    let services = use_signal(|| firemage_webui_component_services::from_spec(initial));
+    let mounts = use_signal(|| firemage_webui_component_mounts::from_spec(initial));
     let mount_init = use_signal(|| initial["mount_init"] == "managed-v1");
-    let volumes = use_signal(|| firemage_webui_view_volumes::from_spec(initial));
+    let volumes = use_signal(|| firemage_webui_component_volumes::from_spec(initial));
     let guest_agent = use_signal(|| initial["guest_agent"] == true);
     let raw_usb = use_signal(|| false);
     let memory_reclaim = use_signal(|| initial["memory_management"]["reclaim"] == true);
@@ -106,6 +107,7 @@ pub fn use_fields(initial: &Value) -> Fields {
         mount_init,
         volumes,
         name,
+        description,
         mode,
         isolation,
         socket,
@@ -143,6 +145,7 @@ impl Fields {
     pub fn form(self) -> crate::spec::Form {
         crate::spec::Form {
             name: (self.name)(),
+            description: (self.description)(),
             mode: (self.mode)(),
             isolation: (self.isolation)(),
             socket: (self.socket)(),

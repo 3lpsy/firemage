@@ -39,7 +39,7 @@ pub(super) async fn candidate(
         version_child
             .stdout
             .take()
-            .unwrap()
+            .ok_or_else(|| std::io::Error::other("update version output was not piped"))?
             .take(1025)
             .read_to_end(&mut output)
             .await?;
@@ -64,7 +64,12 @@ pub(super) async fn candidate(
     let input =
         serde_json::to_vec(&serde_json::json!({"config":config,"migration_copy":migration_copy}))?;
     let status = tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        child.stdin.take().unwrap().write_all(&input).await?;
+        child
+            .stdin
+            .take()
+            .ok_or_else(|| std::io::Error::other("update preflight input was not piped"))?
+            .write_all(&input)
+            .await?;
         child.wait().await
     })
     .await??;

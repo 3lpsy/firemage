@@ -17,32 +17,29 @@ impl<'a> Header<'a> {
         Ok(Self(bytes))
     }
 
-    pub(crate) fn word(&self, offset: usize) -> u32 {
-        u32::from_be_bytes(
-            self.0[offset..offset + 4]
-                .try_into()
-                .expect("fixed header field"),
-        )
+    pub(crate) fn word<const OFFSET: usize>(&self) -> u32 {
+        const { assert!(OFFSET.is_multiple_of(4) && OFFSET <= HEADER_BYTES - 4) };
+        u32::from_be_bytes(self.0.as_chunks::<4>().0[OFFSET / 4])
     }
 
-    pub(crate) fn signed(&self, offset: usize) -> i32 {
-        self.word(offset) as i32
+    pub(crate) fn signed<const OFFSET: usize>(&self) -> i32 {
+        self.word::<OFFSET>() as i32
     }
 
     pub(crate) fn command(&self) -> u32 {
-        self.word(0)
+        self.word::<0>()
     }
     pub(crate) fn sequence(&self) -> u32 {
-        self.word(4)
+        self.word::<4>()
     }
     pub(crate) fn device(&self) -> u32 {
-        self.word(8)
+        self.word::<8>()
     }
     pub(crate) fn direction(&self) -> u32 {
-        self.word(12)
+        self.word::<12>()
     }
     pub(crate) fn endpoint(&self) -> u32 {
-        self.word(16)
+        self.word::<16>()
     }
     pub(crate) fn setup(&self) -> &[u8] {
         &self.0[40..48]
@@ -56,8 +53,8 @@ impl<'a> Header<'a> {
         Ok(())
     }
 
-    pub(crate) fn bounded(&self, offset: usize, maximum: usize) -> Result<usize> {
-        let value = self.signed(offset);
+    pub(crate) fn bounded<const OFFSET: usize>(&self, maximum: usize) -> Result<usize> {
+        let value = self.signed::<OFFSET>();
         ensure!(
             value >= 0 && value as usize <= maximum,
             "USB/IP length or count exceeds limit"
@@ -65,9 +62,9 @@ impl<'a> Header<'a> {
         Ok(value as usize)
     }
 
-    pub(crate) fn ensure_status(&self, offset: usize) -> Result<()> {
+    pub(crate) fn ensure_status<const OFFSET: usize>(&self) -> Result<()> {
         ensure!(
-            (-4095..=0).contains(&self.signed(offset)),
+            (-4095..=0).contains(&self.signed::<OFFSET>()),
             "invalid USB/IP completion status"
         );
         Ok(())

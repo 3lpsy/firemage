@@ -34,7 +34,7 @@ async fn rename(
             .columns([Alias::new(primary), Alias::new(column)])
             .from(Alias::new(table))
             .to_owned();
-        for row in transaction.query_all(backend.build(&select)).await? {
+        for row in transaction.query_all_raw(backend.build(&select)).await? {
             let id: String = row.try_get("", primary)?;
             let raw: String = row.try_get("", column)?;
             let mut value: serde_json::Value =
@@ -68,7 +68,7 @@ async fn rename(
                     .value(Alias::new(column), value.to_string())
                     .and_where(Expr::col(Alias::new(primary)).eq(id))
                     .to_owned();
-                transaction.execute(backend.build(&update)).await?;
+                transaction.execute_raw(backend.build(&update)).await?;
             }
         }
     }

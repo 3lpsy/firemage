@@ -35,8 +35,11 @@ impl PreparedUsbfsDevice {
                 && current.alternates == self.saved.alternates,
             "host USB configuration or drivers changed before detachment"
         );
+        let device = self
+            .device
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("USBFS device unavailable for detachment"))?;
         self.is_mutated = true;
-        let device = self.device.as_ref().expect("selected USBFS device");
         device.quiesce(&self.saved.bindings)?;
         device.configure(0)?;
         let observed = self.host.observe_usbfs_layout(key)?;

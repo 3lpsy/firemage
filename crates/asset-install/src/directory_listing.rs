@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::directory::{Directory, check};
 use anyhow::ensure;
 use std::{ffi::CStr, io};

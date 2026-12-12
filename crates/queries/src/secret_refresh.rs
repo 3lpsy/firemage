@@ -26,7 +26,7 @@ pub async fn refresh_secret_generation(
     let tx = db.begin().await?;
     crate::reserve_secret_graph(&tx, owner).await?;
     let user = crate::user(&tx, owner).await?;
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         !user.disabled || is_local && owner == crate::DIRECT_OWNER_ID,
         "secret owner is disabled"
     );

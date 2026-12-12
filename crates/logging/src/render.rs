@@ -100,5 +100,4 @@ impl<S: Sink> Drop for EventWriter<S> {
 }
 
 #[cfg(test)]
-#[path = "tests/render_tests.rs"]
 mod tests;

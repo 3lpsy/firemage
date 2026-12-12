@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# The toolchain image carries these; toolchain-check.sh refuses to publish an image without them.
+# The toolchain image carries these; its check stage refuses to publish an image without them.
 tools=(
     /usr/bin/ssh
     /usr/bin/ssh-agent
@@ -21,7 +21,7 @@ credential_test_tools() {
         fi
     done
     if (( ${#missing[@]} )); then
-        echo "Credential protocol fixtures need ${missing[*]}; rebuild the toolchain image (\`just ci-toolchain\`)." >&2
+        echo "Credential protocol fixtures need ${missing[*]}; run them in the toolchain image (\`just docker-cargo-test-crates\`)." >&2
         exit 1
     fi
 

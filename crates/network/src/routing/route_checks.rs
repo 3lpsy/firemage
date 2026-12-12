@@ -116,7 +116,7 @@ pub(crate) fn ensure_no_foreign_references(
     for (family, rows) in snapshot.routes.iter().enumerate() {
         for row in rows
             .iter()
-            .filter(|row| fingerprints::references_device(row, tap))
+            .filter(|row| fingerprints::is_referencing_device(row, tap))
         {
             let owned = Route::owned(row, family == 1)
                 .is_ok_and(|route| ownership::is_expected_route(&route, tag, tap));

@@ -6,15 +6,21 @@ impl BluetoothAuthority {
         let Some(grant) = self.grants.iter().find(|grant| grant.device_id == device) else {
             return false;
         };
-        let target = super::BluetoothTarget::resolve(
-            &self.inventory.read().unwrap(),
-            &grant.observation.path,
-        );
+        let Ok(inventory) = self.inventory.read() else {
+            return true;
+        };
+        let target = super::BluetoothTarget::resolve(&inventory, &grant.observation.path);
         target.is_ok_and(|target| self.backend.visibility(self.id, &target).busy)
     }
     pub(super) fn visible(&self) -> Result<Vec<BluetoothObject>> {
-        let inventory = self.inventory.read().unwrap();
-        let filters = self.filters.lock().unwrap();
+        let inventory = self
+            .inventory
+            .read()
+            .map_err(|_| anyhow::anyhow!("Bluetooth inventory unavailable"))?;
+        let filters = self
+            .filters
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Bluetooth discovery filters unavailable"))?;
         let hidden: std::collections::BTreeSet<_> = self
             .grants
             .iter()
@@ -25,7 +31,7 @@ impl BluetoothAuthority {
                         inventory
                             .objects
                             .get(&grant.observation.path)
-                            .is_none_or(|object| !super::filter::matches(object, filter))
+                            .is_none_or(|object| !super::filter::is_match(object, filter))
                     })
             })
             .map(|grant| grant.device_id)

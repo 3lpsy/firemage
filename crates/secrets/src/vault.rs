@@ -116,7 +116,7 @@ impl Vault {
         String::from_utf8(plain).map_err(|_| fail())
     }
     pub(crate) fn cipher(&self) -> XChaCha20Poly1305 {
-        XChaCha20Poly1305::new_from_slice(self.key.as_ref().as_ref()).expect("32-byte key")
+        XChaCha20Poly1305::new((&**self.key).into())
     }
     pub fn with_transport(self, transport: Arc<dyn crate::VaultTransport>) -> Self {
         self.with_remote(transport, Vec::new())
@@ -159,7 +159,10 @@ impl firemage_request_signing::SecretResolver for ScopedSecrets {
     fn owned_resolver(&self) -> Option<Arc<dyn firemage_request_signing::SecretResolver>> {
         Some(Arc::new(self.clone()))
     }
-    async fn resolve(&self, name: &str) -> anyhow::Result<String> {
+    async fn resolve(
+        &self,
+        name: &str,
+    ) -> anyhow::Result<firemage_request_signing::Secret<String>> {
         self.vault.resolve(&self.owner, name).await
     }
     async fn resolve_batch(

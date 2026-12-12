@@ -69,7 +69,7 @@ pub(crate) async fn adopt(
             }
         }
         if matches!(admission, RecoveryAdmission::Active) {
-            crate::services::restore_context(update);
+            crate::services::restore_context(update)?;
         }
         anyhow::Ok(())
     }

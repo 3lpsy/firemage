@@ -16,12 +16,10 @@ use firemage_webui_provider_auth::use_auth;
 use serde_json::Value;
 
 pub fn navigate(path: &str) {
-    if let Some(window) = web_sys::window() {
-        let _ = window.location().set_hash(&format!("egress/{path}"));
-    }
+    firemage_webui_routes::navigate_path(&format!("/egress/{path}"));
 }
 
-/// `#egress/{policies|proxies}/new` and `/{id}/edit` open full pages, as does
+/// `/egress/{policies|proxies}/new` and `/{id}/edit` open full pages, as does
 /// `policies/{id}/duplicate`; the catalogs render otherwise.
 #[component]
 pub fn EgressCatalog() -> Element {

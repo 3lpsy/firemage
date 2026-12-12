@@ -9,7 +9,7 @@ use crate::{
     limits::{DECODE_PACKETS, DNS_DECODE_PPS, FLOW_TABLE},
     packet::Packet,
 };
-use firemage_wire::{NetworkEvent, Verdict};
+use firemage_wire_network::{NetworkEvent, Verdict};
 use std::{
     collections::{BTreeMap, HashMap},
     net::IpAddr,
@@ -76,11 +76,11 @@ impl FlowTable {
     }
 
     /// The row verdict: nflog decides denials, a gateway listener marks a proxied flow.
-    fn verdict(&self, key: &FlowKey, entry: &Entry) -> Verdict {
+    fn verdict(listeners: &[(IpAddr, u16)], nflog: bool, key: &FlowKey, entry: &Entry) -> Verdict {
         let listener = key.proto == crate::packet::Proto::Tcp
             && key
                 .remote_port
-                .is_some_and(|port| self.listeners.contains(&(key.remote, port)));
+                .is_some_and(|port| listeners.contains(&(key.remote, port)));
         if listener && !entry.is_denied_only() {
             Verdict::Proxied
         } else if matches!(
@@ -91,7 +91,7 @@ impl FlowTable {
         {
             Verdict::Unknown
         } else {
-            entry.verdict(self.nflog)
+            entry.verdict(nflog)
         }
     }
 
@@ -160,7 +160,7 @@ impl FlowTable {
             }
             self.recent.remove(&index);
             if let Some(entry) = self.entries.remove(&key) {
-                let verdict = self.verdict(&key, &entry);
+                let verdict = Self::verdict(&self.listeners, self.nflog, &key, &entry);
                 self.out.push(entry.to_event(&key, verdict));
             }
         }
@@ -175,33 +175,31 @@ impl FlowTable {
         self.recent.clear();
         entries.sort_by_key(|(_, e)| (e.bucket, e.first_seen));
         for (key, entry) in entries {
-            let verdict = self.verdict(&key, &entry);
+            let verdict = Self::verdict(&self.listeners, self.nflog, &key, &entry);
             self.out.push(entry.to_event(&key, verdict));
         }
     }
 
     /// Finds or creates the entry for `key`, rolling its bucket over and evicting when full.
     fn touch(&mut self, key: FlowKey, at: i64) -> &mut Entry {
-        if !self.entries.contains_key(&key) {
-            if self.entries.len() >= self.capacity {
-                self.evict();
-            }
-            let seq = self.next_seq;
-            self.next_seq += 1;
-            self.entries.insert(key, Entry::new(at, seq));
-            self.recent.insert((at, seq), key);
-            return self.entries.get_mut(&key).expect("just inserted");
+        if self.entries.len() >= self.capacity && !self.entries.contains_key(&key) {
+            self.evict();
         }
-        let rollover = bucket_start(at) > self.entries[&key].bucket;
+        let entry = match self.entries.entry(key) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                let seq = self.next_seq;
+                self.next_seq += 1;
+                self.recent.insert((at, seq), key);
+                return slot.insert(Entry::new(at, seq));
+            }
+            std::collections::hash_map::Entry::Occupied(slot) => slot.into_mut(),
+        };
+        let rollover = bucket_start(at) > entry.bucket;
         if rollover {
-            let entry = &self.entries[&key];
-            let verdict = self.verdict(&key, entry);
+            let verdict = Self::verdict(&self.listeners, self.nflog, &key, entry);
             self.out.push(entry.to_event(&key, verdict));
         }
-        let Self {
-            entries, recent, ..
-        } = self;
-        let entry = entries.get_mut(&key).expect("checked above");
+        let recent = &mut self.recent;
         recent.remove(&(entry.last_seen, entry.seq));
         if rollover {
             entry.reset(at);
@@ -216,7 +214,7 @@ impl FlowTable {
             return;
         };
         if let Some(entry) = self.entries.remove(&key) {
-            let verdict = self.verdict(&key, &entry);
+            let verdict = Self::verdict(&self.listeners, self.nflog, &key, &entry);
             self.out.push(entry.to_event(&key, verdict));
         }
     }
@@ -224,7 +222,10 @@ impl FlowTable {
     /// DNS transactions keep arriving on reused sockets; other protocols need only initial metadata.
     fn inspect(&mut self, key: FlowKey, packet: &Packet, bytes: &[u8], at: i64) {
         let payload = packet.payload(bytes);
-        let entry = self.entries.get_mut(&key).expect("touched");
+        let Some(entry) = self.entries.get_mut(&key) else {
+            self.dropped = self.dropped.saturating_add(1);
+            return;
+        };
         let is_dns = matches!(
             key.proto,
             crate::packet::Proto::Tcp | crate::packet::Proto::Udp

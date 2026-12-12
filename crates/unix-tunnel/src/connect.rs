@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{
     ResolvedGrant, channel, discovery,
     helper::{Failure, Request, ensure_peer},
@@ -69,7 +70,7 @@ pub async fn connect_endpoint(
     })?;
     let operation = async {
         channel::send(channel.get_ref(), &data, None)?;
-        let (reply, mut fds) = loop {
+        let (reply, fds) = loop {
             let mut ready = channel.readable().await?;
             match ready.try_io(|fd| channel::receive(fd.get_ref())) {
                 Ok(result) => break result?,
@@ -82,8 +83,10 @@ pub async fn connect_endpoint(
                 .map_err(|_| anyhow::anyhow!("Unix socket unavailable"))?;
             return Err(failure.into());
         }
-        ensure!(fds.len() == 1, "invalid Unix connector descriptor");
-        let stream = UnixStream::from(fds.pop().unwrap());
+        let [fd]: [std::os::fd::OwnedFd; 1] = fds
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("invalid Unix connector descriptor"))?;
+        let stream = UnixStream::from(fd);
         ensure_stream(&stream)?;
         ensure_peer(&stream, expected)?;
         loop {
@@ -106,7 +109,7 @@ pub async fn connect_endpoint(
     child.reap()?;
     match result {
         Ok(stream) => {
-            attempt.succeeded(endpoint);
+            attempt.succeeded(endpoint)?;
             Ok(stream)
         }
         Err(error) => {

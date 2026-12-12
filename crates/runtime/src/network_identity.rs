@@ -1,5 +1,5 @@
 use crate::Runtime;
-use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_wire::{NetworkAttachment, NetworkSpec, VmSpec};
 use std::{collections::BTreeSet, net::IpAddr};
 
@@ -25,6 +25,9 @@ impl Runtime {
         if attachment.is_partial(&net) {
             let (reserved, macs) = self.address_reservations(except).await?;
             fill(&net, attachment, &reserved, &macs)?;
+            if let Some(vm) = except {
+                tracing::debug!(vm, log_source = "network", address = ?attachment.address, address6 = ?attachment.address6, "network address assigned");
+            }
         }
         Ok(())
     }
@@ -49,16 +52,16 @@ pub(crate) fn fill(
     macs: &BTreeSet<String>,
 ) -> anyhow::Result<()> {
     if net.subnet.is_some() && attachment.address.is_none() {
-        attachment.address = Some(
-            crate::addressing::suggest_address(net, reserved)
-                .context("network has no unused IPv4 guest addresses")?,
-        );
+        attachment.address = Some(crate::addressing::suggest_address(net, reserved).expected(
+            firemage_errors::Kind::Conflict,
+            "network has no unused IPv4 guest addresses",
+        )?);
     }
     if net.subnet6.is_some() && attachment.address6.is_none() {
-        attachment.address6 = Some(
-            crate::addressing::suggest_address6(net, reserved)
-                .context("network has no unused IPv6 guest addresses")?,
-        );
+        attachment.address6 = Some(crate::addressing::suggest_address6(net, reserved).expected(
+            firemage_errors::Kind::Conflict,
+            "network has no unused IPv6 guest addresses",
+        )?);
     }
     if attachment.mac.is_none() {
         attachment.mac = Some(random_mac(macs));
@@ -81,5 +84,4 @@ fn random_mac(taken: &BTreeSet<String>) -> String {
 }
 
 #[cfg(test)]
-#[path = "tests/network_identity_tests.rs"]
 mod tests;

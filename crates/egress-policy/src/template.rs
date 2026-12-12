@@ -1,6 +1,6 @@
 //! `{client}` secret-name templates, expanded before a policy is stored.
 use crate::{EgressPolicy, HttpRule, UpstreamRoute, ValueSource};
-use anyhow::{Result, anyhow, ensure};
+use anyhow::Result;
 use std::collections::HashSet;
 
 const PLACEHOLDER: &str = "{client}";
@@ -12,9 +12,9 @@ impl EgressPolicy {
     pub fn expand_client_templates(&mut self) -> Result<()> {
         for tunnel in &mut self.tunnels {
             for source in inline_proxy_sources(&mut tunnel.upstream) {
-                let is_template =
-                    is_template(source).map_err(|e| anyhow!("tunnel {}: {e}", tunnel.name))?;
-                ensure!(
+                let is_template = is_template(source)
+                    .map_err(|e| firemage_errors::invalid!("tunnel {}: {e}", tunnel.name))?;
+                firemage_errors::ensure_valid!(
                     !is_template,
                     "tunnel {}: {PLACEHOLDER} in a secret name needs clients",
                     tunnel.name
@@ -29,20 +29,21 @@ impl EgressPolicy {
             let number = index + 1;
             let mut is_templated = false;
             for source in rule.sources_mut() {
-                is_templated |= is_template(source).map_err(|e| anyhow!("rule {number}: {e}"))?;
+                is_templated |= is_template(source)
+                    .map_err(|e| firemage_errors::invalid!("rule {number}: {e}"))?;
             }
             if !is_templated {
                 rules.push(rule);
                 continue;
             }
-            ensure!(
+            firemage_errors::ensure_valid!(
                 !rule.clients.is_empty(),
                 "rule {number}: {PLACEHOLDER} in a secret name needs clients"
             );
             rule.ensure_clients()
-                .map_err(|e| anyhow!("rule {number}: {e}"))?;
+                .map_err(|e| firemage_errors::invalid!("rule {number}: {e}"))?;
             let mut labels = HashSet::new();
-            ensure!(
+            firemage_errors::ensure_valid!(
                 rule.clients.iter().all(|label| labels.insert(label)),
                 "rule {number}: duplicate client label"
             );
@@ -90,7 +91,7 @@ fn is_template(source: &ValueSource) -> Result<bool> {
     let Some(name) = source.secret_name() else {
         return Ok(false);
     };
-    ensure!(
+    firemage_errors::ensure_valid!(
         !name.replace(PLACEHOLDER, "").contains(['{', '}']),
         "secret names allow only the {PLACEHOLDER} placeholder"
     );

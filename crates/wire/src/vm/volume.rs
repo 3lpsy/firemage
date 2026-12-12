@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 pub use firemage_guest_protocol::MAX_VOLUMES;
 pub const VOLUME_MIN_MIB: u64 = 64;
-/// Hard limit per volume: 256 GiB.
-pub const VOLUME_MAX_MIB: u64 = 256 * 1024;
+/// Hard limit per volume: 2 TiB.
+pub const VOLUME_MAX_MIB: u64 = 2 * 1024 * 1024;
 
 /// A VM-private ext4 disk that outlives root disk rebuilds. Persistent managed VMs only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,7 +35,7 @@ impl Volume {
     /// Name, guest path and size rules of one volume.
     pub fn validate(&self) -> anyhow::Result<()> {
         self.guest().validate()?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             (VOLUME_MIN_MIB..=VOLUME_MAX_MIB).contains(&self.size_mib),
             "volume {} size_mib must be {VOLUME_MIN_MIB}-{VOLUME_MAX_MIB}",
             self.name
@@ -76,7 +76,8 @@ pub fn volume_file(name: &str) -> String {
 
 /// `^[a-z][a-z0-9_]{0,15}$`, excluding `rootfs` and `firemage*`.
 pub fn ensure_volume_name(name: &str) -> anyhow::Result<()> {
-    Ok(firemage_guest_protocol::validate_volume_name(name)?)
+    firemage_guest_protocol::validate_volume_name(name)
+        .map_err(|error| firemage_errors::mark(firemage_errors::Kind::Invalid, error))
 }
 
 impl VmSpec {
@@ -85,13 +86,13 @@ impl VmSpec {
         if self.volumes.is_empty() {
             return Ok(());
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.kind() == VmKind::Persistent && self.socket.is_none(),
             "volumes require a Persistent managed VM"
         );
         validate_volumes(&self.volumes)?;
         for volume in &self.volumes {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 self.drives
                     .iter()
                     .all(|drive| drive.id != volume.drive_id()),
@@ -99,7 +100,7 @@ impl VmSpec {
                 volume.drive_id(),
                 volume.name
             );
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 self.mounts
                     .iter()
                     .all(|mount| !is_within(&volume.guest_path, &mount.guest_path)),

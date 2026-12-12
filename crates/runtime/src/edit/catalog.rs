@@ -38,7 +38,7 @@ impl Runtime {
         );
         firemage_wire::ensure_asset_id(resource)?;
         firemage_wire::ensure_asset_id(owner)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !self
                 .catalog_updates()?
                 .iter()
@@ -206,7 +206,7 @@ impl Runtime {
         }
         let row = current?;
         let revision = row.revision.to_string();
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             revision == update.before || revision == update.after,
             "service catalog changed outside its incomplete update"
         );

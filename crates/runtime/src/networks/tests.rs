@@ -49,6 +49,15 @@ async fn networks_are_owner_scoped_and_allow_only_compatible_edits_while_referen
         )
         .await
         .unwrap();
+    // List and get count the attached VMs the caller may see.
+    assert_eq!(
+        runtime.networks(Some(&alice.id)).await.unwrap()[0].vm_count,
+        Some(1)
+    );
+    assert_eq!(
+        runtime.network(None, "lan").await.unwrap().vm_count,
+        Some(1)
+    );
     // A rename keeps the reference valid; changing the gateway does not.
     runtime
         .update_network(&alice.id, "lan", spec("lan2", "10.9.0.1"))
@@ -165,4 +174,15 @@ async fn gateways_never_take_a_vm_address() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("assigned to VM vm"), "{error}");
+}
+
+#[test]
+fn a_refused_fence_spares_the_vmm_only_as_its_policy_says() {
+    use super::fence::{Spare, is_spared};
+    let busy = || anyhow::anyhow!("timed out").context(firemage_network::HostUnavailable::Lock);
+    let refused = anyhow::anyhow!("nft failed");
+    assert!(is_spared(Spare::LockBusy, [&busy(), &busy()]));
+    assert!(!is_spared(Spare::Never, [&busy(), &busy()]));
+    assert!(!is_spared(Spare::LockBusy, [&busy(), &refused]));
+    assert!(is_spared(Spare::Always, [&refused, &refused]));
 }

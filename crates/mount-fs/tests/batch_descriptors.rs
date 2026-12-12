@@ -1,3 +1,5 @@
+#![cfg(test)]
+#![allow(unsafe_code)]
 use firemage_mount_fs::FilesystemEndpoint;
 use firemage_mount_sync::{BatchEntry, BatchInput, Endpoint};
 use firemage_mount_types::{Entry, EntryKind, Limits, Permissions, RelativePath};

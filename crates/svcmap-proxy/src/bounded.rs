@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::BoxStream;
 use std::future::Future;
 use std::{
@@ -29,17 +30,22 @@ impl Bandwidth {
             }),
         }
     }
-    fn available(&self) -> (usize, Instant) {
-        let mut bucket = self.bucket.lock().unwrap();
+    fn available(&self) -> io::Result<(usize, Instant)> {
+        let mut bucket = self
+            .bucket
+            .lock()
+            .map_err(|_| io::Error::other("bandwidth accounting unavailable"))?;
         let now = Instant::now();
         if now >= bucket.reset {
             bucket.remaining = self.limit;
             bucket.reset = now + Duration::from_secs(1);
         }
-        (bucket.remaining.min(16384) as usize, bucket.reset)
+        Ok((bucket.remaining.min(16384) as usize, bucket.reset))
     }
     fn charge(&self, n: usize) {
-        let mut bucket = self.bucket.lock().unwrap();
+        let Ok(mut bucket) = self.bucket.lock() else {
+            return;
+        };
         bucket.remaining = bucket.remaining.saturating_sub(n as u64);
     }
 }
@@ -65,7 +71,7 @@ impl BoundedStream {
         if self.deadline.as_mut().poll(cx).is_ready() {
             return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
         }
-        let (available, next) = self.budget.available();
+        let (available, next) = self.budget.available()?;
         if available > 0 {
             return Poll::Ready(Ok(available));
         }

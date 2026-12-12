@@ -1,6 +1,11 @@
 use crate::Runtime;
 use firemage_firecracker::Firecracker;
 use firemage_wire::VmSpec;
+use std::path::Path;
+
+/// Stderr lines of a failed start that reach the VM log.
+const STDERR_TAIL_LINES: usize = 12;
+const STDERR_TAIL_BYTES: u64 = 16 * 1024;
 
 impl Runtime {
     /// Logs a failed action and cleans up after it: a failed launch stops the VMM and marks the
@@ -22,6 +27,9 @@ impl Runtime {
             tracing::debug!(vm = id, action = label, error = %format_args!("{error:#}"), "vm action refused");
         }
         let failed_start = row.state == "starting";
+        if failed_start && let Ok(logs) = self.live_log_directory(&row).await {
+            log_vmm_stderr(id, &logs);
+        }
         if failed_start {
             // Preserve cleanup before reaping or fencing can wait. Never replace identity from a stale row.
             match firemage_queries::vm(&self.db, &owner, id).await {
@@ -62,7 +70,7 @@ impl Runtime {
             };
             if stopped {
                 self.unregister_egress(id).await;
-                let _ = self.teardown_network(id).await;
+                let _ = self.netmon().teardown_network(id).await;
                 if let Err(cleanup) = self.cleanup_cgroup(&row).await {
                     tracing::warn!(vm = id, error = %format_args!("{cleanup:#}"), "failed VM cgroup cleanup failed");
                 }
@@ -90,6 +98,17 @@ impl Runtime {
     }
 }
 
+/// Copies the tail of Firecracker's or the jailer's stderr in `logs` into VM `id`'s log, so a
+/// failed start shows its cause beyond the error's last line. Lines arrive scrubbed.
+pub(crate) fn log_vmm_stderr(id: &str, logs: &Path) {
+    let path = logs.join("firecracker-stderr.log");
+    let Ok(lines) = firemage_logging::file_tail(&path, STDERR_TAIL_LINES, STDERR_TAIL_BYTES) else {
+        return;
+    };
+    for line in lines {
+        tracing::warn!(vm = id, log_source = "boot", line = %line, "firecracker stderr");
+    }
+}
+
 #[cfg(test)]
-#[path = "tests/lifecycle_failure_tests.rs"]
 mod tests;

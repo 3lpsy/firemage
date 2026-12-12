@@ -25,7 +25,7 @@ impl IgnoreRules {
         Ok(Self::compile(patterns, true))
     }
 
-    fn compile(patterns: &[String], include: bool) -> Self {
+    pub(crate) fn compile(patterns: &[String], include: bool) -> Self {
         Self {
             include,
             ordered: !include
@@ -97,9 +97,9 @@ impl IgnoreRules {
 
     fn is_match(&self, pattern: &Pattern, bytes: &[u8]) -> bool {
         let matches = if self.include {
-            crate::include_match::matches
+            crate::include_match::is_match
         } else {
-            super::matches
+            super::is_match
         };
         if !pattern.bytes.contains(&b'/') {
             bytes

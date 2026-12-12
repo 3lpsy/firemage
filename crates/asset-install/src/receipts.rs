@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{
     RECEIPT_DIRECTORY,
     directory::{Directory, check},

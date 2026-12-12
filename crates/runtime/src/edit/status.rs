@@ -3,10 +3,12 @@ use firemage_wire::{VmSpec, VmUpdateCapability, VmUpdateMode, VmUpdateStatus};
 
 const LIVE: &[&str] = &[
     "name",
+    "description",
     "keep_latest",
     "monitoring",
     "mounts",
     "mounts.startup",
+    "rootfs.registry.auth",
     "services",
     "egress",
     "egress_policies",
@@ -67,6 +69,9 @@ impl Runtime {
         for field in LIVE
             .iter()
             .filter(|f| **f != "keep_latest" || spec.kind().is_job())
+            .filter(|f| {
+                **f != "rootfs.registry.auth" || (spec.is_managed_oci() && !spec.kind().is_job())
+            })
         {
             let reason = if shutting_down {
                 Some("VM is shutting down; wait for it to exit".into())
@@ -76,8 +81,10 @@ impl Runtime {
                 || matches!(
                     *field,
                     "name"
+                        | "description"
                         | "keep_latest"
                         | "mounts.startup"
+                        | "rootfs.registry.auth"
                         | "web_terminal.command"
                         | "web_terminal.user"
                         | "web_terminal.sessions"

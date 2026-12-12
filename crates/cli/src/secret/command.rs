@@ -1,4 +1,5 @@
-use crate::backend::Backend;
+use firemage_cli_support::backend::Backend;
+use firemage_cli_support::{print, upload};
 use std::io::{IsTerminal, Read};
 
 #[derive(clap::Subcommand)]
@@ -38,7 +39,7 @@ pub enum Command {
 
 pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
     match command {
-        Command::List => crate::print(&backend.secrets().await?),
+        Command::List => print(&backend.secrets().await?),
         Command::Set {
             name,
             stdin,
@@ -68,7 +69,7 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
                 rpassword::prompt_password("Secret value: ")?
             };
             firemage_wire::ensure_secret_value(&value)?;
-            crate::print(&backend.put_secret(&name, value).await?)
+            print(&backend.put_secret(&name, value).await?)
         }
         Command::Source {
             name,
@@ -76,16 +77,16 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
             revision,
         } => {
             firemage_wire::ensure_name(&name)?;
-            let bytes = crate::upload::read(&file, 64 * 1024, false)?;
+            let bytes = upload::read(&file, 64 * 1024, false)?;
             let mut source: firemage_wire::VaultKvSource = serde_json::from_slice(&bytes)?;
             source.provider =
                 crate::credential_provider::resolve(backend, &source.provider).await?;
             let input = firemage_wire::SecretSourceUpdate { revision, source };
-            crate::print(&backend.put_secret_source(&name, &input).await?)
+            print(&backend.put_secret_source(&name, &input).await?)
         }
         Command::Check { name } => {
             firemage_wire::ensure_name(&name)?;
-            crate::print(&backend.check_secret(&name).await?)
+            print(&backend.check_secret(&name).await?)
         }
         Command::Refresh { name } => {
             firemage_wire::ensure_name(&name)?;

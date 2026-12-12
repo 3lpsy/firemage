@@ -25,7 +25,7 @@ impl MonitoringLevel {
     /// `metadata` or `pcap`; anything else is an error.
     pub fn parse(value: &str) -> anyhow::Result<Self> {
         serde_json::from_value(serde_json::Value::String(value.into()))
-            .map_err(|_| anyhow::anyhow!("monitoring level must be metadata or pcap"))
+            .map_err(|_| firemage_errors::invalid!("monitoring level must be metadata or pcap"))
     }
 }
 impl MonitoringSpec {

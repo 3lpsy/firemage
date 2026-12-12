@@ -81,6 +81,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ahash"
+version = "0.8.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a15f179cd60c4584b8a8c596927aadc462e27f2ca70c04e0071964a73ba7a75"
+dependencies = [
+ "cfg-if",
+ "const-random",
+ "getrandom 0.3.4",
+ "once_cell",
+ "version_check",
+ "zerocopy",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -204,6 +218,178 @@ name = "arrayvec"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
+
+[[package]]
+name = "arrow"
+version = "60.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d965156f2220e94dcf676e04322b7b0b41c97e85cb3e1c365b8e56d0f70be999"
+dependencies = [
+ "arrow-arith",
+ "arrow-array",
+ "arrow-buffer",
+ "arrow-cast",
+ "arrow-data",
+ "arrow-ord",
+ "arrow-row",
+ "arrow-schema",
+ "arrow-select",
+ "arrow-string",
+]
+
+[[package]]
+name = "arrow-arith"
+version = "60.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca16fdd1daeb1eccefb42df52ec65448ef33eec72488598675d46dfa9ce58923"
+dependencies = [
+ "arrow-array",
+ "arrow-buffer",
+ "arrow-data",
+ "arrow-schema",
+ "chrono",
+ "num-traits",
+]
+
+[[package]]
+name = "arrow-array"
+version = "60.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0f3d22a41d3df78b71df0b685af219ae3a94188ab98d6fb29c958eb55c3247f4"
+dependencies = [
+ "ahash",
+ "arrow-buffer",
+ "arrow-data",
+ "arrow-schema",
+ "chrono",
+ "half",
+ "hashbrown 0.17.1",
+ "num-complex",
+ "num-integer",
+ "num-traits",
+]
+
+[[package]]
+name = "arrow-buffer"
+version = "60.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7bd46a530bc1a8e763102fc36c1dc0f51f3ffa150c78e7f5658ccb54b1458ade"
+dependencies = [
+ "bytes",
+ "half",
+ "num-bigint 0.5.1",
+ "num-traits",
+]
+
+[[package]]
+name = "arrow-cast"
+version = "60.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "baa83a0752814a1922d5ee75032524ca9bbfb7f60ee35a67ed4ab8b275260aaf"
+dependencies = [
+ "arrow-array",
+ "arrow-buffer",
+ "arrow-data",
+ "arrow-ord",
+ "arrow-schema",
+ "arrow-select",
+ "atoi 3.1.1",
+ "base64 0.23.1",
+ "chrono",
+ "half",
+ "lexical-core",
+ "num-traits",
+ "ryu",
+]
+
+[[package]]
+name = "arrow-cmp"
+version = "60.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1913e57a64fbf2c4502fa6d54b547d6a1ae59e3146cbc15321d47468c937abd1"
+dependencies = [
+ "arrow-array",
+ "arrow-buffer",
+ "arrow-schema",
+]
+
+[[package]]
+name = "arrow-data"
+version = "60.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "415b7fbc4cf56b080bb5677a4ae74211b5c79e571ed37a1d547633ec07f3b43b"
+dependencies = [
+ "arrow-buffer",
+ "arrow-schema",
+ "half",
+ "num-integer",
+ "num-traits",
+]
+
+[[package]]
+name = "arrow-ord"
+version = "60.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4c58f2ae6dd1480fc413f7320a547e39dcc499c23d4f36ca19572b685811e6e4"
+dependencies = [
+ "arrow-array",
+ "arrow-buffer",
+ "arrow-cmp",
+ "arrow-data",
+ "arrow-schema",
+ "arrow-select",
+]
+
+[[package]]
+name = "arrow-row"
+version = "60.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68f9db8345b0638416d3b56d117d262d13070fdef788c6d75b53a180215c477e"
+dependencies = [
+ "arrow-array",
+ "arrow-buffer",
+ "arrow-data",
+ "arrow-schema",
+ "half",
+]
+
+[[package]]
+name = "arrow-schema"
+version = "60.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de2c8e714b466404cdc1189e89f892426efea614d938e16c15518c340cd43ba3"
+
+[[package]]
+name = "arrow-select"
+version = "60.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5af3f6656c5f2c6944f93d9a357a7f204c93d5f349385a44cf46c4a26fbcf30"
+dependencies = [
+ "ahash",
+ "arrow-array",
+ "arrow-buffer",
+ "arrow-cmp",
+ "arrow-data",
+ "arrow-schema",
+ "num-traits",
+]
+
+[[package]]
+name = "arrow-string"
+version = "60.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ab1be9306b9a413b5b004e2a5a19caac728870d76e8891b351f040d554c93862"
+dependencies = [
+ "arrow-array",
+ "arrow-buffer",
+ "arrow-data",
+ "arrow-schema",
+ "arrow-select",
+ "memchr",
+ "num-traits",
+ "regex",
+ "regex-syntax",
+]
 
 [[package]]
 name = "asn1-rs"
@@ -349,6 +535,15 @@ name = "atoi"
 version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f28d99ec8bfea296261ca1af174f24225171fea9664ba9003cbebee704810528"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
+name = "atoi"
+version = "3.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d12c37257553c19e9aee6cba77814fdc9e07844abfc8b3a2c377cd920ee5a993"
 dependencies = [
  "num-traits",
 ]
@@ -1146,6 +1341,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6ef517f0926dd24a1582492c791b6a4818a4d94e789a334894aa15b0d12f55c"
 
 [[package]]
+name = "const-random"
+version = "0.1.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87e00182fe74b066627d63b85fd550ac2998d4b0bd86bfed477a0ae4c7c71359"
+dependencies = [
+ "const-random-macro",
+]
+
+[[package]]
+name = "const-random-macro"
+version = "0.1.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f9d839f2a20b0aee515dc581a6172f2321f96cab76c1a38a4c584a194955390e"
+dependencies = [
+ "getrandom 0.2.17",
+ "once_cell",
+ "tiny-keccak",
+]
+
+[[package]]
 name = "const-serialize"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1687,6 +1902,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7cd812cc2bc1d69d4764bd80df88b4317eaef9e773c75226407d9bc0876b211c"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "derive-where"
+version = "1.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e2b94854e8576378ccda7c8de8a66ed8b4e8acbd2c50ec3418ea6c8aaf4b567"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.4",
 ]
 
 [[package]]
@@ -2431,7 +2657,7 @@ dependencies = [
  "digest 0.11.3",
  "ff 0.14.0",
  "group 0.14.0",
- "hkdf 0.13.0",
+ "hkdf",
  "hybrid-array",
  "pem-rfc7468 1.0.0",
  "pkcs8 0.11.0",
@@ -2534,13 +2760,12 @@ checksum = "5692dd7b5a1978a5aeb0ce83b7655c58ca8efdcb79d21036ea249da95afec2c6"
 
 [[package]]
 name = "etcetera"
-version = "0.8.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "136d1b5283a1ab77bd9257427ffd09d8667ced0570b6f938942bc7568ed5b943"
+checksum = "de48cc4d1c1d97a20fd819def54b890cadde72ed3ad0c614822a0a433361be96"
 dependencies = [
  "cfg-if",
- "home",
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2636,68 +2861,58 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d45db016d36b838f563236e9193d0ee6ce38f3f68b6c94e914b4929c96bbb890"
 
 [[package]]
-name = "firemage"
-version = "0.33.4"
+name = "firemage-acceptance"
+version = "0.46.0"
 dependencies = [
  "anyhow",
- "async-trait",
  "base64 0.22.1",
- "clap",
- "firemage-auth",
- "firemage-client",
- "firemage-config",
- "firemage-doctor",
- "firemage-engine",
- "firemage-hardware-worker",
- "firemage-identity-import",
- "firemage-identity-ssh",
- "firemage-identity-tls",
- "firemage-kernels",
- "firemage-logging",
- "firemage-manifest",
- "firemage-manifest-apply",
- "firemage-mount-types",
- "firemage-mount-worker",
- "firemage-outbound",
- "firemage-queries",
- "firemage-redact",
- "firemage-request-signing",
- "firemage-runtime",
- "firemage-server",
- "firemage-svcmap-worker",
- "firemage-unix-tunnel",
- "firemage-wire",
- "hex",
- "ipnet",
+ "firemage-test-host",
+ "firemage-test-support",
+ "flate2",
  "libc",
- "rcgen 0.13.2",
+ "rand 0.8.8",
  "reqwest 0.12.28",
- "rpassword",
- "serde",
+ "rustls",
  "serde_json",
  "sha2 0.10.9",
- "tempfile",
- "tokio",
- "tokio-rustls",
+ "signature 2.2.0",
+ "ssh-encoding 0.2.0",
+ "ssh-key 0.6.7",
+ "tar",
  "toml",
- "uuid",
- "zeroize",
+]
+
+[[package]]
+name = "firemage-apiclient"
+version = "0.46.0"
+dependencies = [
+ "gloo-net",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+ "tokio",
+ "web-sys",
 ]
 
 [[package]]
 name = "firemage-asset-git"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "async-trait",
  "axum",
  "base64 0.22.1",
  "firemage-asset-http",
+ "firemage-errors",
  "firemage-identity-trust",
  "firemage-managed-identity-types",
  "firemage-outbound",
+ "firemage-outbound-types",
  "firemage-request-signing",
- "firemage-wire",
+ "firemage-test-support",
+ "firemage-trace-context",
+ "firemage-wire-assets",
  "flate2",
  "git2",
  "hex",
@@ -2718,18 +2933,19 @@ dependencies = [
 
 [[package]]
 name = "firemage-asset-http"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "firemage-errors",
  "firemage-request-signing",
- "firemage-wire",
+ "firemage-wire-assets",
  "reqwest 0.12.28",
 ]
 
 [[package]]
 name = "firemage-asset-install"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "hex",
@@ -2743,15 +2959,17 @@ dependencies = [
 
 [[package]]
 name = "firemage-assets"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "axum",
  "base64 0.22.1",
  "firemage-asset-install",
+ "firemage-errors",
  "firemage-oci",
  "firemage-outbound",
  "firemage-redact",
+ "firemage-trace-context",
  "firemage-wire",
  "hex",
  "libc",
@@ -2766,7 +2984,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-auth"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "argon2 0.5.3",
@@ -2778,15 +2996,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "firemage-bench"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "clap",
+ "firemage-test-host",
+ "hex",
+ "hmac 0.12.1",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sha3 0.11.0",
+ "tempfile",
+ "toml",
+ "uuid",
+]
+
+[[package]]
 name = "firemage-catalog-files"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "bytes",
  "firemage-asset-http",
+ "firemage-errors",
  "firemage-outbound",
  "firemage-request-signing",
+ "firemage-trace-context",
  "firemage-wire",
+ "futures-util",
  "hex",
  "hmac 0.12.1",
  "libc",
@@ -2800,7 +3042,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-cgroup"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -2808,8 +3050,180 @@ dependencies = [
 ]
 
 [[package]]
+name = "firemage-cli"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "clap",
+ "firemage-auth",
+ "firemage-cli-config",
+ "firemage-cli-manifest",
+ "firemage-cli-profile",
+ "firemage-cli-support",
+ "firemage-cli-vm",
+ "firemage-client",
+ "firemage-config",
+ "firemage-doctor",
+ "firemage-engine",
+ "firemage-hardware-worker",
+ "firemage-identity-import",
+ "firemage-identity-ssh",
+ "firemage-identity-tls",
+ "firemage-logging",
+ "firemage-manifest",
+ "firemage-manifest-apply",
+ "firemage-mount-worker",
+ "firemage-queries",
+ "firemage-redact",
+ "firemage-runtime",
+ "firemage-server",
+ "firemage-svcmap-worker",
+ "firemage-test-support",
+ "firemage-unix-tunnel",
+ "firemage-wire",
+ "libc",
+ "reqwest 0.12.28",
+ "rpassword",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "firemage-cli-config"
+version = "0.46.0"
+dependencies = [
+ "clap",
+ "firemage-config",
+ "firemage-egress-policy",
+ "firemage-unix-tunnel",
+ "firemage-wire",
+ "serde_json",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "firemage-cli-manifest"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "clap",
+ "firemage-cli-support",
+ "firemage-client",
+ "firemage-config",
+ "firemage-engine",
+ "firemage-kernels",
+ "firemage-manifest",
+ "firemage-manifest-apply",
+ "firemage-queries",
+ "firemage-runtime",
+ "firemage-test-support",
+ "firemage-wire",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "toml",
+]
+
+[[package]]
+name = "firemage-cli-profile"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "firemage-cli-support",
+ "firemage-client",
+ "firemage-config",
+ "firemage-outbound",
+ "firemage-queries",
+ "firemage-redact",
+ "firemage-test-support",
+ "firemage-wire",
+ "libc",
+ "rcgen 0.13.2",
+ "reqwest 0.12.28",
+ "rpassword",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "toml",
+]
+
+[[package]]
+name = "firemage-cli-support"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "clap",
+ "firemage-client",
+ "firemage-config",
+ "firemage-doctor",
+ "firemage-engine",
+ "firemage-logging",
+ "firemage-manifest",
+ "firemage-mount-types",
+ "firemage-outbound",
+ "firemage-queries",
+ "firemage-redact",
+ "firemage-request-signing",
+ "firemage-runtime",
+ "firemage-test-support",
+ "firemage-wire",
+ "hex",
+ "ipnet",
+ "libc",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml",
+ "uuid",
+]
+
+[[package]]
+name = "firemage-cli-vm"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "clap",
+ "firemage-cli-support",
+ "firemage-cli-vm",
+ "firemage-client",
+ "firemage-doctor",
+ "firemage-engine",
+ "firemage-manifest",
+ "firemage-queries",
+ "firemage-runtime",
+ "firemage-test-support",
+ "firemage-wire",
+ "libc",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml",
+ "uuid",
+]
+
+[[package]]
 name = "firemage-client"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2830,12 +3244,12 @@ dependencies = [
 
 [[package]]
 name = "firemage-config"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
- "clap",
  "firemage-credentials-types",
  "firemage-egress-policy",
+ "firemage-errors",
  "firemage-hardware-types",
  "firemage-outbound-types",
  "firemage-redact",
@@ -2854,14 +3268,16 @@ dependencies = [
 
 [[package]]
 name = "firemage-credentials"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "async-trait",
  "chrono",
  "firemage-credentials-types",
+ "firemage-errors",
  "firemage-outbound",
  "firemage-request-signing",
+ "firemage-trace-context",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -2870,7 +3286,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-credentials-types"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "firemage-outbound-types",
  "serde",
@@ -2879,7 +3295,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-doctor"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "firemage-cgroup",
@@ -2890,7 +3306,8 @@ dependencies = [
  "firemage-network",
  "firemage-oci",
  "firemage-redact",
- "firemage-runtime",
+ "firemage-runtime-host-checks",
+ "firemage-test-support",
  "firemage-unix-tunnel",
  "firemage-wire",
  "libc",
@@ -2904,9 +3321,10 @@ dependencies = [
 
 [[package]]
 name = "firemage-egress-policy"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
+ "firemage-errors",
  "firemage-managed-identity-types",
  "firemage-network-types",
  "firemage-outbound-types",
@@ -2920,7 +3338,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-egress-proxy"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2933,7 +3351,10 @@ dependencies = [
  "firemage-outbound",
  "firemage-request-signing",
  "firemage-socks-protocol",
+ "firemage-test-support",
+ "firemage-trace-context",
  "firemage-unix-tunnel",
+ "firemage-vm-log-layer",
  "firemage-wire",
  "hex",
  "http-body-util",
@@ -2958,7 +3379,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-engine"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "firemage-config",
@@ -2966,6 +3387,11 @@ dependencies = [
  "firemage-logging",
  "firemage-queries",
  "firemage-runtime",
+ "firemage-runtime-catalog",
+ "firemage-runtime-hardware",
+ "firemage-runtime-host",
+ "firemage-test-support",
+ "firemage-trace-context",
  "firemage-wire",
  "libc",
  "rustls",
@@ -2977,11 +3403,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "firemage-errors"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
 name = "firemage-firecracker"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "axum",
+ "firemage-errors",
+ "firemage-trace-context",
  "libc",
  "reqwest 0.12.28",
  "serde_json",
@@ -2991,16 +3426,35 @@ dependencies = [
 
 [[package]]
 name = "firemage-guest"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "firemage-asset-install",
+ "firemage-guest-control",
+ "firemage-guest-network",
+ "firemage-guest-protocol",
+ "firemage-guest-session",
+ "firemage-guest-workload",
+]
+
+[[package]]
+name = "firemage-guest-bundle"
+version = "0.46.0"
+dependencies = [
+ "firemage-package",
+]
+
+[[package]]
+name = "firemage-guest-control"
+version = "0.46.0"
+dependencies = [
  "firemage-guest-control-protocol",
  "firemage-guest-protocol",
+ "firemage-guest-session",
+ "firemage-guest-workload",
  "firemage-mount-fs",
  "firemage-mount-protocol",
  "firemage-mount-sync",
  "firemage-mount-types",
- "firemage-network-types",
  "libc",
  "serde",
  "serde_json",
@@ -3009,12 +3463,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "firemage-guest-bundle"
-version = "0.33.4"
-
-[[package]]
 name = "firemage-guest-control-protocol"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "firemage-guest-protocol",
  "firemage-mount-types",
@@ -3024,8 +3474,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "firemage-guest-network"
+version = "0.46.0"
+dependencies = [
+ "firemage-network-types",
+ "libc",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "firemage-guest-protocol"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -3033,8 +3493,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "firemage-guest-session"
+version = "0.46.0"
+dependencies = [
+ "firemage-guest-protocol",
+ "firemage-guest-workload",
+ "libc",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "firemage-guest-workload"
+version = "0.46.0"
+dependencies = [
+ "libc",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "firemage-hardware-bluetooth"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "firemage-hardware-types",
@@ -3050,7 +3530,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-hardware-broker"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "firemage-hardware-bluetooth",
@@ -3071,9 +3551,10 @@ dependencies = [
 
 [[package]]
 name = "firemage-hardware-types"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
+ "firemage-errors",
  "serde",
  "serde_json",
  "uuid",
@@ -3081,7 +3562,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-hardware-usbip"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "firemage-cgroup",
@@ -3099,7 +3580,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-hardware-usbmuxd"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3112,7 +3593,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-hardware-worker"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "firemage-hardware-bluetooth",
@@ -3135,7 +3616,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-http-upgrade"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3145,10 +3626,11 @@ dependencies = [
 
 [[package]]
 name = "firemage-identity-import"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "firemage-errors",
  "firemage-logging",
  "firemage-managed-identity-types",
  "firemage-openssh-import",
@@ -3174,7 +3656,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-identity-ssh"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3185,6 +3667,7 @@ dependencies = [
  "firemage-logging",
  "firemage-managed-identity-types",
  "firemage-redact",
+ "firemage-test-support",
  "firemage-worker-sandbox",
  "libc",
  "rand 0.8.8",
@@ -3200,7 +3683,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-identity-test-support"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -3210,7 +3693,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-identity-tls"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3234,13 +3717,15 @@ dependencies = [
 
 [[package]]
 name = "firemage-identity-trust"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "firemage-errors",
  "firemage-identity-ssh",
  "firemage-managed-identity-types",
  "firemage-ssh-probe",
+ "firemage-test-support",
  "openssl",
  "rand 0.8.8",
  "russh",
@@ -3253,10 +3738,11 @@ dependencies = [
 
 [[package]]
 name = "firemage-identity-worker"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "firemage-logging",
+ "firemage-trace-context",
  "firemage-worker-sandbox",
  "serde",
  "serde_json",
@@ -3267,7 +3753,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-kernels"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "firemage-catalog-files",
@@ -3281,11 +3767,14 @@ dependencies = [
 
 [[package]]
 name = "firemage-logging"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "firemage-redact",
+ "firemage-trace-context",
+ "firemage-vm-log-layer",
  "libc",
+ "opentelemetry",
  "serde_json",
  "tempfile",
  "tokio",
@@ -3295,9 +3784,10 @@ dependencies = [
 
 [[package]]
 name = "firemage-managed-identity-types"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
+ "firemage-errors",
  "firemage-outbound-types",
  "firemage-redact",
  "serde",
@@ -3309,9 +3799,10 @@ dependencies = [
 
 [[package]]
 name = "firemage-manifest"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
+ "firemage-errors",
  "firemage-redact",
  "firemage-wire",
  "libc",
@@ -3323,14 +3814,16 @@ dependencies = [
 
 [[package]]
 name = "firemage-manifest-apply"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "firemage-config",
+ "firemage-errors",
  "firemage-identity-trust",
  "firemage-queries",
  "firemage-runtime",
+ "firemage-trace-context",
  "firemage-wire",
  "rand 0.8.8",
  "serde",
@@ -3339,11 +3832,26 @@ dependencies = [
  "ssh-key 0.6.7",
  "tempfile",
  "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "firemage-manifest-bundle"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "firemage-errors",
+ "firemage-manifest",
+ "firemage-wire",
+ "hex",
+ "sha2 0.10.9",
+ "tempfile",
 ]
 
 [[package]]
 name = "firemage-migrations"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "sea-orm-migration",
  "serde_json",
@@ -3373,7 +3881,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-mount-fs"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "firemage-mount-sync",
  "firemage-mount-types",
@@ -3386,7 +3894,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-mount-protocol"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "firemage-mount-fs",
  "firemage-mount-sync",
@@ -3399,18 +3907,20 @@ dependencies = [
 
 [[package]]
 name = "firemage-mount-storage"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "async-trait",
  "axum",
  "base64 0.22.1",
  "firemage-credentials",
+ "firemage-errors",
  "firemage-mount-fs",
  "firemage-mount-sync",
  "firemage-mount-types",
  "firemage-outbound",
  "firemage-request-signing",
+ "firemage-trace-context",
  "hex",
  "quick-xml",
  "reqwest 0.12.28",
@@ -3425,7 +3935,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-mount-sync"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "firemage-mount-types",
  "hex",
@@ -3437,7 +3947,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-mount-types"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "firemage-outbound-types",
  "hex",
@@ -3448,7 +3958,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-mount-worker"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "firemage-logging",
  "firemage-mount-fs",
@@ -3468,11 +3978,11 @@ dependencies = [
 
 [[package]]
 name = "firemage-netmon"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "etherparse",
- "firemage-wire",
+ "firemage-wire-network",
  "libc",
  "netlink-packet-core",
  "netlink-packet-netfilter",
@@ -3485,10 +3995,11 @@ dependencies = [
 
 [[package]]
 name = "firemage-network"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "firemage-network-types",
+ "firemage-test-support",
  "firemage-wire",
  "libc",
  "nix 0.29.0",
@@ -3501,9 +4012,10 @@ dependencies = [
 
 [[package]]
 name = "firemage-network-types"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
+ "firemage-errors",
  "ipnet",
  "serde",
  "serde_json",
@@ -3511,13 +4023,16 @@ dependencies = [
 
 [[package]]
 name = "firemage-oci"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "async-trait",
  "axum",
  "firemage-catalog-files",
+ "firemage-errors",
+ "firemage-logging",
  "firemage-outbound",
+ "firemage-trace-context",
  "flate2",
  "futures-util",
  "http-auth",
@@ -3540,7 +4055,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-openssh-import"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "rand 0.8.8",
@@ -3551,20 +4066,21 @@ dependencies = [
 
 [[package]]
 name = "firemage-orm"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "sea-orm",
 ]
 
 [[package]]
 name = "firemage-outbound"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
  "bytes",
  "firemage-egress-policy",
+ "firemage-errors",
  "firemage-network-types",
  "firemage-outbound-types",
  "firemage-request-signing",
@@ -3582,27 +4098,42 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "url",
- "webpki-roots 1.0.9",
+ "webpki-roots",
 ]
 
 [[package]]
 name = "firemage-outbound-types"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
+ "firemage-errors",
  "serde",
  "serde_json",
  "toml",
 ]
 
 [[package]]
-name = "firemage-queries"
-version = "0.33.4"
+name = "firemage-package"
+version = "0.46.0"
 dependencies = [
  "anyhow",
+ "bytes",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "firemage-queries"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "firemage-errors",
  "firemage-migrations",
  "firemage-mount-types",
  "firemage-orm",
+ "firemage-trace-context",
  "firemage-wire",
  "libc",
  "sea-orm",
@@ -3615,7 +4146,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-redact"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "serde",
  "toml",
@@ -3624,7 +4155,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-request-signing"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3642,30 +4173,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "firemage-rum-guard"
+version = "0.46.0"
+dependencies = [
+ "regex",
+ "sha2 0.10.9",
+ "toml",
+]
+
+[[package]]
 name = "firemage-runtime"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "async-trait",
  "axum",
  "base64 0.22.1",
- "chrono",
+ "bytes",
  "firemage-asset-git",
- "firemage-asset-http",
  "firemage-asset-install",
  "firemage-assets",
- "firemage-catalog-files",
  "firemage-config",
  "firemage-credentials",
  "firemage-egress-policy",
  "firemage-egress-proxy",
+ "firemage-errors",
  "firemage-firecracker",
  "firemage-guest-bundle",
  "firemage-guest-control-protocol",
  "firemage-guest-protocol",
- "firemage-hardware-broker",
- "firemage-hardware-usbip",
- "firemage-hardware-worker",
  "firemage-identity-import",
  "firemage-identity-ssh",
  "firemage-identity-tls",
@@ -3688,13 +4224,26 @@ dependencies = [
  "firemage-queries",
  "firemage-redact",
  "firemage-request-signing",
+ "firemage-runtime-catalog",
+ "firemage-runtime-credentials",
+ "firemage-runtime-file-assets",
+ "firemage-runtime-hardware",
+ "firemage-runtime-host",
+ "firemage-runtime-host-checks",
+ "firemage-runtime-netmon",
+ "firemage-runtime-process",
+ "firemage-runtime-svcmap",
  "firemage-secrets",
  "firemage-snapshots",
  "firemage-svcmap-worker",
+ "firemage-test-support",
+ "firemage-trace-context",
  "firemage-unix-tunnel",
- "firemage-usbfs-adapter",
- "firemage-usbip-protocol",
+ "firemage-vm-log",
+ "firemage-vm-log-layer",
  "firemage-wire",
+ "firemage-wire-vm-log",
+ "futures-util",
  "hex",
  "libc",
  "libtest-mimic",
@@ -3718,18 +4267,272 @@ dependencies = [
 ]
 
 [[package]]
+name = "firemage-runtime-catalog"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "chrono",
+ "firemage-catalog-files",
+ "firemage-errors",
+ "firemage-orm",
+ "firemage-outbound",
+ "firemage-queries",
+ "firemage-runtime-host",
+ "firemage-wire",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "firemage-runtime-credentials"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "firemage-config",
+ "firemage-egress-policy",
+ "firemage-egress-proxy",
+ "firemage-errors",
+ "firemage-guest-control-protocol",
+ "firemage-identity-import",
+ "firemage-identity-ssh",
+ "firemage-identity-tls",
+ "firemage-identity-trust",
+ "firemage-identity-worker",
+ "firemage-logging",
+ "firemage-network",
+ "firemage-network-types",
+ "firemage-orm",
+ "firemage-outbound",
+ "firemage-queries",
+ "firemage-runtime-file-assets",
+ "firemage-runtime-hardware",
+ "firemage-runtime-host",
+ "firemage-runtime-process",
+ "firemage-runtime-test-support",
+ "firemage-secrets",
+ "firemage-trace-context",
+ "firemage-vm-log-layer",
+ "firemage-wire",
+ "libc",
+ "sea-orm",
+ "serde_json",
+ "sha2 0.10.9",
+ "ssh-key 0.6.7",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "firemage-runtime-file-assets"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "firemage-asset-git",
+ "firemage-asset-http",
+ "firemage-asset-install",
+ "firemage-catalog-files",
+ "firemage-config",
+ "firemage-errors",
+ "firemage-identity-trust",
+ "firemage-orm",
+ "firemage-outbound",
+ "firemage-queries",
+ "firemage-runtime-catalog",
+ "firemage-runtime-host",
+ "firemage-runtime-test-support",
+ "firemage-trace-context",
+ "firemage-wire",
+ "hex",
+ "sea-orm",
+ "serde_json",
+ "sha2 0.10.9",
+ "ssh-key 0.6.7",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "firemage-runtime-hardware"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "firemage-config",
+ "firemage-egress-proxy",
+ "firemage-errors",
+ "firemage-guest-control-protocol",
+ "firemage-hardware-broker",
+ "firemage-hardware-usbip",
+ "firemage-hardware-worker",
+ "firemage-logging",
+ "firemage-network",
+ "firemage-network-types",
+ "firemage-orm",
+ "firemage-queries",
+ "firemage-runtime-host",
+ "firemage-runtime-process",
+ "firemage-runtime-test-support",
+ "firemage-trace-context",
+ "firemage-unix-tunnel",
+ "firemage-usbfs-adapter",
+ "firemage-usbip-protocol",
+ "firemage-vm-log-layer",
+ "firemage-wire",
+ "hex",
+ "sea-orm",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "firemage-runtime-host"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "firemage-config",
+ "firemage-egress-proxy",
+ "firemage-errors",
+ "firemage-guest-control-protocol",
+ "firemage-network",
+ "firemage-orm",
+ "firemage-outbound",
+ "firemage-queries",
+ "firemage-request-signing",
+ "firemage-trace-context",
+ "firemage-vm-log-layer",
+ "firemage-wire",
+ "sea-orm",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "firemage-runtime-host-checks"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "uuid",
+]
+
+[[package]]
+name = "firemage-runtime-netmon"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "firemage-config",
+ "firemage-egress-proxy",
+ "firemage-errors",
+ "firemage-netmon",
+ "firemage-network",
+ "firemage-orm",
+ "firemage-outbound",
+ "firemage-queries",
+ "firemage-runtime-host",
+ "firemage-runtime-test-support",
+ "firemage-test-support",
+ "firemage-wire",
+ "sea-orm",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "firemage-runtime-process"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "firemage-runtime-host",
+ "libc",
+ "tokio",
+]
+
+[[package]]
+name = "firemage-runtime-svcmap"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "firemage-logging",
+ "firemage-network",
+ "firemage-queries",
+ "firemage-runtime-process",
+ "firemage-svcmap-worker",
+ "firemage-test-support",
+ "firemage-vm-log-layer",
+ "firemage-wire",
+ "libc",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "firemage-runtime-test-support"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "firemage-config",
+ "firemage-egress-proxy",
+ "firemage-guest-control-protocol",
+ "firemage-network",
+ "firemage-orm",
+ "firemage-outbound",
+ "firemage-queries",
+ "firemage-request-signing",
+ "firemage-runtime-host",
+ "firemage-runtime-host-checks",
+ "firemage-wire",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "firemage-secrets"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "async-trait",
  "chacha20poly1305",
+ "firemage-errors",
  "firemage-managed-identity-types",
  "firemage-orm",
  "firemage-outbound",
  "firemage-queries",
  "firemage-redact",
  "firemage-request-signing",
+ "firemage-trace-context",
  "firemage-wire",
  "hex",
  "libc",
@@ -3744,7 +4547,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-server"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3755,6 +4558,7 @@ dependencies = [
  "firemage-client",
  "firemage-config",
  "firemage-engine",
+ "firemage-errors",
  "firemage-guest-protocol",
  "firemage-identity-import",
  "firemage-identity-test-support",
@@ -3762,22 +4566,47 @@ dependencies = [
  "firemage-kernels",
  "firemage-logging",
  "firemage-manifest-apply",
+ "firemage-manifest-bundle",
  "firemage-mount-types",
  "firemage-orm",
  "firemage-outbound",
+ "firemage-package",
  "firemage-queries",
  "firemage-redact",
  "firemage-runtime",
+ "firemage-runtime-host",
+ "firemage-runtime-netmon",
+ "firemage-server-extractors",
+ "firemage-server-file-assets",
+ "firemage-server-guest-files",
+ "firemage-server-hardware",
+ "firemage-server-image-cache",
+ "firemage-server-kernels",
+ "firemage-server-logs",
+ "firemage-server-network-monitor",
+ "firemage-server-runs",
+ "firemage-server-secrets",
+ "firemage-server-services",
+ "firemage-server-snapshots",
+ "firemage-server-vm-logs",
+ "firemage-server-volumes",
  "firemage-snapshots",
+ "firemage-telemetry",
+ "firemage-test-support",
+ "firemage-trace-context",
  "firemage-update",
+ "firemage-vm-log-layer",
  "firemage-wire",
+ "firemage-wire-vm-log",
  "futures-util",
  "http-body-util",
  "jsonwebtoken",
  "libc",
  "openssl",
+ "opentelemetry",
  "rcgen 0.13.2",
  "reqwest 0.12.28",
+ "sea-orm",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3790,15 +4619,204 @@ dependencies = [
  "toml",
  "tower",
  "tracing",
+ "tracing-subscriber",
  "url",
  "zeroize",
 ]
 
 [[package]]
-name = "firemage-snapshots"
-version = "0.33.4"
+name = "firemage-server-extractors"
+version = "0.46.0"
 dependencies = [
  "anyhow",
+ "axum",
+ "firemage-config",
+ "firemage-errors",
+ "firemage-network",
+ "firemage-orm",
+ "firemage-outbound",
+ "firemage-queries",
+ "firemage-redact",
+ "firemage-runtime",
+ "firemage-runtime-netmon",
+ "firemage-trace-context",
+ "firemage-wire",
+ "futures-util",
+ "reqwest 0.12.28",
+ "sea-orm",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "firemage-server-file-assets"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "firemage-errors",
+ "firemage-runtime",
+ "firemage-server-extractors",
+ "firemage-wire",
+ "tokio-util",
+]
+
+[[package]]
+name = "firemage-server-guest-files"
+version = "0.46.0"
+dependencies = [
+ "axum",
+ "firemage-runtime",
+ "firemage-server-extractors",
+ "firemage-wire",
+ "serde",
+ "tokio-util",
+]
+
+[[package]]
+name = "firemage-server-hardware"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "firemage-errors",
+ "firemage-runtime",
+ "firemage-server-extractors",
+ "firemage-wire",
+ "serde",
+]
+
+[[package]]
+name = "firemage-server-image-cache"
+version = "0.46.0"
+dependencies = [
+ "axum",
+ "firemage-runtime",
+ "firemage-server-extractors",
+ "firemage-wire",
+]
+
+[[package]]
+name = "firemage-server-kernels"
+version = "0.46.0"
+dependencies = [
+ "axum",
+ "firemage-runtime",
+ "firemage-server-extractors",
+ "firemage-wire",
+]
+
+[[package]]
+name = "firemage-server-logs"
+version = "0.46.0"
+dependencies = [
+ "axum",
+ "firemage-runtime",
+ "firemage-server-extractors",
+ "firemage-wire",
+ "serde",
+]
+
+[[package]]
+name = "firemage-server-network-monitor"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "firemage-queries",
+ "firemage-runtime",
+ "firemage-server-extractors",
+ "firemage-wire",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-stream",
+]
+
+[[package]]
+name = "firemage-server-runs"
+version = "0.46.0"
+dependencies = [
+ "axum",
+ "firemage-runtime",
+ "firemage-server-extractors",
+ "firemage-wire",
+ "serde_json",
+]
+
+[[package]]
+name = "firemage-server-secrets"
+version = "0.46.0"
+dependencies = [
+ "axum",
+ "firemage-runtime",
+ "firemage-server-extractors",
+ "firemage-wire",
+]
+
+[[package]]
+name = "firemage-server-services"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "firemage-runtime",
+ "firemage-server-extractors",
+ "firemage-wire",
+ "futures-util",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "firemage-server-snapshots"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "firemage-errors",
+ "firemage-runtime",
+ "firemage-server-extractors",
+ "firemage-wire",
+ "futures-util",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "firemage-server-vm-logs"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "firemage-runtime",
+ "firemage-server-extractors",
+ "firemage-vm-log",
+ "firemage-wire-vm-log",
+ "futures-util",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "firemage-server-volumes"
+version = "0.46.0"
+dependencies = [
+ "axum",
+ "firemage-runtime",
+ "firemage-server-extractors",
+ "firemage-wire",
+]
+
+[[package]]
+name = "firemage-snapshots"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "firemage-errors",
  "firemage-wire",
  "flate2",
  "libc",
@@ -3810,7 +4828,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-socks-protocol"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "tokio",
@@ -3818,7 +4836,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-ssh-probe"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "ml-kem",
@@ -3839,7 +4857,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-svcmap"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "firemage-network-types",
  "ipnet",
@@ -3850,7 +4868,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-svcmap-proxy"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3871,13 +4889,13 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uuid",
- "webpki-roots 1.0.9",
+ "webpki-roots",
  "x509-parser 0.16.0",
 ]
 
 [[package]]
 name = "firemage-svcmap-worker"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3900,8 +4918,61 @@ dependencies = [
 ]
 
 [[package]]
+name = "firemage-telemetry"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "firemage-config",
+ "firemage-logging",
+ "firemage-trace-context",
+ "http 1.5.0",
+ "http-body 1.1.0",
+ "libc",
+ "opentelemetry",
+ "opentelemetry-proto",
+ "opentelemetry_sdk",
+ "prost",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tower",
+ "tracing",
+]
+
+[[package]]
+name = "firemage-test-host"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "libc",
+ "rcgen 0.13.2",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
+name = "firemage-test-support"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "hex",
+ "ipnet",
+ "regex",
+ "serde_json",
+ "sha2 0.10.9",
+ "socket2",
+]
+
+[[package]]
 name = "firemage-tests-hardware"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "bluez-async",
@@ -3926,18 +4997,34 @@ dependencies = [
 ]
 
 [[package]]
-name = "firemage-tests-infra"
-version = "0.33.4"
+name = "firemage-trace-context"
+version = "0.46.0"
 dependencies = [
- "anyhow",
- "clap",
+ "firemage-logging",
+ "http 1.5.0",
+ "opentelemetry",
+ "opentelemetry_sdk",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "firemage-ui-fixtures"
+version = "0.46.0"
+dependencies = [
+ "firemage-config",
+ "firemage-mount-types",
+ "firemage-wire",
+ "firemage-wire-vm-log",
+ "ipnet",
+ "serde",
  "serde_json",
- "tempfile",
+ "uuid",
 ]
 
 [[package]]
 name = "firemage-unix-tunnel"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -3953,10 +5040,11 @@ dependencies = [
 
 [[package]]
 name = "firemage-update"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "firemage-errors",
  "ring",
  "semver",
  "serde",
@@ -3967,7 +5055,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-usbfs-adapter"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "firemage-usbip-protocol",
@@ -3978,45 +5066,96 @@ dependencies = [
 
 [[package]]
 name = "firemage-usbip-protocol"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "serde",
 ]
 
 [[package]]
+name = "firemage-vm-log"
+version = "0.46.0"
+dependencies = [
+ "firemage-vm-log-layer",
+ "firemage-wire-vm-log",
+ "libc",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "firemage-vm-log-layer"
+version = "0.46.0"
+dependencies = [
+ "firemage-redact",
+ "firemage-wire-vm-log",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "firemage-webui-app"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
- "firemage-webui-page-activity",
- "firemage-webui-page-assets",
- "firemage-webui-page-config",
- "firemage-webui-page-credentials",
- "firemage-webui-page-hardware",
- "firemage-webui-page-host",
- "firemage-webui-page-kernels",
+ "firemage-webui-component-web-shell",
+ "firemage-webui-logging",
  "firemage-webui-page-login",
- "firemage-webui-page-mounts",
- "firemage-webui-page-networks",
- "firemage-webui-page-services",
- "firemage-webui-page-snapshots",
- "firemage-webui-page-tokens",
- "firemage-webui-page-users",
- "firemage-webui-page-vms",
  "firemage-webui-provider-api",
  "firemage-webui-provider-auth",
  "firemage-webui-routes",
+ "firemage-webui-view-activity",
+ "firemage-webui-view-assets",
+ "firemage-webui-view-config",
+ "firemage-webui-view-credentials",
  "firemage-webui-view-egress",
- "firemage-webui-view-web-shell",
+ "firemage-webui-view-hardware",
+ "firemage-webui-view-host",
+ "firemage-webui-view-kernels",
+ "firemage-webui-view-mounts",
+ "firemage-webui-view-networks",
+ "firemage-webui-view-services",
+ "firemage-webui-view-snapshots",
+ "firemage-webui-view-tokens",
+ "firemage-webui-view-users",
+ "firemage-webui-view-vms",
  "serde_json",
  "wasm-bindgen",
 ]
 
 [[package]]
+name = "firemage-webui-component-asset-attachments"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "firemage-webui-component-controls",
+ "firemage-webui-provider-api",
+ "firemage-wire",
+ "serde_json",
+]
+
+[[package]]
+name = "firemage-webui-component-boot"
+version = "0.46.0"
+dependencies = [
+ "base64 0.22.1",
+ "dioxus",
+ "firemage-webui-component-asset-attachments",
+ "firemage-webui-component-code",
+ "firemage-webui-component-controls",
+ "firemage-webui-component-value-source",
+ "firemage-webui-provider-api",
+ "firemage-webui-provider-auth",
+ "firemage-webui-routes",
+ "firemage-wire",
+ "serde_json",
+]
+
+[[package]]
 name = "firemage-webui-component-code"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -4026,7 +5165,7 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-component-controls"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "dioxus",
  "firemage-webui-provider-api",
@@ -4039,8 +5178,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "firemage-webui-component-environment"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "firemage-webui-component-controls",
+ "firemage-webui-component-value-source",
+ "firemage-webui-provider-api",
+ "firemage-webui-provider-auth",
+ "firemage-wire",
+ "serde_json",
+]
+
+[[package]]
+name = "firemage-webui-component-hardware"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "firemage-hardware-types",
+ "firemage-webui-component-controls",
+ "firemage-webui-component-layout",
+ "firemage-webui-provider-api",
+ "firemage-webui-provider-auth",
+ "firemage-webui-routes",
+ "gloo-timers",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "firemage-webui-component-layout"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -4050,8 +5219,66 @@ dependencies = [
 ]
 
 [[package]]
+name = "firemage-webui-component-log-view"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "gloo-timers",
+ "js-sys",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "firemage-webui-component-mounts"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "firemage-mount-types",
+ "firemage-webui-component-code",
+ "firemage-webui-component-controls",
+ "firemage-webui-provider-api",
+ "firemage-webui-provider-auth",
+ "firemage-wire",
+ "gloo-timers",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
+name = "firemage-webui-component-security"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "firemage-webui-component-controls",
+ "firemage-webui-provider-api",
+ "firemage-webui-provider-auth",
+ "firemage-wire",
+ "serde_json",
+]
+
+[[package]]
+name = "firemage-webui-component-services"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "firemage-svcmap",
+ "firemage-webui-component-controls",
+ "firemage-webui-component-layout",
+ "firemage-webui-provider-api",
+ "firemage-webui-provider-auth",
+ "firemage-wire",
+ "gloo-timers",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "toml",
+ "uuid",
+]
+
+[[package]]
 name = "firemage-webui-component-value-source"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -4061,8 +5288,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "firemage-webui-component-vm-transfer"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "firemage-webui-component-code",
+ "firemage-webui-component-controls",
+ "firemage-webui-provider-api",
+ "firemage-webui-provider-auth",
+ "serde_json",
+]
+
+[[package]]
+name = "firemage-webui-component-volumes"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "firemage-webui-component-controls",
+ "firemage-webui-provider-api",
+ "firemage-webui-provider-auth",
+ "firemage-webui-routes",
+ "firemage-wire",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
+name = "firemage-webui-component-web-shell"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "firemage-guest-protocol",
+ "firemage-webui-component-controls",
+ "firemage-webui-provider-api",
+ "firemage-webui-provider-auth",
+ "firemage-wire",
+ "gloo-timers",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "firemage-webui-e2e"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4072,6 +5341,7 @@ dependencies = [
  "firemage-config",
  "firemage-queries",
  "firemage-snapshots",
+ "firemage-test-support",
  "futures-util",
  "jsonwebtoken",
  "libc",
@@ -4087,8 +5357,72 @@ dependencies = [
 ]
 
 [[package]]
-name = "firemage-webui-page-activity"
-version = "0.33.4"
+name = "firemage-webui-logging"
+version = "0.46.0"
+dependencies = [
+ "firemage-webui-provider-rum",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+ "tracing-wasm",
+]
+
+[[package]]
+name = "firemage-webui-page-login"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "firemage-webui-component-controls",
+ "firemage-webui-provider-auth",
+ "serde_json",
+]
+
+[[package]]
+name = "firemage-webui-provider-api"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "firemage-apiclient",
+ "firemage-webui-logging",
+ "js-sys",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "firemage-webui-provider-auth"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "firemage-webui-provider-api",
+ "firemage-webui-provider-rum",
+ "gloo-timers",
+ "serde_json",
+]
+
+[[package]]
+name = "firemage-webui-provider-rum"
+version = "0.46.0"
+dependencies = [
+ "js-sys",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "firemage-webui-routes"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "firemage-webui-view-activity"
+version = "0.46.0"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -4097,8 +5431,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "firemage-webui-page-assets"
-version = "0.33.4"
+name = "firemage-webui-view-assets"
+version = "0.46.0"
 dependencies = [
  "dioxus",
  "firemage-webui-component-code",
@@ -4109,11 +5443,12 @@ dependencies = [
  "firemage-webui-routes",
  "firemage-wire",
  "serde_json",
+ "web-sys",
 ]
 
 [[package]]
-name = "firemage-webui-page-config"
-version = "0.33.4"
+name = "firemage-webui-view-config"
+version = "0.46.0"
 dependencies = [
  "dioxus",
  "firemage-svcmap",
@@ -4129,17 +5464,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "firemage-webui-page-credentials"
-version = "0.33.4"
+name = "firemage-webui-view-credentials"
+version = "0.46.0"
 dependencies = [
  "base64 0.22.1",
  "dioxus",
  "firemage-webui-component-controls",
  "firemage-webui-component-layout",
- "firemage-webui-page-secrets",
  "firemage-webui-provider-api",
  "firemage-webui-provider-auth",
  "firemage-webui-routes",
+ "firemage-webui-view-secrets",
  "firemage-wire",
  "gloo-timers",
  "serde",
@@ -4147,16 +5482,36 @@ dependencies = [
 ]
 
 [[package]]
-name = "firemage-webui-page-hardware"
-version = "0.33.4"
+name = "firemage-webui-view-egress"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "firemage-webui-component-code",
+ "firemage-webui-component-controls",
+ "firemage-webui-component-layout",
+ "firemage-webui-component-value-source",
+ "firemage-webui-provider-api",
+ "firemage-webui-provider-auth",
+ "firemage-webui-routes",
+ "firemage-webui-view-credentials",
+ "firemage-wire",
+ "gloo-timers",
+ "serde_json",
+ "web-sys",
+]
+
+[[package]]
+name = "firemage-webui-view-hardware"
+version = "0.46.0"
 dependencies = [
  "dioxus",
  "firemage-hardware-types",
  "firemage-webui-component-controls",
+ "firemage-webui-component-hardware",
+ "firemage-webui-component-layout",
  "firemage-webui-provider-api",
  "firemage-webui-provider-auth",
  "firemage-webui-routes",
- "firemage-webui-view-hardware",
  "firemage-wire",
  "gloo-timers",
  "js-sys",
@@ -4165,8 +5520,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "firemage-webui-page-host"
-version = "0.33.4"
+name = "firemage-webui-view-host"
+version = "0.46.0"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -4177,8 +5532,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "firemage-webui-page-kernels"
-version = "0.33.4"
+name = "firemage-webui-view-kernels"
+version = "0.46.0"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -4186,30 +5541,21 @@ dependencies = [
  "firemage-webui-provider-auth",
  "firemage-wire",
  "serde_json",
+ "web-sys",
 ]
 
 [[package]]
-name = "firemage-webui-page-login"
-version = "0.33.4"
-dependencies = [
- "dioxus",
- "firemage-webui-component-controls",
- "firemage-webui-provider-auth",
- "serde_json",
-]
-
-[[package]]
-name = "firemage-webui-page-mounts"
-version = "0.33.4"
+name = "firemage-webui-view-mounts"
+version = "0.46.0"
 dependencies = [
  "dioxus",
  "firemage-mount-types",
  "firemage-webui-component-controls",
  "firemage-webui-component-layout",
+ "firemage-webui-component-mounts",
  "firemage-webui-provider-api",
  "firemage-webui-provider-auth",
  "firemage-webui-routes",
- "firemage-webui-view-mounts",
  "firemage-wire",
  "gloo-timers",
  "serde",
@@ -4217,11 +5563,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "firemage-webui-page-networks"
-version = "0.33.4"
+name = "firemage-webui-view-networks"
+version = "0.46.0"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
+ "firemage-webui-component-layout",
  "firemage-webui-provider-api",
  "firemage-webui-provider-auth",
  "firemage-wire",
@@ -4231,8 +5578,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "firemage-webui-page-secrets"
-version = "0.33.4"
+name = "firemage-webui-view-secrets"
+version = "0.46.0"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -4242,297 +5589,89 @@ dependencies = [
  "firemage-webui-routes",
  "firemage-wire",
  "serde_json",
-]
-
-[[package]]
-name = "firemage-webui-page-services"
-version = "0.33.4"
-dependencies = [
- "dioxus",
- "firemage-webui-component-controls",
- "firemage-webui-component-layout",
- "firemage-webui-provider-api",
- "firemage-webui-provider-auth",
- "firemage-webui-routes",
- "firemage-webui-view-services",
- "gloo-timers",
- "serde_json",
-]
-
-[[package]]
-name = "firemage-webui-page-snapshots"
-version = "0.33.4"
-dependencies = [
- "dioxus",
- "firemage-webui-component-controls",
- "firemage-webui-provider-api",
- "firemage-webui-provider-auth",
- "firemage-webui-routes",
- "firemage-wire",
- "serde_json",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "firemage-webui-page-tokens"
-version = "0.33.4"
-dependencies = [
- "dioxus",
- "firemage-webui-component-controls",
- "firemage-webui-provider-api",
- "firemage-webui-provider-auth",
- "js-sys",
- "serde_json",
-]
-
-[[package]]
-name = "firemage-webui-page-users"
-version = "0.33.4"
-dependencies = [
- "dioxus",
- "firemage-webui-component-controls",
- "firemage-webui-provider-api",
- "firemage-webui-provider-auth",
- "serde_json",
-]
-
-[[package]]
-name = "firemage-webui-page-vms"
-version = "0.33.4"
-dependencies = [
- "dioxus",
- "firemage-webui-component-controls",
- "firemage-webui-provider-api",
- "firemage-webui-provider-auth",
- "firemage-webui-routes",
- "firemage-webui-view-vm-detail",
- "firemage-webui-view-vm-editor",
- "firemage-webui-view-vm-transfer",
- "gloo-timers",
- "serde_json",
-]
-
-[[package]]
-name = "firemage-webui-provider-api"
-version = "0.33.4"
-dependencies = [
- "dioxus",
- "gloo-net",
- "js-sys",
- "serde_json",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "firemage-webui-provider-auth"
-version = "0.33.4"
-dependencies = [
- "dioxus",
- "firemage-webui-provider-api",
- "gloo-timers",
- "serde_json",
-]
-
-[[package]]
-name = "firemage-webui-routes"
-version = "0.33.4"
-dependencies = [
- "dioxus",
- "serde_json",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "firemage-webui-view-asset-attachments"
-version = "0.33.4"
-dependencies = [
- "dioxus",
- "firemage-webui-component-controls",
- "firemage-webui-provider-api",
- "firemage-wire",
- "serde_json",
-]
-
-[[package]]
-name = "firemage-webui-view-boot"
-version = "0.33.4"
-dependencies = [
- "base64 0.22.1",
- "dioxus",
- "firemage-webui-component-code",
- "firemage-webui-component-controls",
- "firemage-webui-component-value-source",
- "firemage-webui-provider-api",
- "firemage-webui-provider-auth",
- "firemage-webui-routes",
- "firemage-webui-view-asset-attachments",
- "firemage-wire",
- "serde_json",
-]
-
-[[package]]
-name = "firemage-webui-view-egress"
-version = "0.33.4"
-dependencies = [
- "dioxus",
- "firemage-webui-component-code",
- "firemage-webui-component-controls",
- "firemage-webui-component-layout",
- "firemage-webui-component-value-source",
- "firemage-webui-page-credentials",
- "firemage-webui-provider-api",
- "firemage-webui-provider-auth",
- "firemage-webui-routes",
- "firemage-wire",
- "gloo-timers",
- "serde_json",
- "web-sys",
-]
-
-[[package]]
-name = "firemage-webui-view-environment"
-version = "0.33.4"
-dependencies = [
- "dioxus",
- "firemage-webui-component-controls",
- "firemage-webui-component-value-source",
- "firemage-webui-provider-api",
- "firemage-webui-provider-auth",
- "firemage-wire",
- "serde_json",
-]
-
-[[package]]
-name = "firemage-webui-view-guest-files"
-version = "0.33.4"
-dependencies = [
- "dioxus",
- "firemage-webui-component-controls",
- "firemage-webui-provider-api",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "firemage-webui-view-hardware"
-version = "0.33.4"
-dependencies = [
- "dioxus",
- "firemage-hardware-types",
- "firemage-webui-component-controls",
- "firemage-webui-provider-api",
- "firemage-webui-provider-auth",
- "firemage-webui-routes",
- "gloo-timers",
- "serde",
- "serde_json",
- "uuid",
-]
-
-[[package]]
-name = "firemage-webui-view-mounts"
-version = "0.33.4"
-dependencies = [
- "dioxus",
- "firemage-mount-types",
- "firemage-webui-component-code",
- "firemage-webui-component-controls",
- "firemage-webui-provider-api",
- "firemage-webui-provider-auth",
- "firemage-wire",
- "gloo-timers",
- "serde_json",
- "toml",
-]
-
-[[package]]
-name = "firemage-webui-view-run-start"
-version = "0.33.4"
-dependencies = [
- "dioxus",
- "firemage-webui-component-code",
- "firemage-webui-component-controls",
- "firemage-webui-component-value-source",
- "firemage-webui-provider-api",
- "firemage-webui-provider-auth",
- "firemage-wire",
- "serde_json",
-]
-
-[[package]]
-name = "firemage-webui-view-security"
-version = "0.33.4"
-dependencies = [
- "dioxus",
- "firemage-webui-component-controls",
- "firemage-webui-provider-api",
- "firemage-webui-provider-auth",
- "firemage-wire",
- "serde_json",
-]
-
-[[package]]
-name = "firemage-webui-view-serial"
-version = "0.33.4"
-dependencies = [
- "dioxus",
- "firemage-webui-component-controls",
- "firemage-webui-provider-api",
- "firemage-webui-provider-auth",
- "gloo-timers",
- "serde_json",
- "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]
 name = "firemage-webui-view-services"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "dioxus",
- "firemage-svcmap",
+ "firemage-webui-component-controls",
+ "firemage-webui-component-layout",
+ "firemage-webui-component-services",
+ "firemage-webui-provider-api",
+ "firemage-webui-provider-auth",
+ "firemage-webui-routes",
+ "gloo-timers",
+ "serde_json",
+]
+
+[[package]]
+name = "firemage-webui-view-snapshots"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
  "firemage-webui-component-controls",
  "firemage-webui-component-layout",
  "firemage-webui-provider-api",
  "firemage-webui-provider-auth",
+ "firemage-webui-routes",
  "firemage-wire",
- "gloo-timers",
- "js-sys",
- "serde",
  "serde_json",
- "toml",
- "uuid",
+ "web-sys",
+]
+
+[[package]]
+name = "firemage-webui-view-tokens"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "firemage-webui-component-controls",
+ "firemage-webui-provider-api",
+ "firemage-webui-provider-auth",
+ "js-sys",
+ "serde_json",
+]
+
+[[package]]
+name = "firemage-webui-view-users"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "firemage-webui-component-controls",
+ "firemage-webui-provider-api",
+ "firemage-webui-provider-auth",
+ "serde_json",
 ]
 
 [[package]]
 name = "firemage-webui-view-vm-detail"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "dioxus",
+ "firemage-webui-component-boot",
+ "firemage-webui-component-code",
  "firemage-webui-component-controls",
- "firemage-webui-page-credentials",
- "firemage-webui-page-snapshots",
+ "firemage-webui-component-environment",
+ "firemage-webui-component-hardware",
+ "firemage-webui-component-mounts",
+ "firemage-webui-component-security",
+ "firemage-webui-component-services",
+ "firemage-webui-component-vm-transfer",
+ "firemage-webui-component-volumes",
+ "firemage-webui-component-web-shell",
  "firemage-webui-provider-api",
  "firemage-webui-provider-auth",
  "firemage-webui-routes",
- "firemage-webui-view-boot",
+ "firemage-webui-view-credentials",
  "firemage-webui-view-egress",
- "firemage-webui-view-environment",
- "firemage-webui-view-guest-files",
- "firemage-webui-view-hardware",
- "firemage-webui-view-mounts",
- "firemage-webui-view-run-start",
- "firemage-webui-view-security",
- "firemage-webui-view-serial",
- "firemage-webui-view-services",
- "firemage-webui-view-vm-network",
- "firemage-webui-view-vm-runs",
- "firemage-webui-view-vm-transfer",
- "firemage-webui-view-volumes",
- "firemage-webui-view-web-shell",
+ "firemage-webui-view-snapshots",
+ "firemage-webui-vm-guest-files",
+ "firemage-webui-vm-logs",
+ "firemage-webui-vm-network",
+ "firemage-webui-vm-run-start",
+ "firemage-webui-vm-runs",
+ "firemage-webui-vm-serial",
  "firemage-wire",
  "gloo-timers",
  "serde_json",
@@ -4540,31 +5679,77 @@ dependencies = [
 
 [[package]]
 name = "firemage-webui-view-vm-editor"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "dioxus",
+ "firemage-webui-component-asset-attachments",
+ "firemage-webui-component-boot",
  "firemage-webui-component-code",
  "firemage-webui-component-controls",
+ "firemage-webui-component-environment",
  "firemage-webui-component-layout",
+ "firemage-webui-component-mounts",
+ "firemage-webui-component-security",
+ "firemage-webui-component-services",
+ "firemage-webui-component-volumes",
+ "firemage-webui-component-web-shell",
  "firemage-webui-provider-api",
  "firemage-webui-provider-auth",
- "firemage-webui-view-asset-attachments",
- "firemage-webui-view-boot",
  "firemage-webui-view-egress",
- "firemage-webui-view-environment",
- "firemage-webui-view-mounts",
- "firemage-webui-view-security",
- "firemage-webui-view-services",
- "firemage-webui-view-volumes",
- "firemage-webui-view-web-shell",
  "firemage-wire",
  "serde_json",
  "toml",
 ]
 
 [[package]]
-name = "firemage-webui-view-vm-network"
-version = "0.33.4"
+name = "firemage-webui-view-vms"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "firemage-webui-component-controls",
+ "firemage-webui-component-vm-transfer",
+ "firemage-webui-provider-api",
+ "firemage-webui-provider-auth",
+ "firemage-webui-routes",
+ "firemage-webui-view-vm-detail",
+ "firemage-webui-view-vm-editor",
+ "gloo-timers",
+ "serde_json",
+]
+
+[[package]]
+name = "firemage-webui-vm-guest-files"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "firemage-webui-component-controls",
+ "firemage-webui-provider-api",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "firemage-webui-vm-logs"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "firemage-webui-component-controls",
+ "firemage-webui-component-log-view",
+ "firemage-webui-provider-api",
+ "firemage-webui-provider-auth",
+ "firemage-webui-routes",
+ "firemage-wire-vm-log",
+ "gloo-timers",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "firemage-webui-vm-network"
+version = "0.46.0"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -4572,14 +5757,27 @@ dependencies = [
  "firemage-webui-provider-auth",
  "firemage-webui-routes",
  "gloo-timers",
- "js-sys",
  "serde_json",
  "wasm-bindgen",
 ]
 
 [[package]]
-name = "firemage-webui-view-vm-runs"
-version = "0.33.4"
+name = "firemage-webui-vm-run-start"
+version = "0.46.0"
+dependencies = [
+ "dioxus",
+ "firemage-webui-component-code",
+ "firemage-webui-component-controls",
+ "firemage-webui-component-value-source",
+ "firemage-webui-provider-api",
+ "firemage-webui-provider-auth",
+ "firemage-wire",
+ "serde_json",
+]
+
+[[package]]
+name = "firemage-webui-vm-runs"
+version = "0.46.0"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
@@ -4592,40 +5790,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "firemage-webui-view-vm-transfer"
-version = "0.33.4"
+name = "firemage-webui-vm-serial"
+version = "0.46.0"
 dependencies = [
  "dioxus",
  "firemage-webui-component-controls",
+ "firemage-webui-component-log-view",
  "firemage-webui-provider-api",
  "firemage-webui-provider-auth",
- "serde_json",
-]
-
-[[package]]
-name = "firemage-webui-view-volumes"
-version = "0.33.4"
-dependencies = [
- "dioxus",
- "firemage-webui-component-controls",
- "firemage-webui-provider-api",
- "firemage-webui-provider-auth",
- "firemage-webui-routes",
- "firemage-wire",
- "serde_json",
- "toml",
-]
-
-[[package]]
-name = "firemage-webui-view-web-shell"
-version = "0.33.4"
-dependencies = [
- "dioxus",
- "firemage-guest-protocol",
- "firemage-webui-component-controls",
- "firemage-webui-provider-api",
- "firemage-webui-provider-auth",
- "firemage-wire",
  "gloo-timers",
  "serde_json",
  "wasm-bindgen",
@@ -4633,11 +5805,12 @@ dependencies = [
 
 [[package]]
 name = "firemage-wire"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "firemage-credentials-types",
  "firemage-egress-policy",
+ "firemage-errors",
  "firemage-guest-protocol",
  "firemage-hardware-types",
  "firemage-managed-identity-types",
@@ -4645,8 +5818,9 @@ dependencies = [
  "firemage-network-types",
  "firemage-outbound-types",
  "firemage-redact",
- "firemage-request-signing",
  "firemage-svcmap",
+ "firemage-wire-assets",
+ "firemage-wire-network",
  "ipnet",
  "serde",
  "serde_json",
@@ -4655,10 +5829,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "firemage-wire-assets"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "firemage-errors",
+ "firemage-request-signing",
+ "serde",
+ "url",
+]
+
+[[package]]
+name = "firemage-wire-network"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "firemage-errors",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "firemage-wire-vm-log"
+version = "0.46.0"
+dependencies = [
+ "anyhow",
+ "firemage-errors",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "firemage-worker-sandbox"
-version = "0.33.4"
+version = "0.46.0"
 dependencies = [
  "firemage-logging",
+ "firemage-trace-context",
  "libc",
 ]
 
@@ -4675,9 +5881,9 @@ dependencies = [
 
 [[package]]
 name = "flume"
-version = "0.11.1"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "da0e4dd2a88388a1f4ccc7c9ce104604dab68d9f408dc34cd45823d5a9069095"
+checksum = "5e139bc46ca777eb5efaf62df0ab8cc5fd400866427e56c68b22e414e53bd3be"
 dependencies = [
  "futures-core",
  "futures-sink",
@@ -4692,9 +5898,9 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "foldhash"
-version = "0.1.5"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
+checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "foreign-types"
@@ -5075,6 +6281,7 @@ checksum = "6ea2d84b969582b4b1864a92dc5d27cd2b77b622a8d79306834f1be5ba20d84b"
 dependencies = [
  "cfg-if",
  "crunchy",
+ "num-traits",
  "zerocopy",
 ]
 
@@ -5086,9 +6293,9 @@ checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
 
 [[package]]
 name = "hashbrown"
-version = "0.15.5"
+version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
+checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
 dependencies = [
  "allocator-api2",
  "equivalent",
@@ -5103,11 +6310,11 @@ checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 
 [[package]]
 name = "hashlink"
-version = "0.10.0"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7382cf6263419f2d8df38c55d7da83da5c18aef87fc7a7fc1fb1e344edfe14c1"
+checksum = "824e001ac4f3012dd16a264bec811403a67ca9deb6c102fc5049b32c4574b35f"
 dependencies = [
- "hashbrown 0.15.5",
+ "hashbrown 0.16.1",
 ]
 
 [[package]]
@@ -5160,15 +6367,6 @@ checksum = "e712f64ec3850b98572bffac52e2c6f282b29fe6c5fa6d42334b30be438d95c1"
 
 [[package]]
 name = "hkdf"
-version = "0.12.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b5f8eb2ad728638ea2c7d47a21db23b7b58a72ed6a38256b8a1849f15fbbdf7"
-dependencies = [
- "hmac 0.12.1",
-]
-
-[[package]]
-name = "hkdf"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4aaa26c720c68b866f2c96ef5c1264b3e6f473fe5d4ce61cd44bbe913e553018"
@@ -5192,15 +6390,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
 dependencies = [
  "digest 0.11.3",
-]
-
-[[package]]
-name = "home"
-version = "0.5.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc627f471c528ff0c4a49e1d5e60450c8f6461dd6d10ba9dcd3a61d3dff7728d"
-dependencies = [
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5327,7 +6516,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower-service",
- "webpki-roots 1.0.9",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -5498,23 +6687,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "indoc"
+version = "2.0.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a37b2691796cffeb8a8cd305ac66e65841559f147f4e63231d0eafa4db5384d1"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "infer"
 version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a588916bfdfd92e71cacef98a63d9b1f0d74d6599980d11894290e7ddefffcf7"
 dependencies = [
  "cfb",
-]
-
-[[package]]
-name = "inherent"
-version = "1.0.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bee2c455ca60511a054699102d40ce7153621cb2429558f9eaa600e4499b5984"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.4",
 ]
 
 [[package]]
@@ -5775,6 +6962,63 @@ dependencies = [
 ]
 
 [[package]]
+name = "lexical-core"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d8d125a277f807e55a77304455eb7b1cb52f2b18c143b60e766c120bd64a594"
+dependencies = [
+ "lexical-parse-float",
+ "lexical-parse-integer",
+ "lexical-util",
+ "lexical-write-float",
+ "lexical-write-integer",
+]
+
+[[package]]
+name = "lexical-parse-float"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "52a9f232fbd6f550bc0137dcb5f99ab674071ac2d690ac69704593cb4abbea56"
+dependencies = [
+ "lexical-parse-integer",
+ "lexical-util",
+]
+
+[[package]]
+name = "lexical-parse-integer"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9a7a039f8fb9c19c996cd7b2fcce303c1b2874fe1aca544edc85c4a5f8489b34"
+dependencies = [
+ "lexical-util",
+]
+
+[[package]]
+name = "lexical-util"
+version = "1.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2604dd126bb14f13fb5d1bd6a66155079cb9fa655b37f875b3a742c705dbed17"
+
+[[package]]
+name = "lexical-write-float"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "50c438c87c013188d415fbabbb1dceb44249ab81664efbd31b14ae55dabb6361"
+dependencies = [
+ "lexical-util",
+ "lexical-write-integer",
+]
+
+[[package]]
+name = "lexical-write-integer"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "409851a618475d2d5796377cad353802345cba92c867d9fbcde9cf4eac4e14df"
+dependencies = [
+ "lexical-util",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.189"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5824,10 +7068,7 @@ version = "0.1.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8d8f1ea3f21fd3405dcaf6c9b5c1630af9afc422d9073ea39c5f6d6c772e08ed"
 dependencies = [
- "bitflags",
  "libc",
- "plain",
- "redox_syscall 0.9.3",
 ]
 
 [[package]]
@@ -5993,12 +7234,12 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
 name = "md-5"
-version = "0.10.6"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
+checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
 dependencies = [
  "cfg-if",
- "digest 0.10.7",
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -6259,6 +7500,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "num-complex"
+version = "0.4.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73f88a1307638156682bada9d7604135552957b7818057dcef22705b4d509495"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "num-conv"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6352,6 +7602,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-core-foundation"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536"
+dependencies = [
+ "bitflags",
+]
+
+[[package]]
 name = "objc2-encode"
 version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6367,6 +7626,15 @@ dependencies = [
  "block2",
  "libc",
  "objc2 0.5.2",
+]
+
+[[package]]
+name = "objc2-system-configuration"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7216bd11cbda54ccabcab84d523dc93b858ec75ecfb3a7d89513fa22464da396"
+dependencies = [
+ "objc2-core-foundation",
 ]
 
 [[package]]
@@ -6463,6 +7731,46 @@ dependencies = [
  "libc",
  "pkg-config",
  "vcpkg",
+]
+
+[[package]]
+name = "opentelemetry"
+version = "0.33.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c1f1a6ac9c875a4941e4c7c085b61e8f4daa326de03b4701768c3491a6ad9ee"
+dependencies = [
+ "futures-core",
+ "futures-sink",
+ "js-sys",
+ "pin-project-lite",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "opentelemetry-proto"
+version = "0.33.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d576f5dddc3299341bcd85a04be17b2564844c0c9563214f02d85f2524d1afae"
+dependencies = [
+ "opentelemetry",
+ "opentelemetry_sdk",
+ "prost",
+]
+
+[[package]]
+name = "opentelemetry_sdk"
+version = "0.33.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "372a912db2974d1990207006fd0e3aa0ef3fd4ad3be43c65cfaadf2206866061"
+dependencies = [
+ "futures-channel",
+ "futures-executor",
+ "futures-util",
+ "opentelemetry",
+ "percent-encoding",
+ "portable-atomic",
+ "rand 0.9.5",
+ "thiserror 2.0.20",
 ]
 
 [[package]]
@@ -6643,7 +7951,7 @@ checksum = "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1"
 dependencies = [
  "cfg-if",
  "libc",
- "redox_syscall 0.5.18",
+ "redox_syscall",
  "smallvec",
  "windows-link 0.2.1",
 ]
@@ -6855,10 +8163,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
-name = "plain"
-version = "0.2.3"
+name = "pluralizer"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
+checksum = "4b3eba432a00a1f6c16f39147847a870e94e2e9b992759b503e330efec778cbe"
+dependencies = [
+ "once_cell",
+ "regex",
+]
 
 [[package]]
 name = "poly1305"
@@ -6905,6 +8217,12 @@ dependencies = [
  "universal-hash 0.6.1",
  "zeroize",
 ]
+
+[[package]]
+name = "portable-atomic"
+version = "1.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
 
 [[package]]
 name = "potential_utf"
@@ -6995,6 +8313,29 @@ dependencies = [
  "syn 2.0.119",
  "version_check",
  "yansi",
+]
+
+[[package]]
+name = "prost"
+version = "0.14.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "528ac67416ff8646872a3c02cad9cc4ee5dc9f9540c9b10771855c95cb2e5ae1"
+dependencies = [
+ "bytes",
+ "prost-derive",
+]
+
+[[package]]
+name = "prost-derive"
+version = "0.14.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b570b25f7617e43d59005d0990ccb79e950a423952cea19671b7a876da390adf"
+dependencies = [
+ "anyhow",
+ "itertools",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -7230,15 +8571,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "redox_syscall"
-version = "0.9.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d678d17679829e73d371e96880897e98fee2ded7acc0a50bdf8af2affa4b2fe5"
-dependencies = [
- "bitflags",
-]
-
-[[package]]
 name = "redox_users"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7288,6 +8620,7 @@ dependencies = [
  "bytes",
  "cookie",
  "cookie_store",
+ "futures-channel",
  "futures-core",
  "futures-util",
  "http 1.5.0",
@@ -7320,7 +8653,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-streams 0.4.2",
  "web-sys",
- "webpki-roots 1.0.9",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -7760,43 +9093,61 @@ dependencies = [
 
 [[package]]
 name = "sea-orm"
-version = "1.1.20"
+version = "2.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2dc312fedd460a47ea563911761d254a84e7b51d8cc73ec92c929e78f33fa957"
+checksum = "40bc08e0aa1963295a30473f98d9b4c9c2b0b3a028381e0143cb2647d0a59a32"
 dependencies = [
  "async-stream",
  "async-trait",
  "bigdecimal",
  "chrono",
+ "derive-where",
  "derive_more 2.1.1",
  "futures-util",
+ "itertools",
  "log",
  "mac_address",
  "ouroboros",
  "pgvector",
  "rust_decimal",
+ "sea-orm-arrow",
  "sea-orm-macros",
  "sea-query",
- "sea-query-binder",
+ "sea-query-sqlx",
+ "sea-schema",
  "serde",
  "serde_json",
  "sqlx",
- "strum 0.26.3",
+ "sqlx-core",
+ "strum 0.28.0",
  "thiserror 2.0.20",
  "time",
  "tracing",
  "url",
  "uuid",
+ "web-time",
+]
+
+[[package]]
+name = "sea-orm-arrow"
+version = "2.0.0-rc.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ce2edbdc3c8e00e855d7911b6c6c4048f61c28eba40a1d40456f363d7b4969a4"
+dependencies = [
+ "arrow",
+ "sea-query",
+ "thiserror 2.0.20",
 ]
 
 [[package]]
 name = "sea-orm-cli"
-version = "1.1.20"
+version = "2.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "da80ebcdb44571e86f03a2bdcb5532136a87397f366f38bbce64673fc5e6a450"
+checksum = "04469c4a54e7271fe3fe2b8140102a2cd2eb7e48129a3afcd013b9909ddebc3c"
 dependencies = [
  "chrono",
  "glob",
+ "indoc",
  "regex",
  "sea-schema",
  "sqlx",
@@ -7808,11 +9159,13 @@ dependencies = [
 
 [[package]]
 name = "sea-orm-macros"
-version = "1.1.20"
+version = "2.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b9a3f90e336ec74803e8eb98c61bc98754c1adfba3b4f84d946237b752b1c88"
+checksum = "91fa8c81c20fc8cfe78d22d9a2721ca5ef151dc4a8a7b372de218aaba33733fa"
 dependencies = [
  "heck 0.5.0",
+ "itertools",
+ "pluralizer",
  "proc-macro2",
  "quote",
  "sea-bae",
@@ -7822,9 +9175,9 @@ dependencies = [
 
 [[package]]
 name = "sea-orm-migration"
-version = "1.1.20"
+version = "2.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07c577f2959277e936c1d08109acd1e08fc36a95ef29ec028190ba82cad8f96e"
+checksum = "07970137dbbed6daf56a2429db349abfb68ed1c79206957c30d4a0e9ea808c08"
 dependencies = [
  "async-trait",
  "sea-orm",
@@ -7836,13 +9189,11 @@ dependencies = [
 
 [[package]]
 name = "sea-query"
-version = "0.32.7"
+version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a5d1c518eaf5eda38e5773f902b26ab6d5e9e9e2bb2349ca6c64cf96f80448c"
+checksum = "546040c653a705e60ec65ecd3191a809603734bebbc225775916dea9ae409b31"
 dependencies = [
- "bigdecimal",
  "chrono",
- "inherent",
  "ordered-float",
  "rust_decimal",
  "sea-query-derive",
@@ -7852,26 +9203,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "sea-query-binder"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0019f47430f7995af63deda77e238c17323359af241233ec768aba1faea7608"
-dependencies = [
- "bigdecimal",
- "chrono",
- "rust_decimal",
- "sea-query",
- "serde_json",
- "sqlx",
- "time",
- "uuid",
-]
-
-[[package]]
 name = "sea-query-derive"
-version = "0.4.3"
+version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bae0cbad6ab996955664982739354128c58d16e126114fe88c2a493642502aab"
+checksum = "a0b0f466921cdd3cf4b89d5c3ac2173dba89a873ab395b123a645de181ec7537"
 dependencies = [
  "darling 0.20.11",
  "heck 0.4.1",
@@ -7882,14 +9217,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "sea-schema"
-version = "0.16.2"
+name = "sea-query-sqlx"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2239ff574c04858ca77485f112afea1a15e53135d3097d0c86509cef1def1338"
+checksum = "4eaa419cdb9157da1361186b1959983eb2ea0dcb9a3c69dc45c449ecb2af8fef"
 dependencies = [
- "futures",
  "sea-query",
- "sea-query-binder",
+ "sqlx",
+]
+
+[[package]]
+name = "sea-schema"
+version = "0.18.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3553c77dceed56e95bece9ea876c4dd67ca879ef51055a0b97a7bb89a8ae4fed"
+dependencies = [
+ "async-trait",
+ "sea-query",
+ "sea-query-sqlx",
  "sea-schema-derive",
  "sqlx",
 ]
@@ -8348,9 +9693,9 @@ checksum = "3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620"
 
 [[package]]
 name = "sqlx"
-version = "0.8.6"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fefb893899429669dcdd979aff487bd78f4064e5e7907e4269081e0ef7d97dc"
+checksum = "edb1dddfbdfe5fb99dba0541a87b2edb8adbd59e45815db22d32d4fbbb8813dd"
 dependencies = [
  "sqlx-core",
  "sqlx-macros",
@@ -8361,13 +9706,13 @@ dependencies = [
 
 [[package]]
 name = "sqlx-core"
-version = "0.8.6"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee6798b1838b6a0f69c007c133b8df5866302197e404e8b6ee8ed3e3a5e68dc6"
+checksum = "c08f9787cc5aff062567dea2205f8ae37a617b04342633ab4f74944858ea6072"
 dependencies = [
  "base64 0.22.1",
- "bigdecimal",
  "bytes",
+ "cfg-if",
  "chrono",
  "crc",
  "crossbeam-queue",
@@ -8377,18 +9722,17 @@ dependencies = [
  "futures-intrusive",
  "futures-io",
  "futures-util",
- "hashbrown 0.15.5",
+ "hashbrown 0.16.1",
  "hashlink",
  "indexmap",
  "log",
  "memchr",
- "once_cell",
  "percent-encoding",
  "rust_decimal",
  "rustls",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.0",
  "smallvec",
  "thiserror 2.0.20",
  "time",
@@ -8397,14 +9741,14 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
- "webpki-roots 0.26.11",
+ "webpki-roots",
 ]
 
 [[package]]
 name = "sqlx-macros"
-version = "0.8.6"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2d452988ccaacfbf5e0bdbc348fb91d7c8af5bee192173ac3636b5fb6e6715d"
+checksum = "bf62c58a1e7fd6031ee684eee21d07572f5aebe71c273a01ae4f04eeeba47c47"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -8415,20 +9759,20 @@ dependencies = [
 
 [[package]]
 name = "sqlx-macros-core"
-version = "0.8.6"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19a9c1841124ac5a61741f96e1d9e2ec77424bf323962dd894bdb93f37d5219b"
+checksum = "c1ff75c9d609ac84aa8a3e0d92b5c0c54bf541a7f70db492fb40c9a4bea792c8"
 dependencies = [
+ "cfg-if",
  "dotenvy",
  "either",
  "heck 0.5.0",
  "hex",
- "once_cell",
  "proc-macro2",
  "quote",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.0",
  "sqlx-core",
  "sqlx-mysql",
  "sqlx-postgres",
@@ -8440,60 +9784,42 @@ dependencies = [
 
 [[package]]
 name = "sqlx-mysql"
-version = "0.8.6"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa003f0038df784eb8fecbbac13affe3da23b45194bd57dba231c8f48199c526"
+checksum = "19eeb93b96eb10a3a59dfb436f3daf87d2fc41168ed9e9dc153ec8257dd6a761"
 dependencies = [
- "atoi",
- "base64 0.22.1",
- "bigdecimal",
  "bitflags",
  "byteorder",
  "bytes",
  "chrono",
  "crc",
- "digest 0.10.7",
+ "digest 0.11.3",
  "dotenvy",
  "either",
- "futures-channel",
  "futures-core",
- "futures-io",
  "futures-util",
  "generic-array 0.14.7",
- "hex",
- "hkdf 0.12.4",
- "hmac 0.12.1",
- "itoa",
  "log",
- "md-5",
- "memchr",
- "once_cell",
  "percent-encoding",
- "rand 0.8.8",
- "rsa 0.9.10",
  "rust_decimal",
  "serde",
- "sha1 0.10.7",
- "sha2 0.10.9",
- "smallvec",
+ "sha1 0.11.0",
+ "sha2 0.11.0",
  "sqlx-core",
- "stringprep",
  "thiserror 2.0.20",
  "time",
  "tracing",
  "uuid",
- "whoami",
 ]
 
 [[package]]
 name = "sqlx-postgres"
-version = "0.8.6"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db58fcd5a53cf07c184b154801ff91347e4c30d17a3562a635ff028ad5deda46"
+checksum = "b0e9e02f764a1fe640eeefc8eb33eeddd274204654ec9f2db8ff851a1dee2364"
 dependencies = [
- "atoi",
+ "atoi 2.0.0",
  "base64 0.22.1",
- "bigdecimal",
  "bitflags",
  "byteorder",
  "chrono",
@@ -8504,20 +9830,17 @@ dependencies = [
  "futures-core",
  "futures-util",
  "hex",
- "hkdf 0.12.4",
- "hmac 0.12.1",
- "home",
+ "hkdf",
+ "hmac 0.13.0",
  "itoa",
  "log",
  "md-5",
  "memchr",
- "num-bigint 0.4.8",
- "once_cell",
- "rand 0.8.8",
+ "rand 0.10.2",
  "rust_decimal",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.0",
  "smallvec",
  "sqlx-core",
  "stringprep",
@@ -8530,13 +9853,14 @@ dependencies = [
 
 [[package]]
 name = "sqlx-sqlite"
-version = "0.8.6"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2d12fe70b2c1b4401038055f90f151b78208de1f9f89a7dbfd41587a10c3eea"
+checksum = "88b6b78a34ddcb1db4046d462db8f79cee811019d7297b99fca8fac5de26672e"
 dependencies = [
- "atoi",
+ "atoi 2.0.0",
  "chrono",
  "flume",
+ "form_urlencoded",
  "futures-channel",
  "futures-core",
  "futures-executor",
@@ -8546,7 +9870,6 @@ dependencies = [
  "log",
  "percent-encoding",
  "serde",
- "serde_urlencoded",
  "sqlx-core",
  "thiserror 2.0.20",
  "time",
@@ -8705,15 +10028,15 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "strum"
-version = "0.26.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8fec0f0aef304996cf250b31b5a10dee7980c85da9d759361292b8bca5a18f06"
-
-[[package]]
-name = "strum"
 version = "0.27.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "af23d6f6c1a224baef9d3f61e287d2761385a5b88fdab4eb4c6f11aeb54c4bcf"
+
+[[package]]
+name = "strum"
+version = "0.28.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9628de9b8791db39ceda2b119bbe13134770b56c138ec1d3af810d045c04f9bd"
 
 [[package]]
 name = "strum_macros"
@@ -8948,6 +10271,15 @@ checksum = "7e689342a48d2ea927c87ea50cabf8594854bf940e9310208848d680d668ed85"
 dependencies = [
  "num-conv",
  "time-core",
+]
+
+[[package]]
+name = "tiny-keccak"
+version = "2.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2c9d3793400a45f954c52e73d068316d76b6f4e36977e3fcebb13a2721e80237"
+dependencies = [
+ "crunchy",
 ]
 
 [[package]]
@@ -9530,12 +10862,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "wasite"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8dad83b4f25e74f184f64c43b150b91efe7647395b42289f38e50566d82855b"
-
-[[package]]
 name = "wasm-bindgen"
 version = "0.2.125"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9648,15 +10974,6 @@ dependencies = [
 
 [[package]]
 name = "webpki-roots"
-version = "0.26.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "521bc38abb08001b01866da9f51eb7c5d647a19260e00054a8c7fd5f9e57f7a9"
-dependencies = [
- "webpki-roots 1.0.9",
-]
-
-[[package]]
-name = "webpki-roots"
 version = "1.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7dcd9d09a39985f5344844e66b0c530a33843579125f23e21e9f0f220850f22a"
@@ -9666,12 +10983,14 @@ dependencies = [
 
 [[package]]
 name = "whoami"
-version = "1.6.1"
+version = "2.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d4a4db5077702ca3015d3d02d74974948aba2ad9e12ab7df718ee64ccd7e97d"
+checksum = "626c4bac6755d76ffc12cb01b2eac751db1996b9e0041de9aa02c8c211ddc82c"
 dependencies = [
+ "libc",
  "libredox",
- "wasite",
+ "objc2-system-configuration",
+ "web-sys",
 ]
 
 [[package]]
@@ -9897,15 +11216,6 @@ dependencies = [
 
 [[package]]
 name = "windows-sys"
-version = "0.48.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "677d2418bec65e3338edb076e806bc1ec15693c5d0104683f2efe857f61056a9"
-dependencies = [
- "windows-targets 0.48.5",
-]
-
-[[package]]
-name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
@@ -9935,21 +11245,6 @@ dependencies = [
  "windows_x86_64_gnu 0.42.2",
  "windows_x86_64_gnullvm 0.42.2",
  "windows_x86_64_msvc 0.42.2",
-]
-
-[[package]]
-name = "windows-targets"
-version = "0.48.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9a2fa6e2155d7247be68c096456083145c183cbbbc2764150dda45a87197940c"
-dependencies = [
- "windows_aarch64_gnullvm 0.48.5",
- "windows_aarch64_msvc 0.48.5",
- "windows_i686_gnu 0.48.5",
- "windows_i686_msvc 0.48.5",
- "windows_x86_64_gnu 0.48.5",
- "windows_x86_64_gnullvm 0.48.5",
- "windows_x86_64_msvc 0.48.5",
 ]
 
 [[package]]
@@ -9994,12 +11289,6 @@ checksum = "597a5118570b68bc08d8d59125332c54f1ba9d9adeedeef5b99b02ba2b0698f8"
 
 [[package]]
 name = "windows_aarch64_gnullvm"
-version = "0.48.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b38e32f0abccf9987a4e3079dfb67dcd799fb61361e53e2882c3cbaf0d905d8"
-
-[[package]]
-name = "windows_aarch64_gnullvm"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a4622180e7a0ec044bb555404c800bc9fd9ec262ec147edd5989ccd0c02cd3"
@@ -10012,12 +11301,6 @@ checksum = "e08e8864a60f06ef0d0ff4ba04124db8b0fb3be5776a5cd47641e942e58c4d43"
 
 [[package]]
 name = "windows_aarch64_msvc"
-version = "0.48.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc35310971f3b2dbbf3f0690a219f40e2d9afcf64f9ab7cc1be722937c26b4bc"
-
-[[package]]
-name = "windows_aarch64_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09ec2a7bb152e2252b53fa7803150007879548bc709c039df7627cabbd05d469"
@@ -10027,12 +11310,6 @@ name = "windows_i686_gnu"
 version = "0.42.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c61d927d8da41da96a81f029489353e68739737d3beca43145c8afec9a31a84f"
-
-[[package]]
-name = "windows_i686_gnu"
-version = "0.48.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a75915e7def60c94dcef72200b9a8e58e5091744960da64ec734a6c6e9b3743e"
 
 [[package]]
 name = "windows_i686_gnu"
@@ -10054,12 +11331,6 @@ checksum = "44d840b6ec649f480a41c8d80f9c65108b92d89345dd94027bfe06ac444d1060"
 
 [[package]]
 name = "windows_i686_msvc"
-version = "0.48.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f55c233f70c4b27f66c523580f78f1004e8b5a8b659e05a4eb49d4166cca406"
-
-[[package]]
-name = "windows_i686_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "240948bc05c5e7c6dabba28bf89d89ffce3e303022809e73deaefe4f6ec56c66"
@@ -10069,12 +11340,6 @@ name = "windows_x86_64_gnu"
 version = "0.42.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8de912b8b8feb55c064867cf047dda097f92d51efad5b491dfb98f6bbb70cb36"
-
-[[package]]
-name = "windows_x86_64_gnu"
-version = "0.48.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "53d40abd2583d23e4718fddf1ebec84dbff8381c07cae67ff7768bbf19c6718e"
 
 [[package]]
 name = "windows_x86_64_gnu"
@@ -10090,12 +11355,6 @@ checksum = "26d41b46a36d453748aedef1486d5c7a85db22e56aff34643984ea85514e94a3"
 
 [[package]]
 name = "windows_x86_64_gnullvm"
-version = "0.48.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b7b52767868a23d5bab768e390dc5f5c55825b6d30b86c844ff2dc7414044cc"
-
-[[package]]
-name = "windows_x86_64_gnullvm"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "24d5b23dc417412679681396f2b49f3de8c1473deb516bd34410872eff51ed0d"
@@ -10105,12 +11364,6 @@ name = "windows_x86_64_msvc"
 version = "0.42.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9aec5da331524158c6d1a4ac0ab1541149c0b9505fde06423b02f5ef0106b9f0"
-
-[[package]]
-name = "windows_x86_64_msvc"
-version = "0.48.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed94fce61571a4006852b7389a063ab983c02eb1bb37b47f8272ce92d06d9538"
 
 [[package]]
 name = "windows_x86_64_msvc"

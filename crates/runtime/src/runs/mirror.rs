@@ -13,6 +13,8 @@ impl Runtime {
         error: Option<String>,
         pid: Option<i32>,
     ) -> anyhow::Result<vms::Model> {
+        // Any write, a Start's first among them, means the stopped cleanup must run again.
+        self.settled_stops.forget(&row.id);
         let is_job =
             serde_json::from_str::<VmSpec>(&row.spec).is_ok_and(|spec| spec.kind().is_job());
         let mut finalized = false;
@@ -73,7 +75,7 @@ impl Runtime {
             &self.db,
             &run.id,
             rows,
-            self.pcap_bytes(&row.id, Some(&run.id)),
+            self.netmon().pcap_bytes(&row.id, Some(&run.id)),
         )
         .await?;
         firemage_queries::set_run_state(

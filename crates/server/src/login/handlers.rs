@@ -1,29 +1,32 @@
+use super::Peer;
 use crate::{
     App,
     error::{Error, Result},
 };
 use axum::{Json, extract::State, http::StatusCode};
 
-// Charges the global login budget only; the OIDC routes have no username to key on.
-pub(crate) async fn budget(app: &App) -> Result<()> {
-    app.login_budget.lock().await.charge_global()
+// Charges the peer and global login budgets; the OIDC routes have no username to key on.
+pub(crate) async fn budget(app: &App, peer: &Peer) -> Result<()> {
+    app.login_budget.lock().await.charge_global(peer.0)
 }
 pub async fn login(
     State(app): State<App>,
+    peer: Peer,
     Json(input): Json<firemage_wire::Login>,
 ) -> Result<Json<firemage_wire::Token>> {
-    let user = password_user(&app, input).await?;
-    Ok(Json(session(&app, &user.id).await?))
+    let user = password_user(&app, &peer, input).await?;
+    Ok(Json(session(&app, &user, "api", None).await?))
 }
 pub(crate) async fn password_user(
     app: &App,
+    peer: &Peer,
     input: firemage_wire::Login,
 ) -> Result<firemage_orm::users::Model> {
     firemage_wire::ensure_name(&input.username)?;
     app.login_budget
         .lock()
         .await
-        .charge_password(&input.username)?;
+        .charge_password(peer.0, &input.username)?;
     let user = firemage_queries::user_by_name(&app.runtime.db, &input.username).await?;
     let hash = user
         .as_ref()
@@ -50,18 +53,30 @@ pub(crate) async fn password_user(
         })?;
     Ok(user)
 }
-pub(crate) async fn session(app: &App, user_id: &str) -> anyhow::Result<firemage_wire::Token> {
+/// Issues a session for every login route; `via` (`browser` or `api`) is the recorded
+/// resource, written before the credential so no session exists without its audit row. A
+/// session with `renewable_until` slides with activity up to it and never expires after it.
+pub(crate) async fn session(
+    app: &App,
+    user: &firemage_orm::users::Model,
+    via: &str,
+    renewable_until: Option<i64>,
+) -> anyhow::Result<firemage_wire::Token> {
     let token = firemage_auth::new_token("session");
-    let expires_at = firemage_queries::now() + app.management.snapshot().session_ttl()?;
-    firemage_queries::insert_credential(
+    let idle_end = firemage_queries::now() + app.management.snapshot().session_ttl()?;
+    let expires_at = renewable_until.map_or(idle_end, |deadline| idle_end.min(deadline));
+    // Logins are rare, so each one clears the credentials that expired since the last.
+    firemage_queries::delete_expired_credentials(&app.runtime.db).await?;
+    firemage_queries::record_activity(&app.runtime.db, &user.id, &user.username, "auth.login", via)
+        .await?;
+    firemage_queries::insert_session(
         &app.runtime.db,
-        user_id,
+        user,
         firemage_auth::token_hash(&token),
-        "session",
-        "login",
         expires_at,
+        renewable_until,
     )
     .await?;
-    tracing::info!(user = user_id, "login succeeded");
+    tracing::info!(user = user.id.as_str(), "login succeeded");
     Ok(firemage_wire::Token { token, expires_at })
 }

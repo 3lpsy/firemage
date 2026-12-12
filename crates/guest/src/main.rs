@@ -1,28 +1,12 @@
 #[cfg(target_os = "linux")]
-mod control;
-#[cfg(target_os = "linux")]
-mod listener;
-#[cfg(target_os = "linux")]
-mod main_session;
-#[cfg(target_os = "linux")]
-mod mount_progress;
-#[cfg(target_os = "linux")]
-mod mount_run;
-#[cfg(target_os = "linux")]
-mod mounts;
-#[cfg(target_os = "linux")]
-mod network;
-#[cfg(target_os = "linux")]
-mod session;
-#[cfg(target_os = "linux")]
-mod usb;
-#[cfg(target_os = "linux")]
-mod volumes;
+use firemage_guest_session::{listener, main_session, session};
 
 fn main() {
     #[cfg(target_os = "linux")]
     if std::env::args().nth(1).as_deref() == Some("mounts") {
-        std::process::exit(mount_progress::command(std::env::args().skip(2).collect()).into());
+        std::process::exit(
+            firemage_guest_control::mount_progress(std::env::args().skip(2).collect()).into(),
+        );
     }
     if let Err(error) = run() {
         eprintln!("firemage-guest: {error}");
@@ -39,7 +23,7 @@ fn run() -> std::io::Result<()> {
         args.peek().map(String::as_str),
         Some("--version" | "-V" | "--help" | "-h")
     ) {
-        control::ensure_root()?;
+        firemage_guest_workload::ensure_root()?;
     }
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -54,9 +38,9 @@ fn run() -> std::io::Result<()> {
                 return Ok(());
             }
             #[cfg(target_os = "linux")]
-            "--workload" => return mounts::workload(args.collect()),
+            "--workload" => return firemage_guest_control::workload(args.collect()),
             #[cfg(target_os = "linux")]
-            "--mount-flush" => return mounts::flush(),
+            "--mount-flush" => return firemage_guest_control::flush(),
             #[cfg(target_os = "linux")]
             "--main" => {
                 if args.next().as_deref() != Some("--") {
@@ -74,7 +58,7 @@ fn run() -> std::io::Result<()> {
                 if args.next().is_some() {
                     return Err(std::io::Error::other("unexpected network setup argument"));
                 }
-                return network::run(std::path::Path::new(&path));
+                return firemage_guest_network::run(std::path::Path::new(&path));
             }
             #[cfg(target_os = "linux")]
             "--volumes" => {
@@ -84,7 +68,7 @@ fn run() -> std::io::Result<()> {
                 if args.next().is_some() {
                     return Err(std::io::Error::other("unexpected volume argument"));
                 }
-                return volumes::run(std::path::Path::new(&path));
+                return firemage_guest_control::mount_volumes(std::path::Path::new(&path));
             }
             #[cfg(target_os = "linux")]
             "--install-assets" | "--install-files" => {
@@ -112,7 +96,7 @@ fn run() -> std::io::Result<()> {
                 if args.next().is_some() {
                     return Err(std::io::Error::other("unexpected file service argument"));
                 }
-                return mounts::serve(std::path::Path::new(&path));
+                return firemage_guest_control::serve_files(std::path::Path::new(&path));
             }
             #[cfg(target_os = "linux")]
             "--control" => {
@@ -122,7 +106,7 @@ fn run() -> std::io::Result<()> {
                 if args.next().is_some() {
                     return Err(std::io::Error::other("unexpected control argument"));
                 }
-                return control::serve(std::path::Path::new(&path));
+                return firemage_guest_control::serve_control(std::path::Path::new(&path));
             }
             "--port" => {
                 port = args
@@ -164,5 +148,3 @@ fn run() -> std::io::Result<()> {
         Err(std::io::Error::other("guest service requires Linux"))
     }
 }
-
-mod credentials;

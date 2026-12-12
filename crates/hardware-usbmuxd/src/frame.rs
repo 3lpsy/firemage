@@ -16,16 +16,19 @@ impl Frame {
         );
         let mut header = [0; 16];
         reader.read_exact(&mut header).await?;
-        let word = |offset| u32::from_le_bytes(header[offset..offset + 4].try_into().unwrap());
-        let length = usize::try_from(word(0))?;
+        let words = header.as_chunks::<4>().0;
+        let length = usize::try_from(u32::from_le_bytes(words[0]))?;
         ensure!(
-            length >= 16 && length <= maximum && word(4) == 1 && word(8) == 8,
+            length >= 16
+                && length <= maximum
+                && u32::from_le_bytes(words[1]) == 1
+                && u32::from_le_bytes(words[2]) == 8,
             "unsupported usbmuxd frame"
         );
         let mut body = vec![0; length - 16];
         reader.read_exact(&mut body).await?;
         Ok(Self {
-            tag: word(12),
+            tag: u32::from_le_bytes(words[3]),
             value: plist::parse(&body)?,
         })
     }

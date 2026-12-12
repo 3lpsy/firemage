@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use firemage_mount_protocol::BarrierAction;
 use firemage_mount_types::{Direction, MountDefinition, Revision};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -11,6 +12,7 @@ pub(crate) enum Command {
         definition: Box<MountDefinition>,
         pending_ignores: Vec<firemage_mount_types::MountFilter>,
         local_root: Option<Vec<u8>>,
+        audit_seconds: u64,
     },
     Source {
         binding: String,

@@ -49,7 +49,7 @@ pub async fn server_trust_page(
     query.validate()?;
     let mut select = trust::Entity::find().filter(trust::Column::OwnerId.eq(owner));
     if let Some(kind) = kind {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             matches!(kind, "ssh" | "tls"),
             "trust kind must be ssh or tls"
         );

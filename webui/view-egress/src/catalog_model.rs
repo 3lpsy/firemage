@@ -111,15 +111,12 @@ pub fn policy_input(
     }
     firemage_wire::ensure_alias_change("egress policy alias", alias.trim(), previous)
         .map_err(|e| e.to_string())?;
-    if policy["http"].is_object() {
-        policy["http"]["port"] = json!(3128);
+    if let Some(http) = policy.get_mut("http").and_then(Value::as_object_mut) {
+        http.insert("port".into(), json!(3128));
         if ca.trim().is_empty() {
-            policy["http"]
-                .as_object_mut()
-                .unwrap()
-                .remove("upstream_ca_pem");
+            http.remove("upstream_ca_pem");
         } else {
-            policy["http"]["upstream_ca_pem"] = json!(ca);
+            http.insert("upstream_ca_pem".into(), json!(ca));
         }
     }
     let parsed: firemage_wire::EgressPolicy =
@@ -129,5 +126,4 @@ pub fn policy_input(
 }
 
 #[cfg(test)]
-#[path = "tests/catalog_model_tests.rs"]
 mod tests;

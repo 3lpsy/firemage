@@ -158,6 +158,6 @@ pub(crate) async fn remove_locked(
         mutation.nft(&script).await?;
     }
     routes::release_shared(mutation, &tag.context).await?;
-    crate::services::forget(id);
+    crate::services::forget(id)?;
     Ok(())
 }

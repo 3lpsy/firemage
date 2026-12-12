@@ -100,17 +100,20 @@ async fn supervise(
                     WorkerMessage::Connect{request_id,route_id,generation}=>{
                         if request_id==0||request_id<=highest.saturating_sub(16384)||!seen.insert(request_id)||generation!=config.generation||config.definition.listener.is_udp()||!config.definition.routes.iter().any(|r|r.id==route_id){break;}
                         highest=highest.max(request_id);seen.retain(|id|*id>highest.saturating_sub(16384));
-                        let capacity=active.lock().unwrap().len()<config.definition.limits.max_connections as usize;
+                        let capacity = match active.lock() {
+                            Ok(active) => active.len() < config.definition.limits.max_connections as usize,
+                            Err(_) => break,
+                        };
                         let permit=permits.clone().try_acquire_owned();
                         let Ok(permit)=permit else{if reply(&channel,&cancel,&ParentMessage::Rejected{request_id},None).await.is_err(){break;}continue;};
                         if !capacity{if reply(&channel,&cancel,&ParentMessage::Rejected{request_id},None).await.is_err(){break;}continue;}
-                        active.lock().unwrap().insert(request_id,route_id.clone());
+                        if let Ok(mut active) = active.lock() { active.insert(request_id,route_id.clone()); } else { break; }
                         let broker=broker.clone();let channel=channel.clone();let active=active.clone();let cancelled=cancel.clone();let timeout=config.definition.limits.connect_timeout_secs;
                         tasks.spawn(async move {
                             let _permit=permit;
                             let connected=tokio::time::timeout(Duration::from_secs(timeout.into()),broker.connect(&route_id,generation,request_id)).await;
                             let delivered=match connected {
-                                Ok(Ok(stream)) if !cancelled.is_cancelled()&&active.lock().unwrap().contains_key(&request_id)=>{
+                                Ok(Ok(stream)) if !cancelled.is_cancelled()&&active.lock().is_ok_and(|active| active.contains_key(&request_id))=>{
                                     match reply(&channel,&cancelled,&ParentMessage::Connected{request_id},Some(stream.as_raw_fd())).await {
                                         Ok(())=>{tracing::debug!(generation,route=%route_id,id=request_id,stage="descriptor_delivered","service connection stage completed");true},
                                         Err(error)=>{tracing::debug!(generation,route=%route_id,id=request_id,stage="descriptor_delivery",kind=?error.kind(),errno=error.raw_os_error(),error=%format_args!("{error:#}"),"service descriptor delivery failed");false},
@@ -120,16 +123,20 @@ async fn supervise(
                                 Err(error)=>{tracing::debug!(generation,route=%route_id,id=request_id,stage="broker_timeout",error=%format_args!("{error:#}"),"service connection rejected");false},
                                 _=>{tracing::debug!(generation,route=%route_id,id=request_id,stage="broker_cancelled","service connection rejected");false},
                             };
-                            if !delivered{active.lock().unwrap().remove(&request_id);broker.release(request_id);let _=reply(&channel,&cancelled,&ParentMessage::Rejected{request_id},None).await;}
+                            if !delivered {
+                                if let Ok(mut active) = active.lock() { active.remove(&request_id); } else { cancelled.cancel(); }
+                                broker.release(request_id);
+                                let _ = reply(&channel,&cancelled,&ParentMessage::Rejected{request_id},None).await;
+                            }
                         });
                     }
-                    WorkerMessage::Release{connection_id}=>{if active.lock().unwrap().remove(&connection_id).is_some(){broker.release(connection_id);}},
+                    WorkerMessage::Release{connection_id}=>{let Ok(mut active) = active.lock() else { break }; if active.remove(&connection_id).is_some(){ drop(active); broker.release(connection_id); }},
                     WorkerMessage::Observe(event)=>{
-                        let valid=active.lock().unwrap().get(&event.connection_id).is_some_and(|route|route==&event.route_id);
-                        if !valid||!valid_observation(&event){break;}broker.observe(event);
+                        let valid = active.lock().is_ok_and(|active| active.get(&event.connection_id).is_some_and(|route| route == &event.route_id));
+                        if !valid||!is_valid_observation(&event){break;}broker.observe(event);
                     }
                     WorkerMessage::Datagram{packet_id,association,direction,bytes}=>{
-                        let pending=packets.lock().unwrap().take(packet_id);
+                        let pending = match packets.lock() { Ok(mut packets) => packets.take(packet_id), Err(_) => break };
                         let Ok(pending)=pending else{break;};
                         if let Some((expected,way,reply))=pending {
                             if expected!=association||way!=direction||bytes.len()>config.definition.limits.max_udp_datagram_bytes as usize{break;}
@@ -145,10 +152,18 @@ async fn supervise(
     cancel.cancel();
     tasks.abort_all();
     while tasks.join_next().await.is_some() {}
-    for id in active.lock().unwrap().drain().map(|(id, _)| id) {
+    for id in active
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .drain()
+        .map(|(id, _)| id)
+    {
         broker.release(id);
     }
-    packets.lock().unwrap().clear();
+    packets
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
     let _ = tokio::time::timeout(
         Duration::from_millis(250),
         channel.send(&ParentMessage::Shutdown, None),
@@ -166,7 +181,7 @@ async fn supervise(
     }
     process.report_exit(is_requested).await;
 }
-fn valid_observation(event: &ServiceObservation) -> bool {
+fn is_valid_observation(event: &ServiceObservation) -> bool {
     event
         .hostname
         .as_ref()
@@ -204,5 +219,4 @@ async fn reply(
 }
 
 #[cfg(test)]
-#[path = "tests/supervisor_tests.rs"]
 mod tests;

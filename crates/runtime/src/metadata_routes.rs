@@ -35,9 +35,13 @@ impl firemage_credentials::MetadataRouteResolver for MetadataRoutes {
         &self,
         profile: &firemage_credentials::MetadataProfile,
     ) -> anyhow::Result<firemage_credentials::MetadataRoute> {
-        profile.ensure_valid().map_err(anyhow::Error::msg)?;
+        profile
+            .ensure_valid()
+            .map_err(|error| firemage_errors::invalid!("{error}"))?;
         let firemage_wire::OutboundRoute::Proxy { proxy } = &profile.connection.route else {
-            anyhow::bail!("metadata route adapter requires an explicit proxy")
+            return Err(firemage_errors::invalid!(
+                "metadata route adapter requires an explicit proxy"
+            ));
         };
         let row = firemage_queries::upstream_proxy(&self.runtime.db, &self.owner, proxy).await?;
         let mut resolved = self
@@ -67,5 +71,4 @@ impl firemage_credentials::MetadataRouteResolver for MetadataRoutes {
 }
 
 #[cfg(test)]
-#[path = "tests/metadata_route_tests.rs"]
 mod tests;

@@ -81,18 +81,17 @@ fn tokenize(input: &str) -> anyhow::Result<Vec<String>> {
         }
         if matches!(character, '{' | '}' | ';' | ',' | '=' | '!') {
             let mut token = character.to_string();
-            if matches!(character, '=' | '!') && chars.peek() == Some(&'=') {
-                token.push(chars.next().unwrap());
+            if matches!(character, '=' | '!') && chars.next_if_eq(&'=').is_some() {
+                token.push('=');
             }
             output.push(token);
             continue;
         }
         let mut word = character.to_string();
-        while chars.peek().is_some_and(|character| {
+        while let Some(character) = chars.next_if(|character| {
             !character.is_ascii_whitespace()
                 && !matches!(character, '{' | '}' | ';' | ',' | '=' | '!' | '"')
         }) {
-            let character = chars.next().unwrap();
             ensure!(
                 character.is_ascii() && !matches!(character, '#' | '\\'),
                 "unknown legacy firewall token"
@@ -165,7 +164,10 @@ fn parse(tokens: &[String], index: &mut usize, nested: bool) -> anyhow::Result<V
                             closed = true;
                             break;
                         }
-                        _ => members.last_mut().unwrap().push(token.clone()),
+                        _ => members
+                            .last_mut()
+                            .ok_or_else(|| anyhow::anyhow!("missing legacy set member"))?
+                            .push(token.clone()),
                     }
                 }
                 ensure!(

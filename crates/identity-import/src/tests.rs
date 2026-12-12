@@ -595,6 +595,52 @@ fn advertised_ecdsa_curves_have_purpose_specific_support() {
     }
 }
 
+// Wrap ssh-keygen with a synthetic /etc/passwd when the test UID has no host entry.
+fn ssh_keygen_command(directory: &std::path::Path) -> std::process::Command {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata("/proc/self").unwrap();
+    let (uid, gid) = (meta.uid(), meta.gid());
+    let uid_text = uid.to_string();
+    let has_passwd = std::fs::read_to_string("/etc/passwd").is_ok_and(|text| {
+        text.lines()
+            .any(|line| line.split(':').nth(2) == Some(uid_text.as_str()))
+    });
+    if has_passwd {
+        return std::process::Command::new("ssh-keygen");
+    }
+    let passwd = directory.join("passwd");
+    let group = directory.join("group");
+    std::fs::write(
+        &passwd,
+        format!("root:x:0:0:root:/root:/bin/sh\ntest:x:{uid}:{gid}:test:/:/nonexistent\n"),
+    )
+    .unwrap();
+    std::fs::write(&group, format!("root:x:0:\ntest:x:{gid}:\n")).unwrap();
+    let mut command = std::process::Command::new("/usr/bin/bwrap");
+    command
+        .args([
+            "--unshare-user",
+            "--ro-bind",
+            "/",
+            "/",
+            "--tmpfs",
+            "/tmp",
+            "--dev",
+            "/dev",
+        ])
+        .arg("--bind")
+        .arg(directory)
+        .arg(directory)
+        .arg("--ro-bind")
+        .arg(&passwd)
+        .arg("/etc/passwd")
+        .arg("--ro-bind")
+        .arg(&group)
+        .arg("/etc/group")
+        .args(["--", "ssh-keygen"]);
+    command
+}
+
 #[test]
 fn ecdsa_scalar_widths_preserve_keys_and_openssh_interoperability() {
     use openssl::{
@@ -602,7 +648,7 @@ fn ecdsa_scalar_widths_preserve_keys_and_openssh_interoperability() {
         ec::{EcGroup, EcKey, EcPoint, PointConversionForm},
         nid::Nid,
     };
-    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    use std::{fs, os::unix::fs::PermissionsExt};
     for (curve, high_bit) in [
         (Nid::X9_62_PRIME256V1, None),
         (Nid::SECP384R1, None),
@@ -647,7 +693,7 @@ fn ecdsa_scalar_widths_preserve_keys_and_openssh_interoperability() {
         let private = directory.path().join("key");
         fs::write(&private, &normalized).unwrap();
         fs::set_permissions(&private, fs::Permissions::from_mode(0o600)).unwrap();
-        let public = Command::new("ssh-keygen")
+        let public = ssh_keygen_command(directory.path())
             .args(["-y", "-f"])
             .arg(&private)
             .output()
@@ -668,10 +714,7 @@ fn ecdsa_scalar_widths_preserve_keys_and_openssh_interoperability() {
 }
 
 fn openssh_sign_and_verify(directory: &std::path::Path, public: &str) {
-    use std::{
-        fs,
-        process::{Command, Stdio},
-    };
+    use std::{fs, process::Stdio};
     fs::write(
         directory.join("payload"),
         b"credential fixture signing proof",
@@ -698,7 +741,7 @@ fn openssh_sign_and_verify(directory: &std::path::Path, public: &str) {
             "payload.sig",
         ],
     ] {
-        let result = Command::new("ssh-keygen")
+        let result = ssh_keygen_command(directory)
             .args(args)
             .current_dir(directory)
             .stdin(Stdio::from(
@@ -717,7 +760,7 @@ fn openssh_rewritten_short_ec_scalars_import_in_plain_and_protected_forms() {
         ec::{EcGroup, EcKey, EcPoint},
         nid::Nid,
     };
-    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    use std::{fs, os::unix::fs::PermissionsExt};
     for (curve, bit) in [
         (Nid::X9_62_PRIME256V1, 246),
         (Nid::SECP384R1, 374),
@@ -743,7 +786,7 @@ fn openssh_rewritten_short_ec_scalars_import_in_plain_and_protected_forms() {
         .unwrap();
         fs::set_permissions(&private, fs::Permissions::from_mode(0o600)).unwrap();
         for password in ["", "test-passphrase"] {
-            let result = Command::new("ssh-keygen")
+            let result = ssh_keygen_command(directory.path())
                 .args(["-q", "-p", "-a", "4", "-P", "", "-N", password, "-f"])
                 .arg(&private)
                 .output()

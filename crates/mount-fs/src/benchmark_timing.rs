@@ -53,5 +53,4 @@ pub(crate) fn isolated(size: usize) -> (Recorder, impl Fn() -> io::Result<Snapsh
 }
 
 #[cfg(test)]
-#[path = "tests/benchmark_timing_tests.rs"]
 mod tests;

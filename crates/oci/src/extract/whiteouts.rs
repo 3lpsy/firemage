@@ -2,7 +2,7 @@ use super::{
     filesystem::{Root, remove},
     metadata::ExtractionBudget,
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use rustix::{
     fs::{self, AtFlags, FileType, Mode, OFlags},
     io::Errno,
@@ -29,10 +29,9 @@ pub(super) fn parse(path: &Path) -> Result<Option<Whiteout>> {
     if target == b".wh..opq" {
         return Ok(Some(Whiteout::Opaque(parent.to_owned())));
     }
-    ensure!(
-        !target.is_empty() && target != b"." && target != b".." && !target.starts_with(b".wh."),
-        "invalid OCI whiteout target"
-    );
+    if !(!target.is_empty() && target != b"." && target != b".." && !target.starts_with(b".wh.")) {
+        return Err(firemage_errors::upstream!("invalid OCI whiteout target"));
+    };
     Ok(Some(Whiteout::Remove(
         parent.join(OsStr::from_bytes(target)),
     )))

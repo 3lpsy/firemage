@@ -199,8 +199,14 @@ whose CA comes from a file.
 Rules match the canonical form of a request path, and the proxy forwards that same form
 so the upstream sees what was checked. Escaped unreserved characters are decoded (`%64`
 becomes `d`), other escapes are upper-cased and repeated slashes collapse (`//` becomes
-`/`). Requests with `;`, `\`, `.` or `..` segments, or escaped `/`, `\`, `%` or control
+`/`). Requests with `;`, `\`, `.` or `..` segments, or escaped `\`, `%` or control
 bytes, are denied. The query string is forwarded unchanged.
+
+An escaped `/` (`%2F`, as in `/@scope%2Fname`) is forwarded escaped and stays part of
+its segment for allow rules. Prefixes are literal and match whole segments, so
+`/a%2Fb` is outside a rule for `/a/b`, and deny rules also match the decoded spelling
+`/a/b`. The parts it separates must not be empty, `.` or `..`, so an upstream that
+decodes it still lands under the prefix that allowed the request.
 
 ## Client labels
 
@@ -487,7 +493,8 @@ settings retain their port and limits while policy rules determine transports.
 SOCKS rules select a transport, hostname pattern or IP network, and inclusive
 port range. All matching denies win, then the first ordered allow supplies
 the connection. Unmatched traffic is denied. A hostname rule never authorizes
-an IP-only request. For Server DNS, network denies also check resolved answers.
+an IP-only request, and a requested name ending in a dot is refused, as in HTTP.
+For Server DNS, network denies also check resolved answers.
 A network deny covering the requested transport and port prevents Proxy DNS,
 which cannot prove the resolved address is outside that network.
 

@@ -5,25 +5,33 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-[dependencies]
-anyhow.workspace = true
-reqwest.workspace = true
-serde_json.workspace = true
-tokio.workspace = true
-libc.workspace = true
-tempfile.workspace = true
-thirtyfour = "0.36"
-firemage-auth = { path = "../../crates/auth" }
-firemage-queries = { path = "../../crates/queries" }
-firemage-config = { path = "../../crates/config" }
-toml.workspace = true
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
 
-axum.workspace = true
-serde.workspace = true
-sha2.workspace = true
-base64 = "0.22"
-jsonwebtoken = "9"
-axum-server.workspace = true
-rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
-futures-util = "0.3"
-firemage-snapshots = { path = "../../crates/snapshots" }
+[dependencies]
+anyhow = { workspace = true }
+reqwest = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+libc = { workspace = true }
+tempfile = { workspace = true }
+thirtyfour = { workspace = true }
+firemage-auth = { workspace = true }
+firemage-queries = { workspace = true }
+firemage-config = { workspace = true }
+toml = { workspace = true }
+
+axum = { workspace = true }
+serde = { workspace = true }
+sha2 = { workspace = true }
+base64 = { workspace = true }
+jsonwebtoken = { workspace = true }
+axum-server = { workspace = true }
+rustls = { workspace = true }
+futures-util = { workspace = true }
+firemage-snapshots = { workspace = true }
+firemage-test-support = { workspace = true }
+
+[lints]
+workspace = true

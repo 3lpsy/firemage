@@ -1,5 +1,5 @@
 //! Rows holding secrets or serialized VM definitions never print those columns.
-use crate::{egress_policies, snapshots, upstream_proxies, users, vm_runs, vms};
+use crate::{egress_policies, snapshots, upstream_proxies, users, vm_runs, vm_shell_sessions, vms};
 
 const SENTINEL: &str = "sentinel-0123456789abcdef";
 
@@ -69,6 +69,15 @@ fn secret_bearing_columns_never_print() {
         trusted: false,
         manifest: SENTINEL.into(),
     };
+    let session = vm_shell_sessions::Model {
+        vm_id: "v".into(),
+        name: "codex".into(),
+        owner_id: "u".into(),
+        command: SENTINEL.into(),
+        user: None,
+        cwd: None,
+        created_at_ms: 0,
+    };
     for printed in [
         format!("{user:?}"),
         format!("{vm:?}"),
@@ -76,6 +85,7 @@ fn secret_bearing_columns_never_print() {
         format!("{policy:?}"),
         format!("{proxy:?}"),
         format!("{snapshot:?}"),
+        format!("{session:?}"),
     ] {
         assert!(!printed.contains(SENTINEL), "{printed}");
     }

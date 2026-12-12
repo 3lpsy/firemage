@@ -11,5 +11,4 @@ pub(crate) use maintenance::MAINTENANCE_RESERVE;
 pub(crate) use reader::verify_file;
 
 #[cfg(test)]
-#[path = "tests/pack_tests.rs"]
 mod tests;

@@ -24,14 +24,22 @@ pub struct Pending {
 }
 impl Pending {
     pub fn reply(&self, request: u64, kind: ReplyKind, fd: Option<OwnedFd>) -> anyhow::Result<()> {
-        if let Some(reply) = self.replies.lock().unwrap().remove(&request) {
+        if let Some(reply) = self
+            .replies
+            .lock()
+            .map_err(|_| anyhow::anyhow!("hardware replies unavailable"))?
+            .remove(&request)
+        {
             let _ = reply.send((kind, fd));
         }
         Ok(())
     }
     pub fn event(&self, connection: u64, length: u32, fd: OwnedFd) -> anyhow::Result<()> {
         let value = crate::payload::read(fd, length)?;
-        let events = self.events.lock().unwrap();
+        let events = self
+            .events
+            .lock()
+            .map_err(|_| anyhow::anyhow!("hardware events unavailable"))?;
         let Some(sender) = events.get(&connection) else {
             return Ok(());
         };
@@ -40,7 +48,10 @@ impl Pending {
             .map_err(|_| anyhow::anyhow!("hardware event queue full"))
     }
     pub fn close(&self, connection: u64) {
-        self.events.lock().unwrap().remove(&connection);
+        self.events
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&connection);
     }
 }
 
@@ -59,19 +70,12 @@ impl UsbmuxdBroker for Proxy {
                 .checked_add(1)
                 .ok_or_else(|| anyhow::anyhow!("hardware request identifiers exhausted"))?;
             let (send, receive) = oneshot::channel();
-            let mut events = if operation == UsbmuxdRequest::Listen {
-                let (send, receive) = mpsc::channel(32);
-                self.pending
-                    .events
-                    .lock()
-                    .unwrap()
-                    .insert(self.connection, send);
-                Some(receive)
-            } else {
-                None
-            };
             {
-                let mut pending = self.pending.replies.lock().unwrap();
+                let mut pending = self
+                    .pending
+                    .replies
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("hardware replies unavailable"))?;
                 anyhow::ensure!(pending.len() < 64, "hardware request capacity exceeded");
                 pending.insert(request, send);
             }
@@ -79,47 +83,53 @@ impl UsbmuxdBroker for Proxy {
                 pending: self.pending.clone(),
                 request,
             };
-            let result = async {
-                self.channel
-                    .send(
-                        &Worker::Request {
-                            connection: self.connection,
-                            request,
-                            operation,
-                        },
-                        None,
-                    )
-                    .await?;
-                let (reply, fd) = receive.await?;
-                match (reply, fd) {
-                    (ReplyKind::Value { length }, Some(fd)) => {
-                        Ok(UsbmuxdReply::Value(crate::payload::read(fd, length)?))
-                    }
-                    (ReplyKind::Listen { length }, Some(fd)) => {
-                        let Value::Array(initial) = crate::payload::read(fd, length)? else {
-                            anyhow::bail!("invalid usbmuxd initial observations");
-                        };
-                        Ok(UsbmuxdReply::Listening {
-                            initial,
-                            events: events.take().ok_or_else(|| {
-                                anyhow::anyhow!("unsolicited usbmuxd subscription")
-                            })?,
-                        })
-                    }
-                    (ReplyKind::Connected, Some(fd)) => {
-                        let stream = std::os::unix::net::UnixStream::from(fd);
-                        stream.set_nonblocking(true)?;
-                        Ok(UsbmuxdReply::Connected(Box::new(
-                            tokio::net::UnixStream::from_std(stream)?,
-                        )))
-                    }
-                    (ReplyKind::Denied, None) => anyhow::bail!("hardware operation denied"),
-                    _ => anyhow::bail!("invalid hardware response"),
+            let mut events = if operation == UsbmuxdRequest::Listen {
+                let (send, receive) = mpsc::channel(32);
+                self.pending
+                    .events
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("hardware events unavailable"))?
+                    .insert(self.connection, send);
+                Some(receive)
+            } else {
+                None
+            };
+            self.channel
+                .send(
+                    &Worker::Request {
+                        connection: self.connection,
+                        request,
+                        operation,
+                    },
+                    None,
+                )
+                .await?;
+            let (reply, fd) = receive.await?;
+            match (reply, fd) {
+                (ReplyKind::Value { length }, Some(fd)) => {
+                    Ok(UsbmuxdReply::Value(crate::payload::read(fd, length)?))
                 }
+                (ReplyKind::Listen { length }, Some(fd)) => {
+                    let Value::Array(initial) = crate::payload::read(fd, length)? else {
+                        anyhow::bail!("invalid usbmuxd initial observations");
+                    };
+                    Ok(UsbmuxdReply::Listening {
+                        initial,
+                        events: events
+                            .take()
+                            .ok_or_else(|| anyhow::anyhow!("unsolicited usbmuxd subscription"))?,
+                    })
+                }
+                (ReplyKind::Connected, Some(fd)) => {
+                    let stream = std::os::unix::net::UnixStream::from(fd);
+                    stream.set_nonblocking(true)?;
+                    Ok(UsbmuxdReply::Connected(Box::new(
+                        tokio::net::UnixStream::from_std(stream)?,
+                    )))
+                }
+                (ReplyKind::Denied, None) => anyhow::bail!("hardware operation denied"),
+                _ => anyhow::bail!("invalid hardware response"),
             }
-            .await;
-            self.pending.replies.lock().unwrap().remove(&request);
-            result
         })
     }
     fn denied(&self) {
@@ -135,6 +145,10 @@ struct RequestGuard {
 }
 impl Drop for RequestGuard {
     fn drop(&mut self) {
-        self.pending.replies.lock().unwrap().remove(&self.request);
+        self.pending
+            .replies
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.request);
     }
 }

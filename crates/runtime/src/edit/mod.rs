@@ -9,6 +9,8 @@ mod converge;
 mod deferral;
 mod mount_retry;
 mod operations;
+mod outcome;
+mod plan;
 mod preflight;
 mod recovery;
 mod revocation;
@@ -20,7 +22,8 @@ pub(crate) use converge::EditMode;
 pub use converge::VmEdit;
 pub(crate) use deferral::Defer;
 pub use deferral::VmUpdateDeferred;
-pub use operations::VmRevisionConflict;
+pub use outcome::VmRevisionConflict;
+pub use plan::VmPlan;
 #[cfg(test)]
 mod tests;
 

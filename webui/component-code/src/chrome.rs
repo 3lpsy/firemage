@@ -97,5 +97,4 @@ pub(crate) fn line_column(text: &str, utf16_offset: u32) -> (usize, usize) {
 }
 
 #[cfg(test)]
-#[path = "tests/chrome_tests.rs"]
 mod tests;

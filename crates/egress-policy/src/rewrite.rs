@@ -1,5 +1,5 @@
 use crate::HttpRule;
-use anyhow::{Result, ensure};
+use anyhow::Result;
 
 impl HttpRule {
     /// Host the proxy connects to for a request this rule allowed for `requested`.
@@ -14,12 +14,12 @@ impl HttpRule {
         let Some(target) = &self.rewrite_host else {
             return Ok(());
         };
-        ensure!(self.action.is_allow(), "deny rules cannot rewrite hosts");
-        ensure!(
+        firemage_errors::ensure_valid!(self.action.is_allow(), "deny rules cannot rewrite hosts");
+        firemage_errors::ensure_valid!(
             crate::validation::is_host(&self.host),
             "host rewrites require an exact rule host"
         );
-        ensure!(
+        firemage_errors::ensure_valid!(
             crate::validation::is_host(target),
             "rewrite_host must be a hostname or IP address"
         );

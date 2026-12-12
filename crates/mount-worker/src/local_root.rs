@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use firemage_mount_types::LinkRoot;
 use std::{
     fs::{File, OpenOptions},
@@ -41,5 +42,4 @@ pub(crate) fn open(path: &Path, identity: Option<(u64, u64)>) -> io::Result<(Fil
 }
 
 #[cfg(test)]
-#[path = "tests/local_root_tests.rs"]
 mod tests;

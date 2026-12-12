@@ -1,28 +1,33 @@
 [package]
 name = "firemage-doctor"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow.workspace = true
-libc.workspace = true
-serde.workspace = true
-tokio.workspace = true
-tokio-util = { version = "0.7", features = ["rt"] }
-toml.workspace = true
-firemage-cgroup = { path = "../cgroup" }
-firemage-config = { path = "../config" }
-firemage-firecracker = { path = "../firecracker" }
-firemage-hardware-usbip = { path = "../hardware-usbip" }
-firemage-network = { path = "../network" }
-firemage-netmon = { path = "../netmon" }
-firemage-oci = { path = "../oci" }
-firemage-redact = { path = "../redact" }
-firemage-runtime = { path = "../runtime" }
-firemage-unix-tunnel = { path = "../unix-tunnel" }
-firemage-wire = { path = "../wire" }
+anyhow = { workspace = true }
+libc = { workspace = true }
+serde = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true, features = ["rt"] }
+toml = { workspace = true }
+firemage-cgroup = { workspace = true }
+firemage-config = { workspace = true }
+firemage-firecracker = { workspace = true }
+firemage-hardware-usbip = { workspace = true }
+firemage-network = { workspace = true }
+firemage-netmon = { workspace = true }
+firemage-oci = { workspace = true }
+firemage-redact = { workspace = true }
+firemage-runtime-host-checks = { workspace = true }
+firemage-unix-tunnel = { workspace = true }
+firemage-wire = { workspace = true }
 
 [dev-dependencies]
-tempfile.workspace = true
-serde_json.workspace = true
+firemage-test-support = { workspace = true }
+tempfile = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

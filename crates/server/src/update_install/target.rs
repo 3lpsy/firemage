@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use anyhow::Context;
 use std::{
     ffi::{CString, OsStr, OsString},
@@ -123,8 +124,13 @@ impl Target {
         let path = self
             .path
             .parent()
-            .unwrap()
-            .join(previous.path().file_name().unwrap());
+            .context("installed executable has no parent")?
+            .join(
+                previous
+                    .path()
+                    .file_name()
+                    .context("previous executable has no file name")?,
+            );
         previous.keep()?;
         self.directory.sync_all()?;
         Ok(path)
@@ -169,5 +175,4 @@ fn is_mount_point(mountinfo: &[u8], path: &Path) -> bool {
         .any(|line| line.split(|byte| *byte == b' ').nth(4) == Some(escaped.as_slice()))
 }
 #[cfg(test)]
-#[path = "tests/target_tests.rs"]
 mod tests;

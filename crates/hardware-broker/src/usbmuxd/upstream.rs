@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use super::UsbmuxdObservation;
 use anyhow::{Result, ensure};
 use firemage_hardware_usbmuxd::{Frame, MAX_REPLY, Stream, UsbmuxdRequest, plist::Value};

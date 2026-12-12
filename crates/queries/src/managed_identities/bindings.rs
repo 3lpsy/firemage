@@ -54,30 +54,30 @@ pub async fn replace_identity_bindings_with_events(
         events.len() <= 64,
         "too many credential binding audit events"
     );
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         input.bindings.len() <= 32,
         "a VM can have at most 32 credential bindings"
     );
     let revision = i64::try_from(input.revision)?;
-    anyhow::ensure!(revision < i64::MAX, "invalid bindings revision");
+    firemage_errors::ensure_valid!(revision < i64::MAX, "invalid bindings revision");
     let tx = db.begin().await?;
     ensure_vm_owner(&tx, owner, vm).await?;
     let mut aliases = std::collections::BTreeSet::new();
     for binding in &input.bindings {
         binding.validate()?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             aliases.insert(binding.alias.as_str()),
             "duplicate credential routing alias"
         );
         let identity = super::managed_identity(&tx, owner, &binding.identity_id).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             identity.purpose == binding.purpose.as_str(),
             "credential purpose does not match its binding"
         );
         if let Some(ssh) = &binding.ssh {
             let trust = super::server_trust(&tx, owner, &ssh.trust_id).await?;
             let trust: firemage_wire::ServerTrust = serde_json::from_str(&trust.spec)?;
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 matches!(
                     trust.configuration,
                     firemage_wire::TrustConfiguration::Ssh { .. }
@@ -168,7 +168,7 @@ pub async fn delete_vm_identity_bindings(
 async fn ensure_vm_owner(db: &impl ConnectionTrait, owner: &str, vm: &str) -> anyhow::Result<()> {
     firemage_wire::ensure_asset_id(owner)?;
     firemage_wire::ensure_asset_id(vm)?;
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         vms::Entity::find_by_id(vm)
             .filter(vms::Column::OwnerId.eq(owner))
             .one(db)

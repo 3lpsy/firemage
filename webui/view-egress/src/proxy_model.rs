@@ -121,5 +121,4 @@ impl ProxyDraft {
 }
 
 #[cfg(test)]
-#[path = "tests/proxy_model_tests.rs"]
 mod tests;

@@ -16,7 +16,7 @@ impl Runtime {
                 .routes
                 .iter()
                 .find(|route| route.name == input.route)
-                .ok_or_else(|| anyhow::anyhow!("service route not found"))?;
+                .ok_or_else(|| firemage_errors::invalid!("service route not found"))?;
             attachments.push(ServiceAttachment {
                 service_map_id: row.id,
                 route_id: route.id.clone(),
@@ -41,11 +41,11 @@ impl Runtime {
                 .routes
                 .iter()
                 .find(|route| route.id == attachment.route_id)
-                .ok_or_else(|| anyhow::anyhow!("service route not found"))?;
+                .ok_or_else(|| firemage_errors::invalid!("service route not found"))?;
             let network = spec
                 .network
                 .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("service requires a managed network"))?;
+                .ok_or_else(|| firemage_errors::invalid!("service requires a managed network"))?;
             network.ensure_service_family(route.guest_family)?;
         }
         Ok(())
@@ -59,11 +59,11 @@ impl Runtime {
         self.config
             .service_map_policy()
             .ensure_allowed(owner, definition)
-            .map_err(anyhow::Error::msg)?;
+            .map_err(|error| firemage_errors::invalid!("{error}"))?;
         for name in definition.secret_names() {
             firemage_queries::secret(&self.db, owner, name)
                 .await
-                .map_err(|_| anyhow::anyhow!("service secret is unavailable"))?;
+                .map_err(|_| firemage_errors::invalid!("service secret is unavailable"))?;
         }
         Ok(())
     }

@@ -26,7 +26,7 @@ impl<T: Read + Write + Send> RemoteEndpoint<T> {
         for (index, entry) in entries.iter().enumerate() {
             self.observe_transfer("apply", &entry.path, &entry.desired)?;
             let EntryKind::File { size, .. } = entry.desired.kind else {
-                unreachable!()
+                return Err(io::Error::other("mount batch contains a non-file entry"));
             };
             let result = input.with_reader(index, &mut |reader| {
                 let mut writer = ChunkWriter {
@@ -96,5 +96,4 @@ impl<T: Read + Write + Send> RemoteEndpoint<T> {
 }
 
 #[cfg(test)]
-#[path = "tests/client_batch_tests.rs"]
 mod tests;

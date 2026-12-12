@@ -1,18 +1,53 @@
 //! Desktop browser entry point and authenticated application shell.
 mod profile;
+mod route;
 mod session;
 mod sidebar;
 use dioxus::prelude::*;
+use dioxus::router::{NavigationTarget, RouterConfig};
 use firemage_webui_component_controls::{Icon, Notice};
-use firemage_webui_provider_auth::use_auth_provider;
+use firemage_webui_provider_api::ApiProvider;
+use firemage_webui_provider_auth::{use_auth, use_auth_provider};
 use firemage_webui_routes::{Page, VmPath, parse_vm_path, use_page, use_vm_id};
+
 fn main() {
+    firemage_webui_logging::init();
     #[cfg(target_arch = "wasm32")]
     dioxus::launch(App);
 }
+
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 #[component]
 fn App() -> Element {
-    let auth = use_auth_provider();
+    firemage_webui_logging::ensure_panic_hook();
+    rsx! {
+        ApiProvider {
+            AppRouter {}
+        }
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[component]
+fn AppRouter() -> Element {
+    let _auth = use_auth_provider();
+    rsx! {
+        Router::<route::Route> {
+            config: || {
+                RouterConfig::<route::Route>::default().on_update(|state| {
+                    let target = state.current().to_string();
+                    firemage_webui_routes::blocked_restore_path(&target)
+                        .and_then(|restore| restore.parse().ok())
+                        .map(NavigationTarget::Internal)
+                })
+            },
+        }
+    }
+}
+
+#[component]
+pub(crate) fn Shell() -> Element {
+    let auth = use_auth();
     let mut page = use_page();
     let vm_path = use_vm_id();
     let mut error = use_signal(String::new);
@@ -44,7 +79,7 @@ fn App() -> Element {
             }
         };
     }
-    if !auth.is_logged_in() {
+    if !auth.is_logged_in() && !auth.is_suspended() {
         return rsx! {
             firemage_webui_page_login::Login {}
         };
@@ -54,7 +89,10 @@ fn App() -> Element {
     if let (Page::Vms, VmPath::Shell { id, session }) = (page(), parse_vm_path(&vm_path())) {
         return rsx! {
             session::SessionBoundary { revision: session_revision,
-                firemage_webui_view_web_shell::FullScreenShell { key: "{id}-{session:?}", id, session }
+                firemage_webui_component_web_shell::FullScreenShell { key: "{id}-{session:?}", id, session }
+            }
+            if auth.is_suspended() {
+                firemage_webui_page_login::SignInAgain {}
             }
         };
     }
@@ -76,33 +114,33 @@ fn App() -> Element {
                         Notice { message: error() }
                         match if page().is_visible_to(auth.is_admin()) { page() } else { Page::Vms } {
                             Page::Vms => rsx! {
-                                firemage_webui_page_vms::Vms {}
+                                firemage_webui_view_vms::Vms {}
                             },
-                            Page::Snapshots => rsx! { firemage_webui_page_snapshots::Snapshots {} },
+                            Page::Snapshots => rsx! { firemage_webui_view_snapshots::Snapshots {} },
                             Page::Networks => rsx! {
-                                firemage_webui_page_networks::Networks {}
+                                firemage_webui_view_networks::Networks {}
                             },
                             Page::Egress => rsx! { firemage_webui_view_egress::EgressCatalog {} },
-                            Page::Hardware => rsx! { firemage_webui_page_hardware::Hardware {} },
-                            Page::Kernels => rsx! { firemage_webui_page_kernels::Kernels {} },
-                            Page::Assets => rsx! { firemage_webui_page_assets::Assets {} },
-                            Page::Mounts => rsx! { firemage_webui_page_mounts::Mounts {} },
-                            Page::Services => rsx! { firemage_webui_page_services::Services {} },
+                            Page::Hardware => rsx! { firemage_webui_view_hardware::Hardware {} },
+                            Page::Kernels => rsx! { firemage_webui_view_kernels::Kernels {} },
+                            Page::Assets => rsx! { firemage_webui_view_assets::Assets {} },
+                            Page::Mounts => rsx! { firemage_webui_view_mounts::Mounts {} },
+                            Page::Services => rsx! { firemage_webui_view_services::Services {} },
                             Page::Activity => rsx! {
-                                firemage_webui_page_activity::Activity {}
+                                firemage_webui_view_activity::Activity {}
                             },
                             Page::Tokens => rsx! {
-                                firemage_webui_page_tokens::Tokens {}
+                                firemage_webui_view_tokens::Tokens {}
                             },
-                            Page::Credentials => rsx! { firemage_webui_page_credentials::Credentials {} },
+                            Page::Credentials => rsx! { firemage_webui_view_credentials::Credentials {} },
                             Page::Users => rsx! {
-                                firemage_webui_page_users::Users {}
+                                firemage_webui_view_users::Users {}
                             },
                             Page::Config => rsx! {
-                                firemage_webui_page_config::Config {}
+                                firemage_webui_view_config::Config {}
                             },
                             Page::Host => rsx! {
-                                firemage_webui_page_host::Host {}
+                                firemage_webui_view_host::Host {}
                             },
                         }
                     }
@@ -112,6 +150,9 @@ fn App() -> Element {
                     }
                 }
             }
+        }
+        if auth.is_suspended() {
+            firemage_webui_page_login::SignInAgain {}
         }
     }
 }

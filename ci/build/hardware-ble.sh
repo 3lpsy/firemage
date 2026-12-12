@@ -18,6 +18,6 @@ CARGO_TARGET_DIR="$build_dir" FIREMAGE_BUILDING_GUEST=1 \
     -p firemage-tests-hardware --bin firemage-test-ble --bin firemage-test-bluez --bin firemage-test-usbip >&2
 for binary in firemage-test-ble firemage-test-bluez firemage-test-usbip; do
     candidate="$build_dir/$target/release/$binary"
-    python3 ci/build/validate-guest.py "$candidate"
+    bash ci/build/validate-guest.sh "$candidate"
     install -m 0755 "$candidate" "$output/$binary"
 done

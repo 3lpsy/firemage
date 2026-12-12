@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use anyhow::{Context, Result, ensure};
 use firemage_cgroup as control;
 use serde::{Deserialize, Serialize};

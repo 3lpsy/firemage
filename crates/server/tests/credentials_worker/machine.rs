@@ -20,9 +20,7 @@ impl Fixture {
             "alias":"fixture-root","configuration":{"kind":"tls","roots_mode":"provided_only"},
             "public_material_base64":STANDARD.encode(ca.certificate.to_pem()?)
         })).await?;
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-        let proxy_port = listener.local_addr()?.port();
-        drop(listener);
+        let proxy_port = firemage_test_support::reserve_port();
         let policy: EgressPolicy = serde_json::from_value(
             json!({"http":{"port":proxy_port,"rules":[{
                 "scheme":"https","host":"127.0.0.1","port":origin,"methods":["GET"],"path_prefix":"/",

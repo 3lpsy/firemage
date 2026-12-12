@@ -1,4 +1,5 @@
 use dioxus::prelude::*;
+use firemage_webui_component_code::{CodeEditor, Syntax};
 use firemage_webui_component_controls::*;
 use firemage_webui_provider_api::{pretty, request};
 use firemage_webui_provider_auth::use_auth;
@@ -71,10 +72,11 @@ pub fn Advanced(id: String, onchanged: EventHandler<()>) -> Element {
                     required: true,
                 }
                 if method() != "GET" {
-                    Editor {
+                    CodeEditor {
                         label: "Request JSON",
                         id: "raw-body",
                         value: body,
+                        syntax: Syntax::Json,
                         rows: 5,
                     }
                 }

@@ -52,7 +52,7 @@ fn identity(record: &Boot, row: &vms::Model) -> anyhow::Result<Option<MountRunId
     };
     if record.pid != Some(pid)
         || record.process_start.as_deref() != Some(process_start)
-        || !crate::process::is_alive(pid, process_start)
+        || !firemage_runtime_process::is_alive(pid, process_start)
     {
         return Ok(None);
     }
@@ -103,6 +103,7 @@ impl Runtime {
             "guest boot process changed"
         );
         if record.mount_run.is_none() {
+            tracing::info!(vm = %row.id, log_source = "agent", bindings = status.mounts.len(), "guest mount run started");
             record.version = 2;
             record.mount_run = Some(MountRun {
                 run_token: uuid::Uuid::new_v4().to_string(),
@@ -132,6 +133,7 @@ impl Runtime {
             .mount_run
             .as_mut()
             .context("guest has no compatible mount run")?;
+        tracing::debug!(vm = %row.id, log_source = "agent", from = ?run.phase, to = ?phase, "guest mount run phase");
         run.phase = phase;
         run.freeze_owner = owner;
         self.write_guest_boot(&row.id, &record)

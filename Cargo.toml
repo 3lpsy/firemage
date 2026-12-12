@@ -1,14 +1,186 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "webui/*"]
+members = ["crates/*", "webui/*", "bench"]
 default-members = ["crates/*"]
 
 [workspace.package]
-version = "0.33.4"
+version = "0.46.0"
 edition = "2024"
 license = "MIT"
 
+# Unsafe code is allowed only in the modules that call the kernel or libc, each with its own allow.
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
 [workspace.dependencies]
+firemage-server-guest-files = { path = "crates/server-guest-files" }
+firemage-server-logs = { path = "crates/server-logs" }
+firemage-server-vm-logs = { path = "crates/server-vm-logs" }
+firemage-vm-log = { path = "crates/vm-log" }
+firemage-vm-log-layer = { path = "crates/vm-log-layer" }
+firemage-wire-vm-log = { path = "crates/wire-vm-log" }
+firemage-server-network-monitor = { path = "crates/server-network-monitor" }
+firemage-server-runs = { path = "crates/server-runs" }
+firemage-server-image-cache = { path = "crates/server-image-cache" }
+firemage-server-volumes = { path = "crates/server-volumes" }
+firemage-server-hardware = { path = "crates/server-hardware" }
+firemage-server-services = { path = "crates/server-services" }
+firemage-server-secrets = { path = "crates/server-secrets" }
+firemage-apiclient = { path = "crates/apiclient" }
+firemage-asset-git = { path = "crates/asset-git" }
+firemage-asset-http = { path = "crates/asset-http" }
+firemage-asset-install = { path = "crates/asset-install" }
+firemage-assets = { path = "crates/assets" }
+firemage-auth = { path = "crates/auth" }
+firemage-catalog-files = { path = "crates/catalog-files" }
+firemage-cgroup = { path = "crates/cgroup" }
+firemage-cli-support = { path = "crates/cli-support" }
+firemage-cli-profile = { path = "crates/cli-profile" }
+firemage-cli-manifest = { path = "crates/cli-manifest" }
+firemage-cli-vm = { path = "crates/cli-vm" }
+firemage-cli-config = { path = "crates/cli-config" }
+firemage-client = { path = "crates/client" }
+firemage-config = { path = "crates/config" }
+firemage-credentials = { path = "crates/credentials" }
+firemage-credentials-types = { path = "crates/credentials-types" }
+firemage-doctor = { path = "crates/doctor" }
+firemage-egress-policy = { path = "crates/egress-policy" }
+firemage-egress-proxy = { path = "crates/egress-proxy" }
+firemage-engine = { path = "crates/engine" }
+firemage-firecracker = { path = "crates/firecracker" }
+firemage-package = { path = "crates/package" }
+firemage-guest-bundle = { path = "crates/guest-bundle" }
+firemage-guest-control = { path = "crates/guest-control" }
+firemage-guest-session = { path = "crates/guest-session" }
+firemage-guest-workload = { path = "crates/guest-workload" }
+firemage-guest-control-protocol = { path = "crates/guest-control-protocol" }
+firemage-guest-network = { path = "crates/guest-network" }
+firemage-guest-protocol = { path = "crates/guest-protocol" }
+firemage-hardware-bluetooth = { path = "crates/hardware-bluetooth" }
+firemage-hardware-broker = { path = "crates/hardware-broker" }
+firemage-hardware-types = { path = "crates/hardware-types" }
+firemage-hardware-usbip = { path = "crates/hardware-usbip" }
+firemage-hardware-usbmuxd = { path = "crates/hardware-usbmuxd" }
+firemage-hardware-worker = { path = "crates/hardware-worker" }
+firemage-http-upgrade = { path = "crates/http-upgrade" }
+firemage-identity-import = { path = "crates/identity-import" }
+firemage-identity-ssh = { path = "crates/identity-ssh" }
+firemage-identity-test-support = { path = "crates/identity-test-support" }
+firemage-identity-tls = { path = "crates/identity-tls" }
+firemage-identity-trust = { path = "crates/identity-trust" }
+firemage-identity-worker = { path = "crates/identity-worker" }
+firemage-kernels = { path = "crates/kernels" }
+firemage-logging = { path = "crates/logging" }
+firemage-managed-identity-types = { path = "crates/managed-identity-types" }
+firemage-manifest = { path = "crates/manifest" }
+firemage-manifest-apply = { path = "crates/manifest-apply" }
+firemage-manifest-bundle = { path = "crates/manifest-bundle" }
+firemage-migrations = { path = "crates/migrations" }
+firemage-mount-fs = { path = "crates/mount-fs" }
+firemage-mount-protocol = { path = "crates/mount-protocol" }
+firemage-mount-storage = { path = "crates/mount-storage" }
+firemage-mount-sync = { path = "crates/mount-sync" }
+firemage-mount-types = { path = "crates/mount-types" }
+firemage-mount-worker = { path = "crates/mount-worker" }
+firemage-netmon = { path = "crates/netmon" }
+firemage-network = { path = "crates/network" }
+firemage-wire-assets = { path = "crates/wire-assets" }
+firemage-wire-network = { path = "crates/wire-network" }
+firemage-network-types = { path = "crates/network-types" }
+firemage-oci = { path = "crates/oci" }
+firemage-openssh-import = { path = "crates/openssh-import" }
+firemage-orm = { path = "crates/orm" }
+firemage-outbound = { path = "crates/outbound" }
+firemage-outbound-types = { path = "crates/outbound-types" }
+firemage-queries = { path = "crates/queries" }
+firemage-redact = { path = "crates/redact" }
+firemage-errors = { path = "crates/errors" }
+firemage-request-signing = { path = "crates/request-signing", default-features = false }
+firemage-runtime = { path = "crates/runtime" }
+firemage-runtime-catalog = { path = "crates/runtime-catalog" }
+firemage-runtime-credentials = { path = "crates/runtime-credentials" }
+firemage-runtime-file-assets = { path = "crates/runtime-file-assets" }
+firemage-runtime-hardware = { path = "crates/runtime-hardware" }
+firemage-runtime-host = { path = "crates/runtime-host" }
+firemage-runtime-host-checks = { path = "crates/runtime-host-checks" }
+firemage-runtime-netmon = { path = "crates/runtime-netmon" }
+firemage-runtime-process = { path = "crates/runtime-process" }
+firemage-runtime-svcmap = { path = "crates/runtime-svcmap" }
+firemage-runtime-test-support = { path = "crates/runtime-test-support" }
+firemage-secrets = { path = "crates/secrets" }
+firemage-server = { path = "crates/server" }
+firemage-server-extractors = { path = "crates/server-extractors" }
+firemage-server-file-assets = { path = "crates/server-file-assets" }
+firemage-server-kernels = { path = "crates/server-kernels" }
+firemage-server-snapshots = { path = "crates/server-snapshots" }
+firemage-snapshots = { path = "crates/snapshots" }
+firemage-socks-protocol = { path = "crates/socks-protocol" }
+firemage-ssh-probe = { path = "crates/ssh-probe" }
+firemage-svcmap = { path = "crates/svcmap" }
+firemage-svcmap-proxy = { path = "crates/svcmap-proxy" }
+firemage-svcmap-worker = { path = "crates/svcmap-worker" }
+firemage-telemetry = { path = "crates/telemetry" }
+firemage-test-host = { path = "crates/test-host" }
+firemage-test-support = { path = "crates/test-support" }
+firemage-trace-context = { path = "crates/trace-context" }
+firemage-ui-fixtures = { path = "crates/ui-fixtures" }
+firemage-unix-tunnel = { path = "crates/unix-tunnel" }
+firemage-update = { path = "crates/update" }
+firemage-usbfs-adapter = { path = "crates/usbfs-adapter" }
+firemage-usbip-protocol = { path = "crates/usbip-protocol" }
+firemage-webui-component-code = { path = "webui/component-code" }
+firemage-webui-component-controls = { path = "webui/component-controls" }
+firemage-webui-component-layout = { path = "webui/component-layout" }
+firemage-webui-component-log-view = { path = "webui/component-log-view" }
+firemage-webui-component-value-source = { path = "webui/component-value-source" }
+firemage-webui-logging = { path = "webui/logging" }
+firemage-webui-view-activity = { path = "webui/view-activity" }
+firemage-webui-view-assets = { path = "webui/view-assets" }
+firemage-webui-view-config = { path = "webui/view-config" }
+firemage-webui-view-credentials = { path = "webui/view-credentials" }
+firemage-webui-view-hardware = { path = "webui/view-hardware" }
+firemage-webui-view-host = { path = "webui/view-host" }
+firemage-webui-view-kernels = { path = "webui/view-kernels" }
+firemage-webui-page-login = { path = "webui/page-login" }
+firemage-webui-view-mounts = { path = "webui/view-mounts" }
+firemage-webui-view-networks = { path = "webui/view-networks" }
+firemage-webui-view-secrets = { path = "webui/view-secrets" }
+firemage-webui-view-services = { path = "webui/view-services" }
+firemage-webui-view-snapshots = { path = "webui/view-snapshots" }
+firemage-webui-view-tokens = { path = "webui/view-tokens" }
+firemage-webui-view-users = { path = "webui/view-users" }
+firemage-webui-view-vms = { path = "webui/view-vms" }
+firemage-webui-provider-api = { path = "webui/provider-api" }
+firemage-webui-provider-auth = { path = "webui/provider-auth" }
+firemage-webui-provider-rum = { path = "webui/provider-rum" }
+firemage-webui-routes = { path = "webui/routes" }
+firemage-webui-component-asset-attachments = { path = "webui/component-asset-attachments" }
+firemage-webui-component-boot = { path = "webui/component-boot" }
+firemage-webui-view-egress = { path = "webui/view-egress" }
+firemage-webui-component-environment = { path = "webui/component-environment" }
+firemage-webui-vm-guest-files = { path = "webui/vm-guest-files" }
+firemage-webui-component-hardware = { path = "webui/component-hardware" }
+firemage-webui-component-mounts = { path = "webui/component-mounts" }
+firemage-webui-vm-run-start = { path = "webui/vm-run-start" }
+firemage-webui-component-security = { path = "webui/component-security" }
+firemage-webui-vm-serial = { path = "webui/vm-serial" }
+firemage-webui-vm-logs = { path = "webui/vm-logs" }
+firemage-webui-component-services = { path = "webui/component-services" }
+firemage-webui-view-vm-detail = { path = "webui/view-vm-detail" }
+firemage-webui-view-vm-editor = { path = "webui/view-vm-editor" }
+firemage-webui-vm-network = { path = "webui/vm-network" }
+firemage-webui-vm-runs = { path = "webui/vm-runs" }
+firemage-webui-component-vm-transfer = { path = "webui/component-vm-transfer" }
+firemage-webui-component-volumes = { path = "webui/component-volumes" }
+firemage-webui-component-web-shell = { path = "webui/component-web-shell" }
+firemage-wire = { path = "crates/wire" }
+firemage-worker-sandbox = { path = "crates/worker-sandbox" }
+
 libc = "0.2"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
@@ -20,9 +192,9 @@ axum-server = { version = "0.8", default-features = false, features = ["tls-rust
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 clap = { version = "4", features = ["derive", "env"] }
-sea-orm = { version = "1.1", features = ["sqlx-sqlite", "runtime-tokio-rustls", "macros"] }
-sea-orm-migration = { version = "1.1", default-features = false, features = ["sqlx-sqlite", "runtime-tokio-rustls"] }
-uuid = { version = "1", features = ["v4", "serde"] }
+sea-orm = { version = "2", features = ["macros", "runtime-tokio-rustls", "sqlx-sqlite"] }
+sea-orm-migration = { version = "2", default-features = false, features = ["runtime-tokio-rustls", "sqlx-sqlite"] }
+uuid = { version = "1", features = ["serde", "v4"] }
 sha2 = "0.10"
 argon2 = "0.5"
 rand = "0.8"
@@ -33,23 +205,134 @@ rpassword = "7"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 tempfile = "3"
-tower = { version = "0.5", features = ["util"] }
+tower = { version = "0.5.3", features = ["util"] }
 
-dioxus = { version = "0.7", features = ["web", "router", "document"] }
+dioxus = { version = "0.7", features = ["document", "router", "web"] }
 wasm-bindgen = "=0.2.125"
 gloo-net = "0.6"
 gloo-timers = { version = "0.3", features = ["futures"] }
-web-sys = { version = "0.3", features = ["Window", "Location", "RequestCredentials"] }
+web-sys = { version = "0.3", features = ["Window"] }
+
+async-trait = "0.1"
+aws-credential-types = "1"
+aws-sigv4 = { version = "1", default-features = false, features = ["http1", "sign-http"] }
+base64 = "0.22"
+bluez-async = "=0.8.2"
+btleplug = "=0.11.8"
+bytes = "1"
+chacha20poly1305 = "0.10"
+chrono = { version = "0.4", default-features = false }
+dbus = { version = "0.9", features = ["vendored"] }
+etherparse = "0.21"
+flate2 = "1"
+futures-util = "0.3"
+git2 = { version = "0.20", default-features = false, features = ["vendored-libgit2"] }
+hmac = "0.12"
+http = "1"
+http-auth = { version = "0.1", default-features = false }
+http-body = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+js-sys = "0.3"
+jsonwebtoken = "9"
+libtest-mimic = "0.8"
+ml-kem = { version = "0.3", features = ["zeroize"] }
+netlink-packet-core = "0.9"
+netlink-packet-netfilter = "0.4"
+nix = "0.29"
+oci-spec = { version = "0.10", default-features = false, features = ["distribution", "image"] }
+openssl = "0.10.81"
+opentelemetry = { version = "=0.33.1", default-features = false, features = ["trace"] }
+opentelemetry-proto = { version = "=0.33.1", default-features = false, features = ["gen-tonic-messages", "trace"] }
+opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["trace"] }
+p256 = { version = "0.13", default-features = false, features = ["arithmetic"] }
+p384 = { version = "0.13", default-features = false, features = ["arithmetic"] }
+p521 = { version = "0.13.3", default-features = false, features = ["arithmetic"] }
+prost = "0.14"
+quick-xml = "0.37"
+rand10 = { version = "0.10", package = "rand" }
+rcgen = "0.13"
+rcgen14 = { version = "0.14", package = "rcgen" }
+regex = "1"
+ring = "0.17"
+rsa = "0.9"
+russh = { version = "=0.63.3", default-features = false, features = ["ring", "rsa"] }
+rustix = { version = "1.1", features = ["fs", "process"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8.4"
+semver = "1"
+sha1 = "0.10"
+sha3 = "0.11"
+signature = "2"
+socket2 = "0.6"
+ssh-encoding = { version = "0.2", features = ["alloc"] }
+ssh-key = { version = "0.6.7", features = ["crypto"] }
+tar = "0.4.46"
+thiserror = "2"
+thirtyfour = "0.36"
+tokio-stream = "0.1"
+tokio-tungstenite = "0.29"
+tokio-util = "0.7"
+toml_edit = { version = "0.22", features = ["serde"] }
+tracing-wasm = "0.2"
+wasm-bindgen-futures = "0.4"
+webpki-roots = "1"
+x509-parser = "0.18"
+x509-parser16 = { version = "0.16", package = "x509-parser" }
+zbus = { version = "5.19", default-features = false, features = ["tokio"] }
+zeroize = "1"
+zstd = "0.13"
 
 [profile.release]
 lto = "thin"
 strip = "symbols"
 
+[profile.release-no-lto]
+inherits = "release"
+lto = "off"
+
 [profile.wasm-release]
 inherits = "release"
 opt-level = "s"
 lto = true
+codegen-units = 1
+panic = "abort"
 strip = true
+
+# Fast incremental wasm build for local previews and screenshot captures.
+[profile.wasm-preview]
+inherits = "dev"
+opt-level = 1
+debug = false
+debug-assertions = false
+incremental = true
+
+# Tests hash passwords, generate keys and run SSH handshakes; unoptimized, one Argon2 hash takes 16
+# times as long. Only these hot libraries: a blanket override recompiles every proc macro optimized.
+[profile.dev.package]
+argon2 = { opt-level = 3 }
+blake2 = { opt-level = 3 }
+bcrypt-pbkdf = { opt-level = 3 }
+blowfish = { opt-level = 3 }
+sha1 = { opt-level = 3 }
+sha2 = { opt-level = 3 }
+hmac = { opt-level = 3 }
+aes = { opt-level = 3 }
+ctr = { opt-level = 3 }
+ghash = { opt-level = 3 }
+chacha20 = { opt-level = 3 }
+poly1305 = { opt-level = 3 }
+curve25519-dalek = { opt-level = 3 }
+ed25519-dalek = { opt-level = 3 }
+rsa = { opt-level = 3 }
+num-bigint-dig = { opt-level = 3 }
+crypto-bigint = { opt-level = 3 }
+ml-kem = { opt-level = 3 }
+p256 = { opt-level = 3 }
+p384 = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
+serde_json = { opt-level = 3 }
 
 # Mount journals hold 100k-entry manifests; unoptimized serde makes their tests crawl.
 [profile.dev.package.firemage-mount-sync]

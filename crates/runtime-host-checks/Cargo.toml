@@ -1,0 +1,13 @@
+[package]
+name = "firemage-runtime-host-checks"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+uuid = { workspace = true }
+
+[lints]
+workspace = true

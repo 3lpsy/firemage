@@ -1,5 +1,32 @@
-use super::{LoginBudget, USER_KEYS, USER_LIMIT};
-use std::time::{Duration, Instant};
+use super::{GLOBAL_LIMIT, LoginBudget, PEER_LIMIT, USER_KEYS, USER_LIMIT};
+use std::{
+    net::IpAddr,
+    time::{Duration, Instant},
+};
+
+// A flooding peer is refused at its own window and never spends the shared backstop, which
+// still caps everyone once spent.
+#[test]
+fn one_peer_cannot_spend_the_global_window() {
+    let mut budget = LoginBudget::new();
+    let now = Instant::now();
+    let flood = Some(IpAddr::from([100, 64, 0, 9]));
+    for _ in 0..PEER_LIMIT {
+        assert!(budget.charge_global_at(flood, now).is_ok());
+    }
+    for _ in 0..GLOBAL_LIMIT {
+        assert!(budget.charge_global_at(flood, now).is_err());
+    }
+    let other = Some(IpAddr::from([100, 64, 0, 10]));
+    assert!(budget.charge_global_at(other, now).is_ok());
+    for _ in 0..GLOBAL_LIMIT - PEER_LIMIT - 1 {
+        assert!(budget.charge_global_at(None, now).is_ok());
+    }
+    assert!(budget.charge_global_at(None, now).is_err());
+    assert!(budget.charge_global_at(other, now).is_err());
+    let later = now + Duration::from_secs(60);
+    assert!(budget.charge_global_at(flood, later).is_ok());
+}
 
 #[test]
 fn username_window_resets_after_a_minute() {

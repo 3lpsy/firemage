@@ -131,7 +131,7 @@ fn parse_configuration(
                 let endpoint = current
                     .as_ref()
                     .and_then(|interface| interface.endpoints.last())
-                    .expect("validated companion");
+                    .ok_or_else(|| anyhow::anyhow!("USB companion lacks endpoint"))?;
                 ensure!(
                     endpoint.transfer_type == super::TransferType::Isochronous,
                     "non-ISO SuperSpeedPlus companion"

@@ -215,7 +215,6 @@ fn is_superseded(retiring: &Command, pending: &Command, source_epoch: u64) -> bo
     }
 }
 #[cfg(test)]
-#[path = "tests/admission_tests.rs"]
 mod tests;
 
 pub(crate) fn stop(queue: &Mutex<Queue>, actor: &ActorControl) {

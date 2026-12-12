@@ -63,7 +63,7 @@ impl Runtime {
     ) -> anyhow::Result<Snapshot> {
         let _guard = self.lock("snapshot-library").await;
         firemage_wire::ensure_alias("snapshot alias", alias)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !firemage_queries::snapshots(&self.db, owner)
                 .await?
                 .iter()
@@ -97,9 +97,9 @@ impl Runtime {
             trusted,
             manifest: serde_json::to_string(&manifest)?,
         };
-        let publication = crate::catalog_publication::Publication::begin(
+        let publication = firemage_runtime_catalog::Publication::begin(
             self,
-            crate::catalog_publication::Catalog::Snapshots,
+            firemage_runtime_catalog::Catalog::Snapshots,
             vec![format!("{id}.fmsnap")],
         )?;
         // Move while the caller still owns its staging directory, before any cancellable await.
@@ -134,6 +134,7 @@ impl Runtime {
         for snapshot in firemage_queries::snapshots(&self.db, owner).await? {
             if snapshot.source_vm_id.as_deref() == Some(vm) {
                 self.delete_snapshot_locked(owner, &snapshot.id).await?;
+                tracing::info!(vm, snapshot = %snapshot.id, alias = %snapshot.alias, "snapshot of deleted vm removed");
             }
         }
         Ok(())
@@ -163,7 +164,7 @@ impl Runtime {
         destination: &Path,
     ) -> anyhow::Result<SnapshotManifest> {
         let row = firemage_queries::snapshot(&self.db, owner, id).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             row.trusted,
             "this uploaded snapshot must be trusted by an administrator before restore"
         );

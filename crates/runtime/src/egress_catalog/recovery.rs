@@ -11,9 +11,9 @@ impl Runtime {
     pub async fn recover_egress(&self) -> anyhow::Result<()> {
         self.recover_network_identities().await?;
         for row in firemage_queries::vms(&self.db, None).await? {
+            // One VM's failure stays with that VM: a failed network proof has fenced it already.
             if let Err(error) = self.recover_vm_egress(&row.owner_id, &row.id).await {
                 tracing::error!(vm = %row.id, error = %format_args!("{error:#}"), "egress recovery failed");
-                return Err(error);
             }
         }
         Ok(())
@@ -22,6 +22,26 @@ impl Runtime {
     pub(crate) async fn recover_vm_egress(&self, owner: &str, id: &str) -> anyhow::Result<()> {
         let _vm = self.lock(id).await;
         let row = firemage_queries::vm(&self.db, owner, id).await?;
+        self.recover_locked_vm_egress(row).await
+    }
+
+    /// Admits or repairs the network of the current `row`, whose VM lock the caller holds.
+    pub(crate) async fn recover_locked_vm_egress(
+        &self,
+        row: firemage_orm::vms::Model,
+    ) -> anyhow::Result<()> {
+        use tracing::Instrument;
+        // Boxed rather than `#[instrument]`, which copies this large body through two frames.
+        let span = firemage_vm_log_layer::vm_span!(row.id, Egress);
+        Box::pin(self.recover_locked_vm_egress_inner(row))
+            .instrument(span)
+            .await
+    }
+
+    async fn recover_locked_vm_egress_inner(
+        &self,
+        row: firemage_orm::vms::Model,
+    ) -> anyhow::Result<()> {
         // Lifecycle intent takes precedence over admitting or observing a pending network repair.
         if matches!(row.state.as_str(), "starting" | "stopping")
             || self.is_start_pending(&row).await?
@@ -30,7 +50,7 @@ impl Runtime {
             return Ok(());
         }
         if matches!(row.state.as_str(), "defined" | "stopped" | "failed") {
-            let _ = std::fs::remove_file(self.egress_pending(id));
+            let _ = std::fs::remove_file(self.egress_pending(&row.id));
             return Ok(());
         }
         let pending = self.is_egress_recovery_pending(&row);
@@ -83,19 +103,20 @@ impl Runtime {
         row: &firemage_orm::vms::Model,
         pending: bool,
     ) -> anyhow::Result<()> {
-        if pending {
-            self.ensure_pending_network_repair(row).await?;
-        } else {
-            self.ensure_recovered_network_identity(row).await?;
-        }
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
+        // Nothing is published then, and the caller has just proved the NIC under this lock.
         if !pending
             && ((spec.egress.is_none() && spec.egress_policies.is_empty())
                 || self.is_egress_active(&row.id).await)
         {
             return Ok(());
         }
-        anyhow::ensure!(
+        if pending {
+            self.ensure_pending_network_repair(row).await?;
+        } else {
+            self.ensure_recovered_network_identity(row).await?;
+        }
+        firemage_errors::ensure_state!(
             matches!(row.state.as_str(), "running" | "paused" | "ready"),
             "cannot recover egress for an unverified VM process"
         );
@@ -121,7 +142,7 @@ impl Runtime {
                 network: network.clone(),
                 attachment: attachment.clone(),
                 ports: policy.as_ref().map(EgressPolicy::ports).unwrap_or_default(),
-                monitor: self.monitor_rules_for_replace(&row.id).await,
+                monitor: self.netmon().monitor_rules_for_replace(&row.id).await,
             }])
             .await?;
             firemage_network::resume(&self.network_routing()?, &row.id, &network, attachment)
@@ -136,7 +157,14 @@ impl Runtime {
                     .await?;
             }
             let current = firemage_queries::vm(&self.db, &row.owner_id, &row.id).await?;
+            // The quarantine stopped the capture, so the reopened network resumes it.
+            if self.netmon().capture(&row.id).is_none()
+                && let Err(error) = self.netmon().recover_capture(&current).await
+            {
+                tracing::warn!(vm = %row.id, "network capture recovery failed: {error}");
+            }
             self.services_vm_started(&current).await?;
+            tracing::info!("network repaired; egress restored");
         }
         Ok(())
     }
@@ -152,7 +180,9 @@ impl Runtime {
         if policy.is_none() && self.egress.get().is_none() {
             return Ok(());
         }
-        self.ensure_hardware_ports(&row.id, policy.as_ref()).await?;
+        self.hardware()
+            .ensure_hardware_ports(&row.id, policy.as_ref())
+            .await?;
         anyhow::ensure!(
             policy.is_none() || matches!(network.policy, NetworkPolicy::FiremageOnly),
             "egress requires a Firemage-only network"
@@ -179,9 +209,4 @@ pub(super) fn is_egress_error(message: &str) -> bool {
 }
 
 #[cfg(test)]
-#[path = "tests/recovery_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "tests/intent_tests.rs"]
-mod intent_tests;

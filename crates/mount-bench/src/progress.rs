@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use firemage_mount_sync::OperationContext;
 use serde::Serialize;
 use serde_json::json;
@@ -212,5 +213,4 @@ fn observe(
 }
 
 #[cfg(test)]
-#[path = "tests/progress_tests.rs"]
 mod tests;

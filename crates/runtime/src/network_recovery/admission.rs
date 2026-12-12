@@ -2,6 +2,29 @@ use crate::Runtime;
 use anyhow::Context;
 use firemage_wire::VmSpec;
 
+/// Requests of the VMM's configuration before an admission counts as unanswered.
+pub(super) const NIC_QUERY_ATTEMPTS: u32 = 2;
+
+/// Repeats a request the verified VMM left unanswered and marks the last such failure
+/// `Unanswered`. A reply, even an HTTP error, goes back at once for the caller to judge.
+pub(super) async fn answered<T, F>(id: &str, mut request: impl FnMut() -> F) -> anyhow::Result<T>
+where
+    F: Future<Output = anyhow::Result<T>>,
+{
+    let mut attempt = 1;
+    loop {
+        let error = match request().await {
+            Err(error) if firemage_firecracker::is_transport_failure(&error) => error,
+            reply => return reply,
+        };
+        tracing::warn!(vm = %id, attempt, error = %format_args!("{error:#}"), "vmm NIC query unanswered");
+        if attempt == NIC_QUERY_ATTEMPTS {
+            return Err(error.context(super::Unanswered));
+        }
+        attempt += 1;
+    }
+}
+
 impl Runtime {
     pub(crate) async fn ensure_recovered_network_identity(
         &self,
@@ -38,6 +61,7 @@ impl Runtime {
         .await
     }
 
+    #[tracing::instrument(name = "vm", skip_all, fields(vm = %row.id, log_source = "network"))]
     async fn ensure_network_recovery_admission(
         &self,
         row: &firemage_orm::vms::Model,
@@ -55,15 +79,14 @@ impl Runtime {
             .pid
             .zip(row.process_start.as_deref())
             .context("managed network process is unverified")?;
-        let actual = crate::process::from_socket(&row.socket).await?;
+        let actual = firemage_runtime_process::from_socket(&row.socket).await?;
         anyhow::ensure!(
-            actual.0 == pid && actual.1 == start && crate::process::is_alive(pid, start),
+            actual.0 == pid && actual.1 == start && firemage_runtime_process::is_alive(pid, start),
             "managed network process identity changed"
         );
         let fc = firemage_firecracker::Firecracker::new(std::path::Path::new(&row.socket))?;
-        let actual = fc
-            .call("GET", "/vm/config", serde_json::Value::Null)
-            .await?;
+        let config = || fc.call("GET", "/vm/config", serde_json::Value::Null);
+        let actual = answered(&row.id, config).await?;
         let interfaces = actual["network-interfaces"]
             .as_array()
             .context("managed VMM NIC configuration is missing")?;
@@ -87,7 +110,10 @@ impl Runtime {
         if self.routing_admission_fixture {
             return Ok(());
         }
-        let network = self.network_spec(&row.owner_id, attachment).await?;
+        let network = self
+            .netmon()
+            .network_spec(&row.owner_id, attachment)
+            .await?;
         let effective = self.network_recovery_spec(row, &spec).await?;
         let ports = self
             .effective_egress(&row.owner_id, &effective)

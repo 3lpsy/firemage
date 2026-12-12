@@ -1,4 +1,6 @@
 use super::*;
+use firemage_egress_policy::UpstreamProxy;
+use firemage_request_signing::SecretResolver;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -6,7 +8,7 @@ use tokio::{
 struct NoSecrets;
 #[async_trait::async_trait]
 impl SecretResolver for NoSecrets {
-    async fn resolve(&self, _: &str) -> anyhow::Result<String> {
+    async fn resolve(&self, _: &str) -> anyhow::Result<firemage_request_signing::Secret<String>> {
         anyhow::bail!("no secret")
     }
 }
@@ -290,3 +292,5 @@ fn public_destinations_exclude_embedded_ipv4_transition_ranges() {
     assert!(is_public_destination("2606:4700::1111".parse().unwrap()));
     assert!(is_public_destination("::ffff:8.8.8.8".parse().unwrap()));
 }
+
+mod routed;

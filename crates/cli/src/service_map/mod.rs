@@ -1,6 +1,5 @@
-mod backend;
 mod command;
-pub(crate) mod events;
+use firemage_cli_support::service_events as events;
 mod file;
 pub use command::*;
 

@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::Runtime;
 use firemage_svcmap_worker::{Broker, ServiceObservation, TlsMaterial, WorkerConfig};
 use firemage_wire::ServiceMapDefinition;
@@ -76,14 +77,16 @@ impl Runtime {
         let listener = if definition.listener.is_udp() {
             None
         } else {
-            Some(super::sockets::bind_tcp(std::net::SocketAddr::new(
-                if definition.listener.bind().address.is_ipv6() {
-                    std::net::Ipv6Addr::LOCALHOST.into()
-                } else {
-                    std::net::Ipv4Addr::LOCALHOST.into()
-                },
-                0,
-            ))?)
+            Some(firemage_runtime_svcmap::bind_tcp(
+                std::net::SocketAddr::new(
+                    if definition.listener.bind().address.is_ipv6() {
+                        std::net::Ipv6Addr::LOCALHOST.into()
+                    } else {
+                        std::net::Ipv4Addr::LOCALHOST.into()
+                    },
+                    0,
+                ),
+            )?)
         };
         let worker = firemage_svcmap_worker::spawn(
             WorkerConfig {
@@ -109,8 +112,13 @@ impl Runtime {
     ) -> anyhow::Result<TlsMaterial> {
         let mut material = TlsMaterial::default();
         for name in definition.secret_names() {
-            let secret = self.secrets().await?.resolve(owner, name).await?;
-            anyhow::ensure!(
+            let secret = self
+                .secrets()
+                .await?
+                .resolve(owner, name)
+                .await?
+                .into_inner();
+            firemage_errors::ensure_valid!(
                 secret.len() <= 256 * 1024,
                 "service TLS secret is too large"
             );

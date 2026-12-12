@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 mod credentials_worker {
     pub mod certificates;
     pub mod fixture;

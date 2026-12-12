@@ -25,9 +25,11 @@ pub(crate) struct Admission {
 }
 impl Drop for Admission {
     fn drop(&mut self) {
-        let mut clients = self.clients.lock().unwrap();
+        let Ok(mut clients) = self.clients.lock() else {
+            return;
+        };
         if let Some(n) = clients.get_mut(&self.client) {
-            *n -= 1;
+            *n = n.saturating_sub(1);
             if *n == 0 {
                 clients.remove(&self.client);
             }
@@ -61,7 +63,7 @@ pub async fn serve(listener: TcpListener, config: Arc<ProxyConfig>) -> io::Resul
                     }
                 };
                 let Ok(permit)=permits.clone().try_acquire_owned()else{continue};
-                {let mut counts=clients.lock().unwrap();let count=counts.entry(peer.ip()).or_insert(0);if *count>=config.definition.limits.max_connections_per_client{continue;}*count+=1;}
+                {let Ok(mut counts) = clients.lock() else { break }; let count=counts.entry(peer.ip()).or_insert(0);if *count>=config.definition.limits.max_connections_per_client{continue;}*count+=1;}
                 let admission=Arc::new(Admission{_permit:permit,client:peer.ip(),clients:clients.clone()});
                 let config=config.clone();tasks.spawn(async move {let bounded=crate::bounded::BoundedStream::wrap(Box::new(socket),config.bandwidth.clone(),config.definition.limits.idle_timeout_secs);let _=connection(bounded,peer,config,admission).await;});
             }

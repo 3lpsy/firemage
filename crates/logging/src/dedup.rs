@@ -46,5 +46,4 @@ impl<K: Eq + Hash + Clone> Dedup<K> {
 }
 
 #[cfg(test)]
-#[path = "tests/dedup_tests.rs"]
 mod tests;

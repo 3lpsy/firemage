@@ -62,7 +62,8 @@ impl Runtime {
                     .await
                     .is_err()
                     && let Err(error) =
-                        crate::process::stop(journal.pid, journal.process_start.clone()).await
+                        firemage_runtime_process::stop(journal.pid, journal.process_start.clone())
+                            .await
                 {
                     result = Err(error);
                 }
@@ -73,10 +74,15 @@ impl Runtime {
                 .mounts
                 .iter()
                 .any(|current| current.is_data_binding_equal(attachment))
-                && let Err(error) = self.detach_live_mount(&row.id, &attachment.mount_id).await
             {
-                result = Err(error);
+                tracing::debug!(vm = %row.id, mount = %attachment.mount_id, "detaching mount removed by live edit");
+                if let Err(error) = self.detach_live_mount(&row.id, &attachment.mount_id).await {
+                    result = Err(error);
+                }
             }
+        }
+        if let Err(error) = &result {
+            tracing::warn!(vm = %row.id, journal = %journal.id, error = %format_args!("{error:#}"), "live edit revocation incomplete");
         }
         result
     }

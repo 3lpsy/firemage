@@ -66,17 +66,18 @@ impl EgressManager {
                     .any(|pair| pair.guest() == existing.guest()))),
             "guest IP already registered"
         );
+        let ports = policy.ports();
         let mut pending = Vec::new();
         for key in identity.pairs().iter().flat_map(|pair| {
-            policy
-                .ports()
-                .into_iter()
-                .map(move |port| SocketAddr::new(pair.gateway(), port))
+            ports
+                .iter()
+                .map(move |port| SocketAddr::new(pair.gateway(), *port))
         }) {
             if !state.listeners.contains_key(&key) {
                 pending.push((key, sockets::bind(key)?));
             }
         }
+        tracing::info!(vm = %id, ports = ?ports, guests = identity.pairs().len(), "egress registered");
         state.registrations.insert(
             id.to_owned(),
             Registration {

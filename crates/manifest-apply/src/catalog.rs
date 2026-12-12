@@ -11,6 +11,7 @@ pub(crate) async fn kernels(
     owner: &str,
     document: &ManifestDocument,
     applied: &mut ManifestApplied,
+    mode: crate::Mode<'_>,
 ) -> Result<(), Failure> {
     let existing = runtime.kernels().await?;
     for original in &document.kernels {
@@ -51,6 +52,17 @@ pub(crate) async fn kernels(
                 if !source_changed && current.alias.as_deref() == Some(kernel.alias.as_str()) =>
             {
                 AppliedAction::Unchanged
+            }
+            Some(_) if mode.is_plan() => AppliedAction::Updated,
+            None if mode.is_plan() => {
+                // A reference to an absent kernel the caller does not upload fails as apply would.
+                if kernel.url.is_none() && !mode.is_pending_kernel(key) {
+                    return Err(at(key)(
+                        anyhow::Error::new(firemage_queries::NotFound("kernel"))
+                            .context(format!("kernel {key:?} not found")),
+                    ));
+                }
+                AppliedAction::Created
             }
             Some(_) if !source_changed => {
                 let alias = KernelAlias {
@@ -104,7 +116,7 @@ pub(crate) async fn resolve_connection(
                 .await?
                 .into_iter()
                 .find(|row| row.id == *proxy || row.alias == *proxy)
-                .ok_or_else(|| anyhow::anyhow!("resource proxy reference not found"))?
+                .ok_or_else(|| firemage_errors::invalid!("resource proxy reference not found"))?
                 .id;
         }
     }
@@ -118,10 +130,11 @@ pub async fn apply_resource_catalog(
     document: &ManifestDocument,
 ) -> Result<ManifestApplied, crate::ApplyError> {
     let mut applied = ManifestApplied::default();
-    if let Err(error) = kernels(runtime, owner, document, &mut applied).await {
+    let mode = crate::Mode::Apply;
+    if let Err(error) = kernels(runtime, owner, document, &mut applied, mode).await {
         return Err(error.into_error("kernels", applied));
     }
-    if let Err(error) = assets(runtime, owner, document, &mut applied).await {
+    if let Err(error) = assets(runtime, owner, document, &mut applied, mode).await {
         return Err(error.into_error("assets", applied));
     }
     Ok(applied)

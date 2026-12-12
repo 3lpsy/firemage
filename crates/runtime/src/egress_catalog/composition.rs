@@ -26,7 +26,7 @@ impl Runtime {
             }
             return Ok(policy);
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             spec.egress.is_none(),
             "choose catalog policies or inline egress, not both"
         );

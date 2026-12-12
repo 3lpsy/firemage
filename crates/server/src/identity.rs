@@ -8,14 +8,9 @@ use axum::{
     http::{StatusCode, request::Parts},
 };
 
-pub struct Identity {
-    pub user: firemage_orm::users::Model,
-    pub credential: firemage_orm::credentials::Model,
-    bearer: bool,
-}
+pub use firemage_server_extractors::{AdminIdentity, Identity};
 
 // Reject privileged mutations before body extractors buffer uploads or parse JSON.
-pub struct AdminIdentity(pub Identity);
 impl FromRequestParts<App> for AdminIdentity {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
@@ -35,7 +30,7 @@ impl FromRequestParts<App> for Identity {
                 .ok()
                 .and_then(|value| value.strip_prefix("Bearer "))
         } else {
-            crate::browser::cookie(&parts.headers, crate::browser::SESSION_COOKIE)
+            crate::browser::cookie(&parts.headers, crate::browser::Cookie::Session.name(app))
         }
         .ok_or_else(|| {
             tracing::debug!(reason = "missing", "authentication failed");
@@ -55,7 +50,7 @@ impl FromRequestParts<App> for Identity {
                 crate::browser::ensure_csrf(app, &parts.headers, token)?;
             }
         }
-        let (user, credential) = firemage_auth::authenticate(&app.runtime.db, token)
+        let (user, mut credential) = firemage_auth::authenticate(&app.runtime.reads, token)
             .await
             .map_err(|_| {
                 tracing::debug!(reason = "invalid", "authentication failed");
@@ -67,41 +62,24 @@ impl FromRequestParts<App> for Identity {
                 "browser session required".into(),
             ));
         }
+        // Only a mutation that passed the CSRF check above counts as the user's activity.
+        if browser && !parts.method.is_safe() {
+            crate::browser::renew(app, &mut credential).await;
+        }
         crate::request_log::record_user(parts, &user.id);
-        Ok(Self {
-            user,
-            credential,
-            bearer: !browser,
-        })
+        let scope = firemage_wire::ApiTokenScope::parse(&credential.scope)?;
+        let route = parts
+            .extensions
+            .get::<axum::extract::MatchedPath>()
+            .map(axum::extract::MatchedPath::as_str);
+        crate::token_scope::ensure_allowed(scope, &parts.method, route)?;
+        Ok(Identity::authenticated(user, credential, !browser))
     }
 }
-impl Identity {
-    /// True when the request authenticated with an `Authorization: Bearer` header.
-    pub fn is_bearer(&self) -> bool {
-        self.bearer
-    }
-    /// Owner filter for list/get calls: `None` lets an administrator see every owner.
-    pub fn owner_scope(&self) -> Option<&str> {
-        (!self.user.admin).then_some(self.user.id.as_str())
-    }
-    pub fn ensure_admin(&self) -> Result<()> {
-        if !self.user.admin {
-            return Err(Error(
-                StatusCode::FORBIDDEN,
-                "administrator required for host resource access".into(),
-            ));
-        }
-        Ok(())
-    }
-    /// Only browser logout is session-bound; an API token is its administrator everywhere else.
-    pub fn ensure_session(&self) -> Result<()> {
-        if self.credential.kind != "session" {
-            return Err(Error(
-                StatusCode::FORBIDDEN,
-                "session login required".into(),
-            ));
-        }
-        Ok(())
+// Handlers that need only the runtime take `State<Runtime>`, so they can live outside this crate.
+impl axum::extract::FromRef<App> for firemage_runtime::Runtime {
+    fn from_ref(app: &App) -> Self {
+        app.runtime.clone()
     }
 }
 pub async fn me(identity: Identity, State(_): State<App>) -> Json<firemage_wire::User> {
@@ -116,5 +94,4 @@ pub async fn me(identity: Identity, State(_): State<App>) -> Json<firemage_wire:
 }
 
 #[cfg(test)]
-#[path = "tests/asset_authorization_tests.rs"]
 mod tests;

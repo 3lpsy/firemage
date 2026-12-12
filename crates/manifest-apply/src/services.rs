@@ -4,12 +4,14 @@ use firemage_wire::{
     AppliedAction, AppliedResource, ManifestApplied, ManifestDocument, ServiceMapCreate,
     ServiceMapUpdate,
 };
+use std::collections::BTreeSet;
 
 pub(crate) async fn apply(
     runtime: &Runtime,
     owner: &str,
     document: &ManifestDocument,
     applied: &mut ManifestApplied,
+    mode: crate::Mode<'_>,
 ) -> Result<(), Failure> {
     for original in &document.service_maps {
         let previous = runtime
@@ -20,7 +22,7 @@ pub(crate) async fn apply(
         let mut definition = original.clone();
         definition
             .normalize()
-            .map_err(anyhow::Error::msg)
+            .map_err(|error| firemage_errors::invalid!("{error}"))
             .map_err(at(&original.alias))?;
         if let Some(previous) = &previous {
             // Portable route names retain catalog IDs across repeated applies.
@@ -37,6 +39,15 @@ pub(crate) async fn apply(
         }
         let (row, action) = match previous {
             Some(row) if row.definition == definition => (row, AppliedAction::Unchanged),
+            Some(row) if mode.is_plan() => (row, AppliedAction::Updated),
+            None if mode.is_plan() => {
+                applied.service_maps.push(AppliedResource::new(
+                    &original.alias,
+                    None,
+                    AppliedAction::Created,
+                ));
+                continue;
+            }
             Some(row) => (
                 runtime
                     .update_service_map(
@@ -81,21 +92,26 @@ pub async fn apply_service_catalog(
     options: firemage_runtime::ImportOptions,
 ) -> Result<ManifestApplied, crate::ApplyError> {
     let mut applied = ManifestApplied::default();
+    let mode = crate::Mode::Apply;
     if let Err(error) =
-        crate::service_bindings::prepare(runtime, owner, document, &mut applied, options).await
+        crate::service_bindings::prepare(runtime, owner, document, &mut applied, options, mode)
+            .await
     {
         return Err(error.into_error("vms", applied));
     }
-    match apply(runtime, owner, document, &mut applied).await {
+    match apply(runtime, owner, document, &mut applied, mode).await {
         Ok(()) => Ok(applied),
         Err(error) => Err(error.into_error("service_maps", applied)),
     }
 }
 
+/// Host policy, listener conflicts and the maps' owner-scoped secrets; `pending` secrets,
+/// which the client writes after preflight, count as present.
 pub(crate) async fn preflight(
     runtime: &Runtime,
     owner: &str,
     document: &ManifestDocument,
+    pending: &BTreeSet<String>,
 ) -> anyhow::Result<()> {
     let policy = runtime.config.service_map_policy();
     let existing = firemage_queries::service_maps_all(&runtime.db).await?;
@@ -114,14 +130,14 @@ pub(crate) async fn preflight(
     for map in &document.service_maps {
         policy
             .ensure_allowed(owner, map)
-            .map_err(anyhow::Error::msg)?;
+            .map_err(|error| firemage_errors::invalid!("{error}"))?;
         for secret in map.secret_names() {
             // Bootstrap preflight validated these owner-scoped sources before this section.
-            if !document.secret_sources.contains_key(secret) {
+            if !document.secret_sources.contains_key(secret) && !pending.contains(secret) {
                 firemage_queries::secret(&runtime.db, owner, secret).await?;
             }
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !definitions
                 .iter()
                 .any(|other| map.listener.is_bind_conflicting(&other.listener)),
@@ -129,7 +145,7 @@ pub(crate) async fn preflight(
         );
         definitions.push(map.clone());
     }
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         definitions.len() <= policy.max_maps as usize,
         "host service map limit reached"
     );

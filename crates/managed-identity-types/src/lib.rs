@@ -9,8 +9,6 @@ pub use input::*;
 pub use trust::*;
 pub use validation::*;
 #[cfg(test)]
-mod alias_tests;
-#[cfg(test)]
 mod tests;
 
 mod zeroize;

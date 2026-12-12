@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use firemage_wire::RunDiskUsage;
 use std::{
     collections::HashSet,

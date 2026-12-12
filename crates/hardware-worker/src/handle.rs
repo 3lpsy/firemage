@@ -70,7 +70,10 @@ impl WorkerHandle {
         let cancel = cancel.child_token();
         let (send, mut receive) = oneshot::channel();
         {
-            let mut connections = self.connections.lock().unwrap();
+            let mut connections = self
+                .connections
+                .lock()
+                .map_err(|_| anyhow::anyhow!("worker connections unavailable"))?;
             ensure!(
                 connections.len() < 64 && self.is_running(),
                 "VM hardware stream limit reached"
@@ -114,7 +117,11 @@ impl WorkerHandle {
     pub async fn shutdown(&self) {
         self.fence.revoke();
         self.cancel.cancel();
-        let task = self.task.lock().unwrap().take();
+        let task = self
+            .task
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         if let Some(task) = task {
             let _ = task.await;
         }

@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::render::{EventWriter, Sink, render};
 use std::{
     io::Write,

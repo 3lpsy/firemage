@@ -24,7 +24,12 @@ pub fn server_field(name: &str) -> anyhow::Result<ServerField> {
     let (group, access) = match name {
         "updater" => ("Updater", Editable),
         "updater.public_key" => ("Updater", Locked),
-        "public_url" | "session_ttl" | "api_token_max_ttl" => ("Browser access", Editable),
+        // A page cannot change what script it loads; only the host's file or environment may.
+        "rum" => ("Browser telemetry", Locked),
+        "telemetry" => ("Server telemetry", Locked),
+        "public_url" | "session_ttl" | "session_max_lifetime" | "api_token_max_ttl" => {
+            ("Browser access", Editable)
+        }
         "listen" | "unix_socket" | "unix_socket_mode" | "unix_socket_gid" | "tls_cert"
         | "tls_key" => ("Listener", Locked),
         "oidc_issuer" | "oidc_client_id" | "oidc_client_secret" | "oidc_outbound" => {
@@ -38,6 +43,7 @@ pub fn server_field(name: &str) -> anyhow::Result<ServerField> {
         | "firecracker_args"
         | "firemage_guest_bin_path"
         | "database"
+        | "database_journal"
         | "data_dir"
         | "kernel_dir"
         | "asset_dir"
@@ -68,18 +74,23 @@ pub fn server_field(name: &str) -> anyhow::Result<ServerField> {
         | "network_pcap_max_bytes"
         | "network_pcap_full"
         | "serial_max_bytes"
-        | "log_format" => ("Hardware and monitoring", Editable),
+        | "serial_max_segments"
+        | "log_format"
+        | "log_slow_query_ms"
+        | "log_slow_outbound_ms" => ("Hardware and monitoring", Editable),
         "hardware" | "log_path" | "webui_dir" => ("Hardware and monitoring", Locked),
         _ => anyhow::bail!("{name} has no configuration field classification"),
     };
     let unit = match name {
-        "session_ttl" | "api_token_max_ttl" => Some("seconds"),
+        "session_ttl" | "session_max_lifetime" | "api_token_max_ttl" => Some("seconds"),
         "asset_max_bytes"
         | "snapshot_max_bytes"
         | "oci_cache_max_bytes"
         | "network_pcap_max_bytes"
         | "serial_max_bytes" => Some("bytes"),
         "network_max_rows" => Some("rows"),
+        "serial_max_segments" => Some("segments"),
+        "log_slow_query_ms" | "log_slow_outbound_ms" => Some("milliseconds"),
         _ => None,
     };
     Ok(ServerField {

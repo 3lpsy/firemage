@@ -1,5 +1,6 @@
 use super::{args::Command, material};
-use crate::backend::Backend;
+use firemage_cli_support::backend::Backend;
+use firemage_cli_support::{print, save_new};
 use firemage_wire::*;
 
 pub async fn resolve(backend: &Backend, name: &str) -> anyhow::Result<ManagedIdentity> {
@@ -17,21 +18,21 @@ pub async fn resolve(backend: &Backend, name: &str) -> anyhow::Result<ManagedIde
 
 pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
     match command {
-        Command::List => crate::print(&backend.managed_identities().await?),
-        Command::Get { name } => crate::print(&resolve(backend, &name).await?),
-        Command::Import(input) => crate::print(
+        Command::List => print(&backend.managed_identities().await?),
+        Command::Get { name } => print(&resolve(backend, &name).await?),
+        Command::Import(input) => print(
             &backend
                 .import_managed_identity(input.input(backend).await?)
                 .await?,
         ),
-        Command::Validate(input) => crate::print(
+        Command::Validate(input) => print(
             &backend
                 .validate_managed_identity(input.input(backend).await?)
                 .await?,
         ),
         Command::Rotate { name, material } => {
             let current = resolve(backend, &name).await?;
-            crate::print(
+            print(
                 &backend
                     .rotate_managed_identity(
                         &current.id,
@@ -51,10 +52,10 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
         } => {
             let current = resolve(backend, &name).await?;
             let asset = match asset {
-                Some(value) => Some(crate::resolve::asset(backend, &value).await?),
+                Some(value) => Some(firemage_cli_support::resolve::asset(backend, &value).await?),
                 None => None,
             };
-            crate::print(
+            print(
                 &backend
                     .certify_managed_identity(
                         &current.id,
@@ -78,7 +79,7 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
                 .delete_managed_identity(&resolve(backend, &name).await?.id)
                 .await
         }
-        Command::Usage { name } => crate::print(
+        Command::Usage { name } => print(
             &backend
                 .managed_identity_usage(&resolve(backend, &name).await?.id)
                 .await?,
@@ -90,7 +91,7 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
                 (60..=86400).contains(&seconds),
                 "unlock lifetime must be 60 to 86400 seconds"
             );
-            let passphrase = material::passphrase(true)?.expect("prompt requested");
+            let passphrase = material::prompt_passphrase()?;
             backend
                 .unlock_managed_identity(
                     &row.id,
@@ -120,8 +121,8 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
             authenticate,
         } => {
             let row = resolve(backend, &name).await?;
-            let vm_id = crate::resolve::vm(backend, &vm).await?;
-            crate::print(
+            let vm_id = firemage_cli_support::resolve::vm(backend, &vm).await?;
+            print(
                 &backend
                     .check_managed_identity(
                         &row.id,
@@ -134,9 +135,9 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
                     .await?,
             )
         }
-        Command::Grants { vm } => crate::print(
+        Command::Grants { vm } => print(
             &backend
-                .vm_identity_bindings(&crate::resolve::vm(backend, &vm).await?)
+                .vm_identity_bindings(&firemage_cli_support::resolve::vm(backend, &vm).await?)
                 .await?,
         ),
         Command::Grant(input) => super::bindings::grant(backend, input).await,
@@ -145,7 +146,7 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
             let row = resolve(backend, &name).await?;
             let material = row.active.public_material.iter().find(|item| item.role == role)
                 .ok_or_else(|| anyhow::anyhow!("public material role not found; inspect the credential's public_material list"))?;
-            crate::save_new(
+            save_new(
                 &output,
                 &backend.file_asset_content(&material.asset_id).await?,
             )
@@ -161,7 +162,7 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
                 None => None,
             };
             let vm = match vm {
-                Some(vm) => Some(crate::resolve::vm(backend, &vm).await?),
+                Some(vm) => Some(firemage_cli_support::resolve::vm(backend, &vm).await?),
                 None => None,
             };
             let query = PageQuery {
@@ -203,14 +204,14 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
                         .await?
                 }
             };
-            crate::print(&result)
+            print(&result)
         }
     }
 }
 
 async fn set_enabled(backend: &Backend, name: &str, enabled: bool) -> anyhow::Result<()> {
     let row = resolve(backend, name).await?;
-    crate::print(
+    print(
         &backend
             .update_managed_identity(
                 &row.id,
@@ -228,7 +229,7 @@ async fn set_enabled(backend: &Backend, name: &str, enabled: bool) -> anyhow::Re
 async fn resolve_vms(backend: &Backend, names: Vec<String>) -> anyhow::Result<Vec<String>> {
     let mut ids = Vec::with_capacity(names.len());
     for name in names {
-        ids.push(crate::resolve::vm(backend, &name).await?);
+        ids.push(firemage_cli_support::resolve::vm(backend, &name).await?);
     }
     Ok(ids)
 }

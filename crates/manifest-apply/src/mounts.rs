@@ -9,6 +9,7 @@ pub(crate) async fn apply(
     owner: &str,
     document: &ManifestDocument,
     applied: &mut ManifestApplied,
+    mode: crate::Mode<'_>,
 ) -> Result<(), Failure> {
     let providers = runtime.catalog_credential_providers(owner).await?;
     let proxies = firemage_queries::upstream_proxies(&runtime.db, Some(owner)).await?;
@@ -26,7 +27,9 @@ pub(crate) async fn apply(
                 .find(|row| {
                     row.input.name == *credential_provider || row.id == *credential_provider
                 })
-                .ok_or_else(|| anyhow::anyhow!("mount credential provider reference not found"))?
+                .ok_or_else(|| {
+                    firemage_errors::invalid!("mount credential provider reference not found")
+                })?
                 .id
                 .clone();
             let selected_proxy = connection
@@ -40,7 +43,9 @@ pub(crate) async fn apply(
                 *reference = proxies
                     .iter()
                     .find(|row| row.alias == *reference || row.id == *reference)
-                    .ok_or_else(|| anyhow::anyhow!("mount upstream proxy reference not found"))?
+                    .ok_or_else(|| {
+                        firemage_errors::invalid!("mount upstream proxy reference not found")
+                    })?
                     .id
                     .clone();
             }
@@ -56,6 +61,15 @@ pub(crate) async fn apply(
             .find(|row| row.owner_id == owner && row.definition.name == definition.name);
         let (row, action) = match previous {
             Some(row) if row.definition == definition => (row, AppliedAction::Unchanged),
+            Some(row) if mode.is_plan() => (row, AppliedAction::Updated),
+            None if mode.is_plan() => {
+                applied.mounts.push(AppliedResource::new(
+                    &original.name,
+                    None,
+                    AppliedAction::Created,
+                ));
+                continue;
+            }
             Some(row) => {
                 let updated = runtime
                     .update_mount(
@@ -97,7 +111,7 @@ pub async fn apply_mount_catalog(
     document: &ManifestDocument,
 ) -> Result<ManifestApplied, crate::ApplyError> {
     let mut applied = crate::apply_credential_bootstrap(runtime, owner, document).await?;
-    match apply(runtime, owner, document, &mut applied).await {
+    match apply(runtime, owner, document, &mut applied, crate::Mode::Apply).await {
         Ok(()) => Ok(applied),
         Err(error) => Err(error.into_error("mounts", applied)),
     }
@@ -118,7 +132,7 @@ pub(crate) async fn preflight(
             ..
         } = &mount.source
         {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 providers
                     .iter()
                     .any(|row| row.id == *credential_provider
@@ -137,7 +151,7 @@ pub(crate) async fn preflight(
                 })
                 .or(upstream_proxy.as_ref());
             if let Some(proxy) = selected_proxy {
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     document
                         .upstream_proxies
                         .iter()
@@ -157,7 +171,7 @@ pub(crate) async fn preflight(
     }
     for vm in &document.vms {
         for reference in &vm.config.mounts {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 mounts
                     .iter()
                     .any(|row| row.definition.name == reference.name)

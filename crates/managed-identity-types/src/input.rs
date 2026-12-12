@@ -52,18 +52,18 @@ impl IdentityImport {
         ensure_identity_alias(&self.alias)?;
         ensure_identity_text(&self.description, 2048, "description")?;
         if let Some(passphrase) = &self.passphrase {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 passphrase.expose().len() <= 1024 && !passphrase.expose().contains('\0'),
                 "passphrase exceeds 1024 bytes or contains a NUL byte"
             );
         }
         if let Some(certificate) = &self.certificate_base64 {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 certificate.len() <= crate::MAX_INTERNAL_MATERIAL_BYTES,
                 "certificate bundle exceeds 1 MiB"
             );
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.certificate_base64.is_none() || self.certificate_asset_id.is_none(),
             "choose an uploaded certificate or an existing asset, not both"
         );
@@ -71,13 +71,13 @@ impl IdentityImport {
             ensure_identity_id(id)?;
         }
         match &self.source {
-            IdentityImportSource::Upload { private_key_base64 } => anyhow::ensure!(
+            IdentityImportSource::Upload { private_key_base64 } => firemage_errors::ensure_valid!(
                 !private_key_base64.expose().is_empty()
                     && private_key_base64.expose().len() <= crate::MAX_INTERNAL_MATERIAL_BYTES,
                 "key upload must contain at most 1 MiB"
             ),
             IdentityImportSource::Secret { name } => ensure_identity_text(name, 64, "secret name")?,
-            IdentityImportSource::Generate { .. } => anyhow::ensure!(
+            IdentityImportSource::Generate { .. } => firemage_errors::ensure_valid!(
                 self.unlock_mode == UnlockMode::Managed,
                 "manual unlock requires an encrypted key import"
             ),
@@ -109,18 +109,18 @@ pub struct IdentityUnlock {
 }
 impl IdentityUnlock {
     pub fn validate(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !self.vm_ids.is_empty() && self.vm_ids.len() <= 128,
             "select 1 to 128 VMs to unlock"
         );
         for id in &self.vm_ids {
             ensure_identity_id(id)?;
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.passphrase.expose().len() <= 1024 && !self.passphrase.expose().contains('\0'),
             "invalid passphrase length"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.lifetime_seconds
                 .is_none_or(|value| (60..=86400).contains(&value)),
             "unlock lifetime must be 60 to 86400 seconds"
@@ -181,11 +181,11 @@ pub struct IdentityCertificateUpdate {
 }
 impl IdentityCertificateUpdate {
     pub fn validate(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.generation > 0 && self.generation < i64::MAX as u64,
             "invalid credential generation"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.certificate_base64.is_some() != self.certificate_asset_id.is_some(),
             "select exactly one certificate upload or asset"
         );
@@ -193,13 +193,13 @@ impl IdentityCertificateUpdate {
             ensure_identity_id(id)?;
         }
         if let Some(certificate) = &self.certificate_base64 {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 !certificate.is_empty() && certificate.len() <= crate::MAX_INTERNAL_MATERIAL_BYTES,
                 "certificate bundle must contain at most 1 MiB"
             );
         }
         if let Some(passphrase) = &self.passphrase {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 passphrase.expose().len() <= 1024 && !passphrase.expose().contains('\0'),
                 "invalid passphrase length"
             );

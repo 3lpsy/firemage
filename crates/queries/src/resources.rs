@@ -69,7 +69,7 @@ pub async fn set_vm_state(
     active.pid = Set(pid);
     Ok(active.update(db).await?)
 }
-/// Deletes the VM row with its runs and network events in one transaction.
+/// Deletes the VM row with its runs, network events and added sessions in one transaction.
 pub async fn delete_vm(db: &DatabaseConnection, owner: &str, id: &str) -> anyhow::Result<()> {
     let tx = db.begin().await?;
     if vms::Entity::delete_many()
@@ -82,6 +82,7 @@ pub async fn delete_vm(db: &DatabaseConnection, owner: &str, id: &str) -> anyhow
     {
         crate::delete_vm_runs(&tx, owner, id).await?;
         crate::delete_vm_events(&tx, owner, id).await?;
+        crate::delete_vm_shell_sessions(&tx, owner, id).await?;
     }
     tx.commit().await?;
     Ok(())
@@ -92,7 +93,7 @@ pub async fn insert_network(
     name: &str,
     spec: String,
 ) -> anyhow::Result<networks::Model> {
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         networks::Entity::find()
             .filter(networks::Column::Name.eq(name))
             .one(db)

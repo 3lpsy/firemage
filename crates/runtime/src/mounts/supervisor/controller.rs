@@ -2,6 +2,7 @@ use super::{
     driver,
     state::{Outcome, PassOptions, Supervisor, Work},
 };
+use crate::state_lock::StateLock;
 use crate::{Runtime, guest_control::MountRunIdentity};
 use firemage_guest_control_protocol::Binding;
 use firemage_mount_types::MountErrorCode;
@@ -13,6 +14,7 @@ use tokio::{
     time::Instant,
 };
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument;
 
 impl Runtime {
     pub(crate) async fn ensure_mount_supervisor(
@@ -24,8 +26,7 @@ impl Runtime {
     ) -> anyhow::Result<Arc<Supervisor>> {
         if let Some(current) = self
             .mount_supervisors
-            .lock()
-            .expect("mount supervisors")
+            .lock_checked("mount supervisors")?
             .get(&row.id)
             .cloned()
         {
@@ -55,8 +56,7 @@ impl Runtime {
         for binding in &run.current_bindings {
             supervisor
                 .bindings
-                .lock()
-                .expect("mount binding admissions")
+                .lock_checked("mount binding admissions")?
                 .insert(
                     binding.config.attachment.mount_id.clone(),
                     supervisor.cancelled.child_token(),
@@ -64,7 +64,7 @@ impl Runtime {
         }
         // Registry insertion precedes spawning, so Stop can cancel every admitted controller.
         {
-            let mut supervisors = self.mount_supervisors.lock().expect("mount supervisors");
+            let mut supervisors = self.mount_supervisors.lock_checked("mount supervisors")?;
             if !allow_stopping {
                 self.ensure_live_update_active(&row.id)?;
             }
@@ -74,14 +74,19 @@ impl Runtime {
             );
             supervisors.insert(row.id.clone(), supervisor.clone());
         }
-        let task = tokio::spawn(driver::run(
-            self.clone(),
-            row.clone(),
-            spec.clone(),
-            supervisor.cancelled.clone(),
-            input,
-            states,
-        ));
+        let span = firemage_vm_log_layer::vm_span!(row.id, Mount);
+        tracing::debug!(parent: &span, bindings = run.current_bindings.len(), "mount supervisor started");
+        let task = tokio::spawn(
+            driver::run(
+                self.clone(),
+                row.clone(),
+                spec.clone(),
+                supervisor.cancelled.clone(),
+                input,
+                states,
+            )
+            .instrument(span),
+        );
         *supervisor.task.lock().await = Some(task);
         Ok(supervisor)
     }
@@ -99,8 +104,7 @@ impl Runtime {
             .ok_or_else(|| anyhow::anyhow!("mount run disappeared"))?;
         let mut tokens = supervisor
             .bindings
-            .lock()
-            .expect("mount binding admissions");
+            .lock_checked("mount binding admissions")?;
         for binding in bindings {
             anyhow::ensure!(
                 run.current_bindings.contains(binding),
@@ -109,7 +113,9 @@ impl Runtime {
             self.ensure_mount_access_current(&row.owner_id, &binding.config.attachment.mount_id)?;
         }
         // The controller retries admitted Background work itself; Refresh adds only new bindings.
-        let mut admitted = supervisor.admitted.lock().expect("mount admitted bindings");
+        let mut admitted = supervisor
+            .admitted
+            .lock_checked("mount admitted bindings")?;
         let work = bindings
             .iter()
             .filter(|binding| {
@@ -226,7 +232,7 @@ impl Runtime {
         spec: &VmSpec,
     ) -> anyhow::Result<()> {
         let Some(run) = self.guest_mount_run_identity(row)? else {
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 spec.mounts.is_empty(),
                 "legacy mounted guests require a fresh compatible boot"
             );

@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use super::{grow_ext4, inspect::*, is_ext4_growth_required};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};

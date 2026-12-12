@@ -1,5 +1,6 @@
-use crate::backend::Backend;
 use anyhow::Context;
+use firemage_cli_support::backend::Backend;
+use firemage_cli_support::{outbound_args, print, resolve};
 use firemage_wire::{
     AssetSourceAuth, FileAssetGitImport, FileAssetSourceUpdate, GitReference, GitSourceOptions,
 };
@@ -15,7 +16,7 @@ pub struct GitArgs {
     #[arg(long)]
     pub alias: String,
     #[command(flatten)]
-    pub connection: crate::outbound_args::OutboundArgs,
+    pub connection: outbound_args::OutboundArgs,
     #[arg(long, conflicts_with_all = ["tag", "commit"])]
     pub branch: Option<String>,
     #[arg(long, conflicts_with = "commit")]
@@ -47,7 +48,7 @@ pub(super) async fn git(args: GitArgs, backend: &Backend) -> anyhow::Result<()> 
         },
     };
     input.validate()?;
-    crate::print(&backend.import_git_asset(input).await?)
+    print(&backend.import_git_asset(input).await?)
 }
 
 pub(super) async fn edit(id: &str, file: &Path, backend: &Backend) -> anyhow::Result<()> {
@@ -58,9 +59,9 @@ pub(super) async fn edit(id: &str, file: &Path, backend: &Backend) -> anyhow::Re
         git.validate()?;
     }
     if let firemage_wire::OutboundRoute::Proxy { proxy } = &mut input.connection.route {
-        *proxy = crate::resolve::proxy(backend, proxy).await?;
+        *proxy = resolve::proxy(backend, proxy).await?;
     }
-    crate::print(&backend.update_file_asset_source(id, input).await?)
+    print(&backend.update_file_asset_source(id, input).await?)
 }
 
 pub(super) fn auth(file: Option<&Path>) -> anyhow::Result<AssetSourceAuth> {

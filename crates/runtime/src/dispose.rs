@@ -26,7 +26,7 @@ impl Runtime {
         }
         self.services_vm_stopped(id).await;
         self.unregister_egress(id).await;
-        if let Err(error) = self.teardown_network(id).await {
+        if let Err(error) = self.netmon().teardown_network(id).await {
             issues.push(format!("VM {id} network cleanup: {error:#}"));
         }
         let cgroup = self.cgroup_path(id);
@@ -59,9 +59,9 @@ impl Runtime {
             return Ok(());
         }
         if let Some((pid, start)) = self.owned_orphan_process(id).await? {
-            crate::process::stop(pid, start.clone()).await?;
+            firemage_runtime_process::stop(pid, start.clone()).await?;
             anyhow::ensure!(
-                !crate::process::is_alive(pid, &start),
+                !firemage_runtime_process::is_alive(pid, &start),
                 "owned orphan process is still live"
             );
             return Ok(());
@@ -89,7 +89,7 @@ impl Runtime {
             let socket = path
                 .to_str()
                 .ok_or_else(|| anyhow::anyhow!("invalid orphan socket path"))?;
-            let Ok((pid, start)) = crate::process::from_socket(socket).await else {
+            let Ok((pid, start)) = firemage_runtime_process::from_socket(socket).await else {
                 continue;
             };
             let fc = firemage_firecracker::Firecracker::new(&path)?;
@@ -128,9 +128,9 @@ impl Runtime {
             let Some(socket) = path.to_str() else {
                 continue;
             };
-            match crate::process::from_socket(socket).await {
+            match firemage_runtime_process::from_socket(socket).await {
                 Ok((pid, start)) => {
-                    if let Err(error) = crate::process::stop(pid, start).await {
+                    if let Err(error) = firemage_runtime_process::stop(pid, start).await {
                         issues.push(format!("{socket}: {error}"));
                     }
                 }

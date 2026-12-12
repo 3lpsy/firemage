@@ -87,7 +87,6 @@ impl ScanState {
 }
 
 #[cfg(test)]
-#[path = "tests/scan_state_tests.rs"]
 mod tests;
 
 fn is_covered(skipped: &BTreeSet<RelativePath>, path: &RelativePath) -> bool {

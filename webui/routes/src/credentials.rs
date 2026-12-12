@@ -72,16 +72,15 @@ impl CredentialsPath {
             selected: selected.to_owned(),
         }
     }
-    pub fn fragment(&self) -> String {
+    pub fn path(&self) -> String {
         let suffix = if self.selected.is_empty() {
             String::new()
         } else {
             format!("/{}", self.selected)
         };
-        format!("#credentials/{}{suffix}", self.tab.slug())
+        format!("/credentials/{}{suffix}", self.tab.slug())
     }
 }
 
 #[cfg(test)]
-#[path = "tests/credentials_tests.rs"]
 mod tests;

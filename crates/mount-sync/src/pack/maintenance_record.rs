@@ -48,7 +48,7 @@ impl Record {
         {
             return Err(format::invalid());
         }
-        let count = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let count = u32::from_le_bytes(format::field(&bytes, 12)?) as usize;
         if count > format::MAX_MEMBERS || bytes.len() != 96 + count * 40 {
             return Err(format::invalid());
         }
@@ -58,8 +58,8 @@ impl Record {
         }
         let mut members = Vec::with_capacity(count);
         for row in bytes[64..bytes.len() - 32].as_chunks::<40>().0 {
-            let digest: Digest = row[..32].try_into().unwrap();
-            let size = u64::from_le_bytes(row[32..].try_into().unwrap());
+            let digest: Digest = format::field(row, 0)?;
+            let size = u64::from_le_bytes(format::field(row, 32)?);
             if !(1..=format::MAX_SMALL).contains(&size)
                 || members.last().is_some_and(|(last, _)| last >= &digest)
             {
@@ -68,8 +68,8 @@ impl Record {
             members.push((digest, size));
         }
         Ok(Some(Self {
-            id: bytes[16..32].try_into().unwrap(),
-            checksum: bytes[32..64].try_into().unwrap(),
+            id: format::field(&bytes, 16)?,
+            checksum: format::field(&bytes, 32)?,
             members,
         }))
     }

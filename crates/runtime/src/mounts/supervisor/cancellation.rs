@@ -1,37 +1,20 @@
 use crate::Runtime;
+use crate::state_lock::StateLock;
 use std::sync::Arc;
 
 impl Runtime {
     pub(crate) fn cancel_mount_admissions(&self, id: &str) {
-        if let Some(token) = self
-            .mount_start_tokens
-            .lock()
-            .expect("mount start tokens")
-            .get(id)
-        {
+        if let Some(token) = self.mount_start_tokens.lock_for_cleanup().get(id) {
             token.cancel();
         }
-        if let Some(supervisor) = self
-            .mount_supervisors
-            .lock()
-            .expect("mount supervisors")
-            .get(id)
-        {
+        if let Some(supervisor) = self.mount_supervisors.lock_for_cleanup().get(id) {
             supervisor.cancelled.cancel();
         }
     }
 
     pub(crate) fn cancel_mount_attachment(&self, vm: &str, mount: &str) {
-        if let Some(supervisor) = self
-            .mount_supervisors
-            .lock()
-            .expect("mount supervisors")
-            .get(vm)
-            && let Some(token) = supervisor
-                .bindings
-                .lock()
-                .expect("mount binding admissions")
-                .get(mount)
+        if let Some(supervisor) = self.mount_supervisors.lock_for_cleanup().get(vm)
+            && let Some(token) = supervisor.bindings.lock_for_cleanup().get(mount)
         {
             token.cancel();
         }
@@ -41,8 +24,7 @@ impl Runtime {
         self.cancel_mount_admissions(id);
         let supervisor = self
             .mount_supervisors
-            .lock()
-            .expect("mount supervisors")
+            .lock_checked("mount supervisors")?
             .get(id)
             .cloned();
         if let Some(supervisor) = supervisor {
@@ -62,7 +44,7 @@ impl Runtime {
             // Every guest lease is independently fenced; canceled setup cannot insert one.
             self.fence_mount_transfers(id, None).await?;
             let removed = {
-                let mut supervisors = self.mount_supervisors.lock().expect("mount supervisors");
+                let mut supervisors = self.mount_supervisors.lock_checked("mount supervisors")?;
                 if supervisors
                     .get(id)
                     .is_some_and(|current| Arc::ptr_eq(current, &supervisor))
@@ -87,8 +69,7 @@ impl Runtime {
     pub(crate) async fn shutdown_mount_supervisors(&self) -> anyhow::Result<()> {
         let ids = self
             .mount_supervisors
-            .lock()
-            .expect("mount supervisors")
+            .lock_checked("mount supervisors")?
             .keys()
             .cloned()
             .collect::<Vec<_>>();

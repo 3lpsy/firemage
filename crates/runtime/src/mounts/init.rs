@@ -6,12 +6,12 @@ impl Runtime {
         if spec.mounts.is_empty() {
             return Ok(());
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             spec.is_managed_oci() || spec.mount_init == Some(firemage_wire::MountInit::ManagedV1),
             "BYO mounts require mount_init=managed-v1 and the managed workload contract"
         );
         if spec.is_managed_oci() && self.directory(id).join("rootfs.ext4").try_exists()? {
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 self.prepared_init_version(id, spec)
                     .is_some_and(|version| matches!(
                         version.as_slice(),

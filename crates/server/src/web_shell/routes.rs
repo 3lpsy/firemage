@@ -14,6 +14,7 @@ use axum::{
     response::Response,
 };
 use firemage_wire::{ShellAttachRequest, VmSpec, WebShellSession};
+use opentelemetry::context::FutureExt;
 use tracing::Instrument;
 
 /// Mints a 30 s single-use ticket bound to the caller, VM, transport and request.
@@ -33,7 +34,7 @@ pub(crate) async fn create(
     app.runtime
         .ensure_shell_access(&row.owner_id, &id, &request.target())
         .await?;
-    ensure_launch(&row, &request)?;
+    ensure_launch(&app, &row, &request).await?;
     let token = app
         .shell
         .insert(Ticket {
@@ -100,10 +101,13 @@ pub(crate) async fn connect(
             )
         })?;
     let request = ticket.request;
-    let span = tracing::info_span!("shell", vm = %id, user = %identity.user.id);
+    let span =
+        tracing::info_span!("shell", vm = %id, log_source = "shell", user = %identity.user.id);
     let failed = span.clone();
     let updates = app.updates.clone();
     let tracked = updates.session();
+    // The upgraded socket runs in its own task: carry the request's trace into the session.
+    let parent = opentelemetry::Context::current();
     Ok(ws
         .protocols([super::flow::PROTOCOL, "firemage-shell"])
         .max_message_size(firemage_guest_protocol::MAX_FRAME_BYTES)
@@ -120,22 +124,36 @@ pub(crate) async fn connect(
                 None => row.id.clone(),
             };
             if let Err(error) = app.record(&identity, "vm.shell", &resource).await {
-                tracing::warn!("recording shell activity failed: {error:#}");
+                tracing::warn!(vm = %row.id, log_source = "shell", "recording shell activity failed: {error:#}");
             }
-            tokio::select! {
-                _ = super::relay::run(socket, app, row, identity.credential, request, permit).instrument(span) => {},
-                _ = updates.stopped() => {},
-            }
+            let unit = firemage_trace_context::Unit::new(firemage_trace_context::Operation::ShellSession)
+                .with_vm(&row.id);
+            let relay = super::relay::run(socket, app, row, identity.credential, request, permit);
+            let session = async {
+                tokio::select! {
+                    _ = relay => {},
+                    _ = updates.stopped() => {},
+                }
+            };
+            unit.run(session).instrument(span).with_context(parent).await;
         }))
 }
 
-// Refuses overrides of a configured session before the upgrade; the relay resolves again
-// against the spec it locks, which may have changed since.
-fn ensure_launch(row: &firemage_orm::vms::Model, request: &ShellAttachRequest) -> Result<()> {
+// Refuses overrides of a configured or added session before the upgrade; the relay resolves
+// again against the spec and sessions it locks, which may have changed since.
+async fn ensure_launch(
+    app: &App,
+    row: &firemage_orm::vms::Model,
+    request: &ShellAttachRequest,
+) -> Result<()> {
     let spec: VmSpec = serde_json::from_str(&row.spec).map_err(anyhow::Error::from)?;
     if let Some(terminal) = &spec.web_terminal {
+        let added = app
+            .runtime
+            .added_shell_sessions(&row.owner_id, &row.id)
+            .await?;
         terminal
-            .launch(request)
+            .launch(request, &added)
             .map_err(|error| Error(StatusCode::BAD_REQUEST, error.to_string()))?;
     }
     Ok(())
@@ -148,22 +166,18 @@ pub(super) fn protocol_ticket(headers: &HeaderMap) -> Result<&str> {
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(','))
         .map(str::trim);
-    let protocol = protocols.next();
-    let token = protocols.next();
-    if !matches!(
-        protocol,
-        Some("firemage-shell") | Some(super::flow::PROTOCOL)
-    ) || protocols.next().is_some()
-        || !token.is_some_and(|token| {
-            token.len() == 73
-                && token.starts_with("fm_shell_")
-                && token[9..].bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
-    {
-        return Err(Error(
+    match (protocols.next(), protocols.next(), protocols.next()) {
+        (Some("firemage-shell" | super::flow::PROTOCOL), Some(token), None)
+            if token.len() == 73
+                && token
+                    .strip_prefix("fm_shell_")
+                    .is_some_and(|suffix| suffix.bytes().all(|byte| byte.is_ascii_hexdigit())) =>
+        {
+            Ok(token)
+        }
+        _ => Err(Error(
             StatusCode::FORBIDDEN,
             "shell connection protocols are invalid".into(),
-        ));
+        )),
     }
-    Ok(token.expect("validated token"))
 }

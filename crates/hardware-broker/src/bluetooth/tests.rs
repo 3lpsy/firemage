@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use super::*;
 use crate::HardwareFence;
 use firemage_hardware_bluetooth::{
@@ -26,6 +27,59 @@ struct Bus {
     _directory: tempfile::TempDir,
     path: std::path::PathBuf,
 }
+
+// Wrap dbus-daemon with a synthetic /etc/passwd when the test UID has no host entry.
+fn dbus_daemon_command(
+    directory: &std::path::Path,
+    binary: &std::ffi::OsStr,
+    config: &std::path::Path,
+) -> std::io::Result<Command> {
+    let uid = unsafe { libc::geteuid() };
+    let gid = unsafe { libc::getegid() };
+    let config_arg = format!("--config-file={}", config.display());
+    let uid_text = uid.to_string();
+    let has_passwd = std::fs::read_to_string("/etc/passwd").is_ok_and(|text| {
+        text.lines()
+            .any(|line| line.split(':').nth(2) == Some(uid_text.as_str()))
+    });
+    if has_passwd {
+        let mut command = Command::new(binary);
+        command.args(["--nofork", "--nopidfile", &config_arg]);
+        return Ok(command);
+    }
+    let passwd = directory.join("passwd");
+    let group = directory.join("group");
+    std::fs::write(
+        &passwd,
+        format!("root:x:0:0:root:/root:/bin/sh\ntest:x:{uid}:{gid}:test:/:/nonexistent\n"),
+    )?;
+    std::fs::write(&group, format!("root:x:0:\ntest:x:{gid}:\n"))?;
+    let mut command = Command::new("/usr/bin/bwrap");
+    command
+        .args([
+            "--unshare-user",
+            "--ro-bind",
+            "/",
+            "/",
+            "--tmpfs",
+            "/tmp",
+            "--dev",
+            "/dev",
+        ])
+        .arg("--bind")
+        .arg(directory)
+        .arg(directory)
+        .arg("--ro-bind")
+        .arg(&passwd)
+        .arg("/etc/passwd")
+        .arg("--ro-bind")
+        .arg(&group)
+        .arg("/etc/group")
+        .arg("--")
+        .arg(binary)
+        .args(["--nofork", "--nopidfile", &config_arg]);
+    Ok(command)
+}
 impl Bus {
     async fn new() -> anyhow::Result<Self> {
         let directory = tempfile::tempdir()?;
@@ -40,16 +94,12 @@ impl Bus {
         std::fs::write(directory.path().join("config"), config)?;
         let binary = std::env::var_os("FIREMAGE_TEST_DBUS_DAEMON")
             .unwrap_or_else(|| "/usr/bin/dbus-daemon".into());
-        let mut child = Command::new(binary)
-            .args(["--nofork", "--nopidfile"])
-            .arg(format!(
-                "--config-file={}",
-                directory.path().join("config").display()
-            ))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn()?;
+        let mut child =
+            dbus_daemon_command(directory.path(), &binary, &directory.path().join("config"))?
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::inherit())
+                .spawn()?;
         tokio::time::timeout(Duration::from_secs(5), async {
             while !path.exists() {
                 anyhow::ensure!(child.try_wait()?.is_none(), "test bus failed");
@@ -102,7 +152,6 @@ impl Drop for Bus {
         let _ = self.child.wait();
     }
 }
-#[path = "tests/control.rs"]
 mod control;
 
 #[derive(Default)]

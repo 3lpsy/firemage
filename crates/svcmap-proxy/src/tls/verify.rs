@@ -18,9 +18,10 @@ impl ServerCertVerifier for PinVerifier {
         now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
         if let Some((pin, spki)) = &self.pin {
-            let (_, parsed) = x509_parser::parse_x509_certificate(cert.as_ref()).map_err(|_| {
-                rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding)
-            })?;
+            let (_, parsed) =
+                x509_parser16::parse_x509_certificate(cert.as_ref()).map_err(|_| {
+                    rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding)
+                })?;
             let at = now.as_secs() as i64;
             if at < parsed.validity().not_before.timestamp()
                 || at > parsed.validity().not_after.timestamp()

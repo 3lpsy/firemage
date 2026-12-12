@@ -10,4 +10,5 @@ Linux filesystem endpoint for host, remote CLI, and guest mounts.
 - Explicit user xattrs and endpoint permissions constrain metadata; privileged bits are stripped.
 - Descriptor-rooted inotify watches work for guest and host endpoints; periodic metadata scans catch missed changes.
 - Digests cache exact inode metadata versions; coarse timestamps and changed metadata require hashing. Payloads remain verified.
+- An inotify event drops only the digests of the path it names, everything beneath it and every other link to that file; lost events and each `with_audit_interval` audit drop them all.
 - Sparse writes preserve zero-filled holes, and guest destinations require user xattrs for safe staging markers.

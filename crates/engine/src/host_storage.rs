@@ -156,5 +156,4 @@ fn measure_limited(roots: Roots, limit: usize, deadline: Instant) -> HostStorage
 }
 
 #[cfg(test)]
-#[path = "tests/host_storage_tests.rs"]
 mod tests;

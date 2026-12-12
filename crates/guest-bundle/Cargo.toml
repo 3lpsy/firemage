@@ -1,8 +1,18 @@
 [package]
 name = "firemage-guest-bundle"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [lib]
 path = "src/lib.rs"
+
+[features]
+packaged = ["dep:firemage-package"]
+
+[dependencies]
+firemage-package = { workspace = true, optional = true }
+
+[lints]
+workspace = true

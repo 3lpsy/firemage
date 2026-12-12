@@ -10,7 +10,10 @@ pub(crate) struct ConnectionGuard {
 }
 impl Drop for ConnectionGuard {
     fn drop(&mut self) {
-        let connections = self.connections.lock().unwrap();
+        let Ok(connections) = self.connections.lock() else {
+            self.fence.revoke();
+            return;
+        };
         let Some(connection) = connections.get(&self.connection) else {
             return;
         };

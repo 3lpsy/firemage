@@ -1,10 +1,11 @@
+#![allow(unsafe_code)]
 use crate::{Entry, Manifest, Output, RelPath, SecretEntry, Section, load, parse};
 
-mod egress_tests;
-mod references_tests;
-mod remote_assets_tests;
-mod secrets_tests;
-mod vm_base_tests;
+mod egress;
+mod references;
+mod remote_assets;
+mod secrets;
+mod vm_base;
 
 const EXAMPLE: &str = r#"
 version = 1
@@ -302,6 +303,30 @@ fn interpolated_values_cannot_inject_toml() {
         secret("\"n${FM_TEST_BARE}\"")
     );
     assert_eq!(secret_name(&parse(&text).unwrap()), "n1");
+}
+
+// Scoped variables replace the environment entirely, so a set process variable stays unread.
+#[test]
+fn scoped_variables_never_fall_back_to_the_environment() {
+    unsafe { std::env::set_var("FM_TEST_SCOPED_ENV", "1") };
+    let text = "version = ${FM_TEST_SCOPED}\n";
+    let variables = [("FM_TEST_SCOPED".to_owned(), "1".to_owned())].into();
+    assert_eq!(
+        crate::with_variables(variables, || parse(text))
+            .unwrap()
+            .version,
+        1
+    );
+    let hidden = crate::with_variables(Default::default(), || {
+        parse("version = ${FM_TEST_SCOPED_ENV}\n")
+    });
+    assert!(
+        hidden
+            .unwrap_err()
+            .to_string()
+            .contains("FM_TEST_SCOPED_ENV")
+    );
+    assert!(parse(text).is_err());
 }
 
 #[test]

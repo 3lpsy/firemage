@@ -3,6 +3,7 @@ use nix::errno::Errno;
 use std::{io, sync::Arc, time::Duration};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument;
 
 /// What the accept loop does after a failed `accept`.
 #[derive(Debug, PartialEq, Eq)]
@@ -89,14 +90,12 @@ pub(super) async fn listen(
                 .find(|route| route.port == key.port())
                 .map(|route| route.tasks.clone())
                 .unwrap_or_else(|| entry.tasks.clone());
-            tasks.spawn(connection(
-                stream,
-                key.port(),
-                vm,
-                entry,
-                shared.clone(),
-                permit,
-            ));
+            // Each guest connection's events belong to its VM's log.
+            let span =
+                tracing::info_span!("vm", vm = %vm, log_source = "egress", port = key.port());
+            tasks.spawn(
+                connection(stream, key.port(), vm, entry, shared.clone(), permit).instrument(span),
+            );
         }
     }
 }

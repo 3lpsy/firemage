@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use std::{
     io,
     os::fd::{AsRawFd, OwnedFd},
@@ -33,14 +34,17 @@ pub(crate) struct Urb {
 // The owning device file is closed before any unreaped allocation may be freed.
 pub(crate) struct Device(pub Option<OwnedFd>);
 impl Device {
-    pub fn fd(&self) -> i32 {
-        self.0.as_ref().unwrap().as_raw_fd()
+    pub fn fd(&self) -> io::Result<i32> {
+        self.0
+            .as_ref()
+            .map(AsRawFd::as_raw_fd)
+            .ok_or_else(|| io::Error::other("USBFS device is closed"))
     }
     pub fn value(&self, command: libc::c_ulong, mut value: u32) -> io::Result<()> {
         self.ioctl(command, (&mut value as *mut u32).cast())
     }
     pub fn ioctl(&self, command: libc::c_ulong, pointer: *mut libc::c_void) -> io::Result<()> {
-        if unsafe { libc::ioctl(self.fd(), command, pointer) } < 0 {
+        if unsafe { libc::ioctl(self.fd()?, command, pointer) } < 0 {
             Err(io::Error::last_os_error())
         } else {
             Ok(())

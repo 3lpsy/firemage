@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{DeviceKey, UsbHost};
 use anyhow::{Result, ensure};
 use std::fs::File;

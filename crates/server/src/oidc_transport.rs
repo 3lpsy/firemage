@@ -1,5 +1,6 @@
 use crate::App;
 use anyhow::Context;
+use firemage_trace_context::{Operation, Unit, note_peer, note_status, note_upstream_code};
 
 pub(crate) struct OidcClient {
     http: reqwest::Client,
@@ -62,20 +63,43 @@ impl OidcClient {
         self.route.ensure_authorized().await
     }
 
-    pub(crate) async fn send(
+    /// Sends one request to the provider and reads its bounded JSON answer, as the unit `op`.
+    pub(crate) async fn fetch<T: serde::de::DeserializeOwned>(
         &self,
+        op: Operation,
         request: reqwest::RequestBuilder,
-    ) -> anyhow::Result<reqwest::Response> {
-        let response = self
-            .route
-            .send(request.build()?, self.destination_ca.as_deref())
-            .await?;
-        anyhow::ensure!(
-            response.status().is_success(),
-            "OIDC provider returned HTTP {}",
-            response.status()
-        );
-        Ok(response)
+    ) -> anyhow::Result<T> {
+        let request = request.build()?;
+        // A transport error names the provider's URL.
+        Unit::new(op)
+            .run_reported(
+                async {
+                    if let Some(host) = request.url().host_str() {
+                        note_peer(host, Some(request.url().path()));
+                    }
+                    let response = self
+                        .route
+                        .send(request, self.destination_ca.as_deref())
+                        .await?;
+                    let status = response.status();
+                    note_status(status.as_u16());
+                    if !status.is_success() {
+                        // The OAuth `error` code says why; the description may quote what was sent.
+                        if let Ok(body) =
+                            crate::oidc::bounded_json::<serde_json::Value>(response).await
+                            && let Some(code) = body["error"].as_str()
+                        {
+                            note_upstream_code(code);
+                        }
+                        return Err(firemage_errors::upstream!(
+                            "OIDC provider returned HTTP {status}"
+                        ));
+                    }
+                    crate::oidc::bounded_json(response).await
+                },
+                |_| "openid request failed",
+            )
+            .await
     }
 }
 

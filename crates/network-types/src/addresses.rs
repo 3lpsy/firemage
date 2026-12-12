@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use ipnet::IpNet;
 use std::net::{IpAddr, Ipv6Addr};
 
@@ -13,7 +13,7 @@ pub fn canonical_net(net: IpNet) -> Result<IpNet> {
     if let IpNet::V6(net) = net
         && let Some(address) = net.addr().to_ipv4_mapped()
     {
-        ensure!(
+        firemage_errors::ensure_valid!(
             net.prefix_len() >= 96,
             "mapped IPv4 CIDRs require prefix 96 or longer"
         );
@@ -33,7 +33,7 @@ pub fn is_managed_ipv6(address: Ipv6Addr) -> bool {
 }
 
 pub fn ensure_native_ipv6(address: Ipv6Addr) -> Result<()> {
-    ensure!(
+    firemage_errors::ensure_valid!(
         is_managed_ipv6(address),
         "IPv6 identity must be native global or unique-local unicast"
     );

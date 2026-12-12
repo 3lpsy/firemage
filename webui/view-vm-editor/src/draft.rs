@@ -15,7 +15,7 @@ impl Fields {
             self.userdata_from_asset
                 .set(value["userdata_asset"].is_string());
             self.attachments
-                .set(firemage_webui_view_asset_attachments::from_spec(value));
+                .set(firemage_webui_component_asset_attachments::from_spec(value));
         }
     }
 
@@ -27,16 +27,22 @@ impl Fields {
         };
         let mut value = merge::merge_guided(base, generated);
         value["attachments"] = serde_json::to_value(
-            firemage_webui_view_asset_attachments::attachments(&self.attachments.read())?,
+            firemage_webui_component_asset_attachments::attachments(&self.attachments.read())?,
         )
         .map_err(|error| error.to_string())?;
         value["secret_attachments"] = serde_json::to_value(
-            firemage_webui_view_asset_attachments::secret_attachments(&self.attachments.read())?,
+            firemage_webui_component_asset_attachments::secret_attachments(
+                &self.attachments.read(),
+            )?,
         )
         .map_err(|error| error.to_string())?;
-        firemage_webui_view_services::apply(&mut value, &self.services.read())?;
-        firemage_webui_view_mounts::apply(&mut value, &self.mounts.read(), (self.mount_init)())?;
-        firemage_webui_view_volumes::apply(&mut value, &self.volumes.read())?;
+        firemage_webui_component_services::apply(&mut value, &self.services.read())?;
+        firemage_webui_component_mounts::apply(
+            &mut value,
+            &self.mounts.read(),
+            (self.mount_init)(),
+        )?;
+        firemage_webui_component_volumes::apply(&mut value, &self.volumes.read())?;
         let resident_feature =
             (self.web_terminal)() || !self.mounts.read().is_empty() || (self.mount_init)();
         value["guest_agent"] =

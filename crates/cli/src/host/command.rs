@@ -1,4 +1,5 @@
-use crate::backend::Backend;
+use firemage_cli_support::backend::Backend;
+use firemage_cli_support::{print, save_new};
 use std::path::PathBuf;
 
 #[derive(clap::Subcommand)]
@@ -24,24 +25,24 @@ pub enum ImageCacheCommand {
 
 pub async fn run(command: Option<Command>, backend: &Backend) -> anyhow::Result<()> {
     match command {
-        None => crate::print(&backend.host_summary().await?),
+        None => print(&backend.host_summary().await?),
         Some(Command::Ca { output }) => {
             let pem = backend.egress_ca().await?;
             match output {
-                Some(path) => crate::save_new(&path, pem.as_bytes()),
+                Some(path) => save_new(&path, pem.as_bytes()),
                 None => {
                     print!("{pem}");
                     Ok(())
                 }
             }
         }
-        Some(Command::ImageCache { command: None }) => crate::print(&backend.image_cache().await?),
+        Some(Command::ImageCache { command: None }) => print(&backend.image_cache().await?),
         Some(Command::ImageCache {
             command: Some(ImageCacheCommand::Prune { all }),
-        }) => crate::print(&backend.prune_image_cache(all).await?),
+        }) => print(&backend.prune_image_cache(all).await?),
     }
 }
 
 pub async fn activity(backend: &Backend) -> anyhow::Result<()> {
-    crate::print(&backend.activity().await?)
+    print(&backend.activity().await?)
 }

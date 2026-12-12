@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{FilesystemEndpoint, sys};
 use std::collections::BTreeMap;
 use std::io;
@@ -83,5 +84,4 @@ fn ensure_xattr_read(read: io::Result<usize>, expected: usize) -> io::Result<()>
 }
 
 #[cfg(test)]
-#[path = "tests/xattrs_tests.rs"]
 mod tests;

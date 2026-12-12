@@ -60,8 +60,8 @@ pub(super) fn load(
             truncate(&file, offset)?;
             break;
         }
-        let length = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
-        let sequence = u64::from_be_bytes(header[4..12].try_into().unwrap());
+        let length = u32::from_be_bytes(header[..4].try_into().map_err(io::Error::other)?) as usize;
+        let sequence = u64::from_be_bytes(header[4..12].try_into().map_err(io::Error::other)?);
         if length == 0
             || length > frame
             || sequence != events.len() as u64 + 1

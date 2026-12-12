@@ -49,7 +49,7 @@ pub fn OrderedPolicies(
             if !readonly {
                 if let Some(oncreate) = oncreate {
                     button { r#type: "button", disabled, onclick: move |_| oncreate.call(()), "Create policy" }
-                } else if can_create { a { class: "button subtle", href: "#egress/policies/new", "Create policy" } }
+                } else if can_create { Link { class: "button subtle", to: "/egress/policies/new", "Create policy" } }
                 {toolbar}
             }
             IconButton { icon: "refresh", label: if onrefresh.is_some() { "Refresh egress" } else { "Refresh policies" },
@@ -75,7 +75,7 @@ pub fn OrderedPolicies(
                             td { if let Some(row) = row { "{crate::catalog_model::policy_summary(row)}" } }
                             td { if let Some(row) = row { "{row[\"revision\"]}" } }
                             td { div { class: "actions",
-                                a { class: "icon-button", href: "#egress/policies/{id}", title: "View {label}", "aria-label": "View {label}", target: "_blank", rel: "noopener", Icon { name: "external", size: 16 } }
+                                a { class: "icon-button", href: "/egress/policies/{id}", title: "View {label}", "aria-label": "View {label}", target: "_blank", rel: "noopener", Icon { name: "external", size: 16 } }
                                 if !readonly {
                                     IconButton { icon: "arrow-up", label: "Move {label} up", disabled: disabled || index == 0,
                                         onclick: move |_| { let mut next = up.clone(); if index > 0 { next.swap(index,index-1); onchange.call(next); } } }

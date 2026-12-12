@@ -1,4 +1,5 @@
-use crate::backend::Backend;
+#![allow(unsafe_code)]
+use firemage_cli_support::backend::Backend;
 use std::{os::unix::fs::MetadataExt, path::PathBuf, time::Duration};
 
 pub struct Options {

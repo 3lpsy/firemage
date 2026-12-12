@@ -42,21 +42,21 @@ pub enum FileEncoding {
 impl BootFile {
     pub fn validate(&self) -> anyhow::Result<()> {
         crate::ensure_guest_path(&self.path)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.mode <= 0o777,
             "boot file mode must contain only owner/group/other permissions"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.uid < u32::MAX && self.gid < u32::MAX,
             "invalid guest file owner"
         );
         if let Some(destination) = &self.destination {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 destination.starts_with('/'),
                 "boot file destination must be an absolute guest path"
             );
             crate::ensure_guest_path(&destination[1..])?;
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 !["/dev", "/proc", "/sys", "/firemage/input"]
                     .iter()
                     .any(|reserved| destination == reserved

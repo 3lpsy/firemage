@@ -152,5 +152,4 @@ impl Runtime {
 }
 
 #[cfg(test)]
-#[path = "../tests/start_pending_tests.rs"]
 mod tests;

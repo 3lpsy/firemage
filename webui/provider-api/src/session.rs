@@ -8,7 +8,7 @@ thread_local! {
 pub fn advance_session() {
     GENERATION.with(|generation| generation.set(generation.get().wrapping_add(1)));
 }
-pub(crate) fn generation() -> u64 {
+pub fn generation() -> u64 {
     GENERATION.get()
 }
 pub(crate) fn is_current(request_generation: u64) -> bool {
@@ -16,5 +16,4 @@ pub(crate) fn is_current(request_generation: u64) -> bool {
 }
 
 #[cfg(test)]
-#[path = "tests/session_tests.rs"]
 mod tests;

@@ -4,7 +4,7 @@ use std::{os::unix::fs::PermissionsExt, path::Path};
 /// The caller retains the data-directory lock; open without applying schema migrations.
 pub async fn backup_before_outbound_migration(url: &str, destination: &Path) -> anyhow::Result<()> {
     anyhow::ensure!(
-        url.starts_with("sqlite:") && !url.contains(":memory:"),
+        crate::is_persistent_sqlite(url),
         "migration backup requires a persistent SQLite database"
     );
     anyhow::ensure!(
@@ -25,7 +25,7 @@ pub async fn backup_before_outbound_migration(url: &str, destination: &Path) -> 
     let mut options = ConnectOptions::new(url);
     options.max_connections(1).sqlx_logging(false);
     let db = Database::connect(options).await?;
-    db.execute(Statement::from_sql_and_values(
+    db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,
         "VACUUM INTO ?",
         [destination.into()],

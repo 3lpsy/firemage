@@ -1,12 +1,16 @@
 [package]
 name = "firemage-guest-control-protocol"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-firemage-guest-protocol = { path = "../guest-protocol" }
-firemage-mount-types = { path = "../mount-types" }
-serde.workspace = true
-serde_json.workspace = true
-uuid.workspace = true
+firemage-guest-protocol = { workspace = true }
+firemage-mount-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+
+[lints]
+workspace = true

@@ -60,7 +60,7 @@ pub(super) fn validate_plan(plan: &ActivePlan, limits: &Limits) -> io::Result<()
                 ));
             }
         }
-        current.apply(&operation.path, operation.desired.clone());
+        current.apply(&operation.path, operation.desired.clone())?;
     }
     if plan.version == 3 && crate::pipeline::Schedule::new(plan)?.is_none() {
         return Err(io::Error::other(

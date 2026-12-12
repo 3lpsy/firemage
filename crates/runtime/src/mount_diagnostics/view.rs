@@ -38,7 +38,7 @@ impl Runtime {
         let after = self
             .ensure_mount_diagnostics_access(owner, vm, mount)
             .await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             before == after,
             "mount attachment changed while reading diagnostics"
         );
@@ -61,7 +61,7 @@ impl Runtime {
             .mounts
             .iter()
             .find(|attachment| attachment.mount_id == mount)
-            .ok_or_else(|| anyhow::anyhow!("mount is not attached to this VM"))?;
+            .ok_or_else(|| firemage_errors::invalid!("mount is not attached to this VM"))?;
         self.ensure_mount_access_current(owner, mount)?;
         let grant = firemage_queries::mount_for_use(
             &self.db,

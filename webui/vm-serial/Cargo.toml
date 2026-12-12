@@ -1,0 +1,18 @@
+[package]
+name = "firemage-webui-vm-serial"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dioxus = { workspace = true }
+serde_json = { workspace = true }
+wasm-bindgen = { workspace = true }
+gloo-timers = { workspace = true }
+firemage-webui-component-controls = { workspace = true }
+firemage-webui-component-log-view = { workspace = true }
+firemage-webui-provider-api = { workspace = true }
+firemage-webui-provider-auth = { workspace = true }
+
+[lints]
+workspace = true

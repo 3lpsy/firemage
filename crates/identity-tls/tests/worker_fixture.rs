@@ -1,3 +1,5 @@
+#![cfg(test)]
+#![allow(unsafe_code)]
 use firemage_identity_tls::{KeyLoad, Target, TlsWorker};
 use firemage_managed_identity_types::TlsRootsMode;
 use openssl::{

@@ -20,7 +20,7 @@ pub async fn hardware_events_scoped(
         firemage_wire::ensure_asset_id(owner)?;
     }
     let limit = filter.limit.unwrap_or(100);
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         (1..=500).contains(&limit) && filter.before.is_none_or(|id| id > 0),
         "invalid hardware event pagination"
     );
@@ -41,7 +41,7 @@ pub async fn hardware_events_scoped(
             query = query.filter(Column::RunId.eq(run.to_string()));
         }
     } else {
-        anyhow::ensure!(filter.run.is_none(), "hardware run filter requires VM");
+        firemage_errors::ensure_valid!(filter.run.is_none(), "hardware run filter requires VM");
     }
     if let Some(device) = filter.device {
         query = query.filter(Column::DeviceId.eq(device.to_string()));

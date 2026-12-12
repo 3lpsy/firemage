@@ -1,4 +1,7 @@
-use super::reader::{Limiter, Line, classify, read_lines};
+use super::{
+    reader::{Limiter, Line, classify, read_lines},
+    vms::bound,
+};
 use crate::{filter::RELAY_TARGET, tail::Tail};
 use std::{
     io::{self, Read},
@@ -15,8 +18,9 @@ const STACK: usize = 256 * 1024;
 /// How long an exit report waits for the worker's last lines.
 const EXIT_WAIT: Duration = Duration::from_millis(250);
 
-/// Which worker a relayed line belongs to: `kind` (`mount`, `service`, `hardware`, `usbfs`)
-/// and the id of the mount, service map or VM it serves.
+/// Which worker a relayed line belongs to: `kind` (`mount`, `service`, `usbmuxd`, `usbfs`, ...)
+/// and the id of the mount, service map or hardware generation it serves. `WorkerVms` ties
+/// a label to the VMs whose logs its lines also reach.
 #[derive(Clone, Debug)]
 pub struct WorkerLabel {
     pub kind: &'static str,
@@ -119,16 +123,23 @@ impl Shared {
 
 fn log_exit(label: &WorkerLabel, status: Option<ExitStatus>, tail: &[String], is_requested: bool) {
     let (kind, id) = (label.kind, label.id.as_str());
+    let (vm, source) = routing(label);
+    let (vm, log_source) = (vm.as_deref(), source);
     let described = status
         .as_ref()
         .map_or_else(|| "unknown".to_owned(), crate::describe_exit);
     if is_requested {
-        tracing::debug!(worker = kind, id, status = %described, "worker stopped");
+        tracing::debug!(worker = kind, id, vm, log_source, status = %described, "worker stopped");
     } else if status.is_some_and(|status| status.success()) {
-        tracing::info!(worker = kind, id, status = %described, "worker exited");
+        tracing::info!(worker = kind, id, vm, log_source, status = %described, "worker exited");
     } else {
-        tracing::warn!(worker = kind, id, status = %described, stderr_tail = ?tail, "worker exited");
+        tracing::warn!(worker = kind, id, vm, log_source, status = %described, stderr_tail = ?tail, "worker exited");
     }
+}
+
+/// The `vm` list and `log_source` a bound worker's events carry; `None` records no field.
+fn routing(label: &WorkerLabel) -> (Option<std::sync::Arc<str>>, Option<&'static str>) {
+    bound(label).map_or((None, None), |bound| (Some(bound.vms), Some(bound.source)))
 }
 
 fn relay(source: impl Read, label: &WorkerLabel, shared: &Shared) {
@@ -152,21 +163,32 @@ fn report_dropped(label: &WorkerLabel, limiter: &mut Limiter) {
     let dropped = limiter.take_dropped();
     if dropped > 0 {
         let (kind, id) = (label.kind, label.id.as_str());
-        tracing::warn!(target: RELAY_TARGET, worker = kind, id, dropped, "worker log lines dropped");
+        let (vm, log_source) = routing(label);
+        let vm = vm.as_deref();
+        tracing::warn!(target: RELAY_TARGET, worker = kind, id, vm, log_source, dropped, "worker log lines dropped");
     }
 }
 
 fn emit(label: &WorkerLabel, line: &Line) {
     let (kind, id, text) = (label.kind, label.id.as_str(), line.text.as_str());
+    let (vm, log_source) = routing(label);
+    let vm = vm.as_deref();
     match line.level {
-        Level::ERROR => tracing::error!(target: RELAY_TARGET, worker = kind, id, "{text}"),
-        Level::WARN => tracing::warn!(target: RELAY_TARGET, worker = kind, id, "{text}"),
-        Level::INFO => tracing::info!(target: RELAY_TARGET, worker = kind, id, "{text}"),
-        Level::DEBUG => tracing::debug!(target: RELAY_TARGET, worker = kind, id, "{text}"),
-        _ => tracing::trace!(target: RELAY_TARGET, worker = kind, id, "{text}"),
+        Level::ERROR => {
+            tracing::error!(target: RELAY_TARGET, worker = kind, id, vm, log_source, "{text}")
+        }
+        Level::WARN => {
+            tracing::warn!(target: RELAY_TARGET, worker = kind, id, vm, log_source, "{text}")
+        }
+        Level::INFO => {
+            tracing::info!(target: RELAY_TARGET, worker = kind, id, vm, log_source, "{text}")
+        }
+        Level::DEBUG => {
+            tracing::debug!(target: RELAY_TARGET, worker = kind, id, vm, log_source, "{text}")
+        }
+        _ => tracing::trace!(target: RELAY_TARGET, worker = kind, id, vm, log_source, "{text}"),
     }
 }
 
 #[cfg(test)]
-#[path = "../tests/relay_tests.rs"]
 mod tests;

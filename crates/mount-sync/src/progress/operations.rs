@@ -11,7 +11,7 @@ pub(crate) fn operations(
     source: &Manifest,
     guest: &Manifest,
     topology: crate::SourceTopology,
-) -> Vec<Mutation> {
+) -> std::io::Result<Vec<Mutation>> {
     let winners: BTreeMap<_, _> = decisions
         .iter()
         .map(|decision| (&decision.path, decision.winner))
@@ -47,7 +47,7 @@ pub(crate) fn operations(
             desired: None,
             supplier,
         });
-        simulated.apply(path, None);
+        simulated.apply(path, None)?;
     }
     let mut force = BTreeSet::new();
     for (path, entry) in desired {
@@ -104,9 +104,9 @@ pub(crate) fn operations(
             desired: Some(entry.clone()),
             supplier: supplier(path, &winners, source, guest, side),
         });
-        simulated.apply(path, Some(entry.clone()));
+        simulated.apply(path, Some(entry.clone()))?;
     }
-    result
+    Ok(result)
 }
 fn supplier(
     path: &RelativePath,

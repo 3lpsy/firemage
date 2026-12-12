@@ -1,4 +1,5 @@
 use crate::Runtime;
+use crate::state_lock::StateLock;
 use firemage_wire::{
     CatalogServiceMap, ServiceMapDefinition, ServiceMapStatus, ServiceRouteStatus, ServiceState,
 };
@@ -44,9 +45,10 @@ impl Runtime {
                 "service worker stopped; edit or restart the service map to retry".into()
             });
         }
-        let targets = active
-            .map(|map| map.session.targets.lock().expect("service targets").clone())
-            .unwrap_or_default();
+        let targets = match active {
+            Some(map) => map.session.targets.lock_checked("service targets")?.clone(),
+            None => Default::default(),
+        };
         let state = if !definition.enabled {
             ServiceState::Disabled
         } else if error.is_some() {

@@ -1,4 +1,31 @@
-use anyhow::Context;
+use firemage_errors::ExpectedContext;
+use std::{cell::RefCell, collections::BTreeMap};
+
+thread_local! {
+    static VARIABLES: RefCell<Option<BTreeMap<String, String>>> = const { RefCell::new(None) };
+}
+
+/// Runs `render` with `${VAR}` reading only `variables`, never the process environment. A
+/// server renders bundles this way, on a blocking thread, so its own environment stays private.
+pub fn with_variables<T>(variables: BTreeMap<String, String>, render: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            VARIABLES.with(|cell| cell.replace(None));
+        }
+    }
+    VARIABLES.with(|cell| cell.replace(Some(variables)));
+    let _reset = Reset;
+    render()
+}
+
+/// The value of `${name}`: the scoped variables when set, otherwise the environment.
+fn variable(name: &str) -> Option<String> {
+    VARIABLES.with(|cell| match &*cell.borrow() {
+        Some(variables) => variables.get(name).cloned(),
+        None => std::env::var(name).ok(),
+    })
+}
 
 /// Replaces `${NAME}` with the environment variable `NAME`; `$$` is one literal dollar, so
 /// `$${NAME}` stays as written. Every referenced variable must be set, so a missing value
@@ -19,7 +46,7 @@ pub fn interpolate_toml(text: &str) -> anyhow::Result<String> {
     substitute(text, |site, value| match site {
         Site::Basic => Ok(escape_basic(&value)),
         Site::Literal => {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 !value.contains('\'') && !value.chars().any(is_disallowed_control),
                 "value cannot appear in a TOML literal string"
             );
@@ -27,7 +54,7 @@ pub fn interpolate_toml(text: &str) -> anyhow::Result<String> {
         }
         Site::Comment => Ok(value.replace(['\n', '\r'], " ")),
         Site::Bare => {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 !value.is_empty()
                     && value
                         .chars()
@@ -62,13 +89,14 @@ fn substitute(
             continue;
         }
         if rest.starts_with("${") {
-            let end = rest.find('}').context("unterminated ${ in manifest")?;
+            let end = rest
+                .find('}')
+                .context_invalid("unterminated ${ in manifest")?;
             let name = &rest[2..end];
             crate::ensure_env_name(name)?;
-            let value = std::env::var(name).with_context(|| {
-                format!("manifest references unset environment variable {name}")
-            })?;
-            out.push_str(&render(site, value).with_context(|| format!("variable {name}"))?);
+            let value = variable(name)
+                .context_invalid(format!("manifest references unset variable {name}"))?;
+            out.push_str(&render(site, value).context_invalid(format!("variable {name}"))?);
             rest = &rest[end + 1..];
             continue;
         }

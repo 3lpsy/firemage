@@ -3,7 +3,6 @@ use anyhow::Context;
 /// Contract version of the generated init, kept beside each built disk as `oci-init-version`.
 pub const OCI_INIT_VERSION: &str = "6\n";
 
-#[path = "oci_shutdown.rs"]
 mod shutdown;
 
 fn quote(value: &str) -> String {
@@ -125,5 +124,4 @@ fi
 }
 
 #[cfg(test)]
-#[path = "tests/oci_init_tests.rs"]
 mod tests;

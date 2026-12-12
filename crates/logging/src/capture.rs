@@ -1,8 +1,11 @@
 use std::{
     io,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, Once, PoisonError},
 };
-use tracing::{Level, subscriber::DefaultGuard};
+use tracing::{
+    Event, Level, Metadata, Subscriber, span,
+    subscriber::{DefaultGuard, Interest},
+};
 use tracing_subscriber::{filter::LevelFilter, fmt::MakeWriter, layer::SubscriberExt};
 
 /// Text captured by `capture`, unscrubbed so tests see exactly what call sites logged.
@@ -41,6 +44,11 @@ impl<'a> MakeWriter<'a> for Captured {
 /// drops, behind the same secret-target cap as the daemon. Tests that check what a daemon logs
 /// at its default level use `Level::INFO`.
 pub fn capture(level: Level) -> (DefaultGuard, Captured) {
+    static FALLBACK: Once = Once::new();
+    // Fails harmlessly when the process already has a global subscriber.
+    FALLBACK.call_once(|| {
+        let _ = tracing::subscriber::set_global_default(Undecided);
+    });
     let captured = Captured::default();
     let subscriber = tracing_subscriber::registry()
         .with(
@@ -52,4 +60,26 @@ pub fn capture(level: Level) -> (DefaultGuard, Captured) {
         .with(LevelFilter::from_level(level))
         .with(crate::filter::secret_cap());
     (tracing::subscriber::set_default(subscriber), captured)
+}
+
+/// The global default for threads without a capture. tracing caches each call site's interest
+/// process-wide, and the no-op default caches `never` when another thread reaches a call site
+/// first, which hides it from every capture.
+struct Undecided;
+
+impl Subscriber for Undecided {
+    fn register_callsite(&self, _: &'static Metadata<'static>) -> Interest {
+        Interest::sometimes()
+    }
+    fn enabled(&self, _: &Metadata<'_>) -> bool {
+        false
+    }
+    fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+        span::Id::from_u64(1)
+    }
+    fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+    fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+    fn event(&self, _: &Event<'_>) {}
+    fn enter(&self, _: &span::Id) {}
+    fn exit(&self, _: &span::Id) {}
 }

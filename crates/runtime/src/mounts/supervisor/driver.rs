@@ -10,6 +10,7 @@ use tokio::{
     time::Instant,
 };
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument;
 
 type Admitted = (Work, anyhow::Result<Inflight>);
 
@@ -42,7 +43,7 @@ pub(super) async fn run(
                 let result = runtime.admit_mount_work(&mut job, cancelled).await;
                 if results.send((job, result)).await.is_err() { break; }
             }
-        }));
+        }.in_current_span()));
     }
     drop(results);
     let mut entries = BTreeMap::<String, Entry>::new();
@@ -68,14 +69,17 @@ pub(super) async fn run(
             }
             result = admitted.recv() => {
                 if let Some((work, result)) = result {
-                    if !entries.get(work.id()).is_some_and(|entry| entry.work.is_equal(&work) && !entry.work.cancelled.is_cancelled()) {
-                        if let Ok(active) = result {retire(&active).await;}
-                        finish_admission(&mut entries, &work);
+                    let Some(entry) = finish_admission(&mut entries, &work) else {
+                        if let Ok(active) = result {
+                            retire(&active).await;
+                        }
                         continue;
-                    }
-                    let entry = finish_admission(&mut entries, &work).expect("current mount admission");
+                    };
                     match result {
-                        Ok(active) => {entry.active = Some(active);}
+                        Ok(active) => {
+                            tracing::debug!(mount = work.id(), "mount sync admitted");
+                            entry.active = Some(active);
+                        }
                         Err(error) => {
                             tracing::warn!(vm=%row.id, mount=work.id(), error=%format_args!("{error:#}"), "mount admission failed");
                             let code = classify(&error);
@@ -98,7 +102,7 @@ pub(super) async fn run(
                 }
             }
             _ = tick.tick() => {
-                if !row.pid.zip(row.process_start.as_deref()).is_some_and(|(pid,start)| crate::process::is_alive(pid,start)) {break;}
+                if !row.pid.zip(row.process_start.as_deref()).is_some_and(|(pid,start)| firemage_runtime_process::is_alive(pid,start)) {break;}
                 for entry in entries.values_mut() {
                     if cancelled.is_cancelled() {break;}
                     if entry.work.cancelled.is_cancelled() && entry.outcome != Outcome::Failed(MountErrorCode::Removed) {
@@ -149,6 +153,12 @@ pub(super) async fn run(
     if let Some(error) = join_failure {
         return Err(error.into());
     }
+    match &result {
+        Ok(()) => tracing::debug!("mount supervisor stopped"),
+        Err(error) => {
+            tracing::error!(error = %format_args!("{error:#}"), "mount supervisor failed")
+        }
+    }
     result
 }
 
@@ -165,5 +175,4 @@ fn finish_admission<'a>(
 }
 
 #[cfg(test)]
-#[path = "tests/reset_tests.rs"]
 mod tests;

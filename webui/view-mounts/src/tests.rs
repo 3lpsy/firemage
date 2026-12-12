@@ -1,206 +1,159 @@
-use crate::*;
+use crate::model::MountForm;
+use firemage_mount_types::{MountSource, S3Backend};
 use serde_json::json;
-fn spec() -> serde_json::Value {
-    json!({"name":"mounted","mount_init":"managed-v1","mounts":[{"mount_id":"12345678-1234-1234-1234-123456789012","guest_path":"/workspace","direction":"vm-to-host","permissions":{"uid":1000,"gid":42,"file_mode":384,"directory_mode":448,"xattrs":["user.comment"]}}]})
-}
-#[test]
-fn attachment_permissions_and_custom_init_survive_json_and_toml() {
-    let original = spec();
-    let mut value = original.clone();
-    apply(&mut value, &from_spec(&original), true).unwrap();
-    assert_eq!(value, original);
-    let typed: firemage_wire::VmSpec = serde_json::from_value(value).unwrap();
-    let toml = toml::to_string(&typed).unwrap();
-    let restored: firemage_wire::VmSpec = toml::from_str(&toml).unwrap();
-    assert_eq!(restored.mounts, typed.mounts);
-    assert_eq!(restored.mount_init, typed.mount_init);
-}
 
 #[test]
-fn read_only_one_way_choices_survive_form_and_named_export() {
-    for direction in ["host-to-vm", "vm-to-host"] {
-        let mut original = spec();
-        original["mounts"][0]["direction"] = direction.into();
-        original["mounts"][0]["read_only"] = true.into();
-        let forms = from_spec(&original);
-        assert!(forms[0].read_only);
-        let mut value = original.clone();
-        apply(&mut value, &forms, true).unwrap();
-        assert_eq!(value, original);
-        let typed: firemage_wire::VmSpec = serde_json::from_value(value).unwrap();
-        let restored: firemage_wire::VmSpec =
-            toml::from_str(&toml::to_string(&typed).unwrap()).unwrap();
-        assert_eq!(typed.mounts, restored.mounts);
-        let named: firemage_wire::ConfigMount = serde_json::from_value(json!({
-            "name":"shared", "guest_path":"/workspace", "direction":direction, "read_only":true
-        }))
-        .unwrap();
-        named.validate().unwrap();
-        assert!(
-            named
-                .resolve("12345678-1234-1234-1234-123456789012".into())
-                .read_only
-        );
-    }
-}
-#[test]
-fn validates_all_destinations_and_permission_boundaries() {
-    let mut forms = from_spec(&spec());
-    forms.push(forms[0].clone());
-    assert!(attachments(&forms).is_err());
-    forms.pop();
-    forms[0].guest_path = "/proc/files".into();
-    assert!(attachments(&forms).is_err());
-    forms[0].guest_path = "/workspace".into();
-    forms[0].file_mode = "4755".into();
-    assert!(attachments(&forms).is_err());
-    forms[0].file_mode = "0644".into();
-    forms[0].xattrs = "security.selinux".into();
-    assert!(attachments(&forms).is_err());
-    forms[0].xattrs.clear();
-    forms[0].uid = "-1".into();
-    assert!(attachments(&forms).is_err());
-    forms[0].uid.clear();
-    assert_eq!(attachments(&forms).unwrap()[0].permissions.uid, None);
-}
-#[test]
-fn detaching_keeps_unrelated_vm_settings() {
-    let mut value = spec();
-    value["metadata"] = json!({"keep":true});
-    apply(&mut value, &[], false).unwrap();
-    assert_eq!(value["mounts"], json!([]));
-    assert!(value.get("mount_init").is_none());
-    assert_eq!(value["metadata"], json!({"keep":true}));
-}
-
-#[test]
-fn attachment_editor_keeps_blocking_startup_in_json_and_toml() {
-    let mut value = spec();
-    let mut forms = from_spec(&value);
+fn new_form_uses_shared_ignore_defaults_and_preserves_empty_override() {
+    let value = json!({"name":"workspace","source":{"kind":"local","path":"/srv/workspace"}});
     assert_eq!(
-        forms[0].startup,
-        firemage_mount_types::MountStartup::Background
+        MountForm::new(&value).definition(None).unwrap().ignore,
+        firemage_mount_types::default_ignore_patterns()
     );
-    forms[0].startup = firemage_mount_types::MountStartup::Blocking;
-    apply(&mut value, &forms, true).unwrap();
-    assert_eq!(value["mounts"][0]["startup"], "blocking");
-    let typed: firemage_wire::VmSpec = serde_json::from_value(value).unwrap();
-    let text = toml::to_string(&typed).unwrap();
-    let restored: firemage_wire::VmSpec = toml::from_str(&text).unwrap();
-    assert_eq!(
-        restored.mounts[0].startup,
-        firemage_mount_types::MountStartup::Blocking
+    let mut explicit = value;
+    explicit["ignore"] = json!([]);
+    assert!(
+        MountForm::new(&explicit)
+            .definition(None)
+            .unwrap()
+            .ignore
+            .is_empty()
     );
 }
 
 #[test]
-fn progress_labels_keep_active_boot_and_health_separate_from_next_boot() {
-    use firemage_mount_types::{MountHealth, MountStartup, MountStatusAvailability, VmMountStatus};
-    let mut view: VmMountStatus = serde_json::from_value(json!({
-        "availability":"current", "phase":"active",
-        "run_token":"11111111-1111-4111-8111-111111111111",
-        "mounts":[{"mount_id":"project", "guest_path":"/workspace", "startup":"background",
-            "boot_startup":"background", "run_token":"11111111-1111-4111-8111-111111111111",
-            "binding_generation":7, "initial":"complete", "health":"disconnected",
-            "completed_revision":12, "completed_at_ms":123, "error":null}]
-    }))
-    .unwrap();
-    let row = Some(&view.mounts[0]);
+fn unrelated_mount_edits_preserve_literal_filter_spaces() {
+    let patterns = json!([" private.txt", "trailing ", " ", "ordinary"]);
+    let value = json!({"name":"workspace", "source":{"kind":"local","path":"/srv/workspace"},
+        "include":patterns, "ignore":patterns});
+    let mut form = MountForm::new(&value);
+    form.conflict = "vm-wins".into();
+    let saved = serde_json::to_value(form.definition(Some("workspace")).unwrap()).unwrap();
+    assert_eq!(saved["include"], patterns);
+    assert_eq!(saved["ignore"], patterns);
     assert_eq!(
-        progress::boot_label(Some(&view), row, MountStartup::Blocking),
-        "Background"
-    );
-    assert_eq!(
-        progress::next_boot_label(Some(&view), row, MountStartup::Blocking).as_deref(),
-        Some("Next boot: Wait for initial sync")
-    );
-    assert_eq!(progress::sync_label(Some(&view), row), "Reconnecting");
-    view.mounts[0].health = MountHealth::Healthy;
-    assert_eq!(
-        progress::sync_label(Some(&view), Some(&view.mounts[0])),
-        "Ready"
-    );
-    view.availability = MountStatusAvailability::Stale;
-    assert_eq!(
-        progress::sync_label(Some(&view), Some(&view.mounts[0])),
-        "Stale"
-    );
-    view.availability = MountStatusAvailability::Stopped;
-    assert_eq!(
-        progress::sync_label(Some(&view), Some(&view.mounts[0])),
-        "Idle"
-    );
-    assert_eq!(
-        progress::boot_label(Some(&view), None, MountStartup::Background),
-        "Next boot: Background"
+        form.synchronization_summary(),
+        "VM wins · 4 include · 4 exclude"
     );
 }
 
 #[test]
-fn routine_sync_keeps_ready_but_initial_copy_and_failures_remain_visible() {
-    use firemage_mount_types::{
-        MountAttachmentStatus, MountHealth, MountInitialState, MountStatusAvailability,
-        VmMountStatus,
-    };
-    let mut row: MountAttachmentStatus = serde_json::from_value(json!({
-        "mount_id":"project", "guest_path":"/workspace", "startup":"background",
-        "initial":"pending", "health":"syncing", "error":null
-    }))
-    .unwrap();
-    let view = VmMountStatus {
-        availability: MountStatusAvailability::Current,
-        ..Default::default()
-    };
-    assert_eq!(progress::sync_label(Some(&view), Some(&row)), "Syncing");
-    row.initial = MountInitialState::Complete;
-    for health in [
-        MountHealth::Healthy,
-        MountHealth::Syncing,
-        MountHealth::Healthy,
-    ] {
-        row.health = health;
-        assert_eq!(progress::sync_label(Some(&view), Some(&row)), "Ready");
-    }
-    row.health = MountHealth::Retrying;
-    assert_eq!(progress::sync_label(Some(&view), Some(&row)), "Retrying");
-    row.health = MountHealth::Failed;
+fn source_form_validates_modes_limits_and_storage_references() {
+    let mut form = MountForm::new(
+        &json!({"name":"workspace","source":{"kind":"local","path":"/srv/workspace"}}),
+    );
+    assert!(matches!(
+        form.definition(None).unwrap().source,
+        MountSource::Local { .. }
+    ));
+    form.kind = "garage".into();
+    form.endpoint = "https://objects.example.com".into();
+    form.region = "garage".into();
+    form.bucket = "data".into();
+    form.prefix = "workspace/".into();
+    form.provider = "provider-id".into();
+    form.connection = Some(firemage_wire::OutboundConnection {
+        route: firemage_wire::OutboundRoute::Proxy {
+            proxy: "11111111-1111-1111-1111-111111111111".into(),
+        },
+        dns: Some(firemage_wire::DestinationDns::Server),
+    });
+    assert!(matches!(
+        form.definition(None).unwrap().source,
+        MountSource::S3 {
+            backend: S3Backend::Garage,
+            connection: Some(_),
+            ..
+        }
+    ));
+    form.baseline_revisions = 17;
     assert_eq!(
-        progress::sync_label(Some(&view), Some(&row)),
-        "Needs attention"
+        form.definition(None).unwrap().limits.max_baseline_revisions,
+        17
+    );
+    form.file_mode = "4755".into();
+    assert!(form.definition(None).is_err());
+    form.file_mode = "0644".into();
+    form.limits[0] = "zero".into();
+    assert!(form.definition(None).is_err());
+}
+
+#[test]
+fn section_summaries_follow_the_draft() {
+    let mut form = MountForm::new(
+        &json!({"name":"datasets","source":{"kind":"s3","backend":"garage","bucket":"datasets","prefix":"project/"}}),
+    );
+    assert_eq!(form.source_summary(), "Garage · datasets/project/");
+    assert_eq!(
+        form.synchronization_summary(),
+        "Host wins · 1 include · 10 exclude"
+    );
+    assert_eq!(form.permissions_summary(), "Files 0644 · Directories 0755");
+    assert_eq!(form.limits_summary(), "Defaults");
+    form.kind = "local".into();
+    form.path = "/srv/data".into();
+    form.conflict = "vm-wins".into();
+    form.ignores = "target/".into();
+    form.uid = "1000".into();
+    form.limits[5] = "1".into();
+    assert_eq!(form.source_summary(), "Server directory · /srv/data");
+    assert_eq!(
+        form.synchronization_summary(),
+        "VM wins · 1 include · 1 exclude"
+    );
+    assert_eq!(
+        form.permissions_summary(),
+        "Files 0644 · Directories 0755 · UID 1000"
+    );
+    assert_eq!(form.limits_summary(), "Custom");
+}
+
+/// New and renamed mounts follow the alias rule; an edit may keep the stored name.
+#[test]
+fn mount_names_follow_the_rule_unless_kept() {
+    let form = MountForm::new(
+        &json!({"name":"work_space","source":{"kind":"local","path":"/srv/workspace"}}),
+    );
+    let error = form.definition(None).unwrap_err();
+    assert!(error.starts_with("mount name must be"), "{error}");
+    assert!(form.definition(Some("work_space")).is_ok());
+}
+
+#[test]
+fn include_defaults_and_explicit_empty_lists_round_trip() {
+    let value = json!({"name":"workspace","source":{"kind":"local","path":"/srv/workspace"}});
+    let mut form = MountForm::new(&value);
+    assert_eq!(form.includes, "**");
+    assert_eq!(form.definition(None).unwrap().include, vec!["**"]);
+    form.includes = "src/**\nCargo.toml".into();
+    form.ignores = "src/generated/**".into();
+    let definition = form.definition(None).unwrap();
+    let restored = MountForm::new(&serde_json::to_value(definition).unwrap());
+    assert_eq!(restored.includes, form.includes);
+    assert_eq!(restored.ignores, form.ignores);
+    form.includes.clear();
+    let definition = form.definition(None).unwrap();
+    assert!(definition.include.is_empty());
+    assert!(
+        MountForm::new(&serde_json::to_value(definition).unwrap())
+            .includes
+            .is_empty()
     );
 }
 
 #[test]
-fn known_changes_sync_but_routine_scans_remain_ready() {
-    use firemage_mount_types::{SyncActivity, SyncPhase, VmMountStatus};
-    let view: VmMountStatus = serde_json::from_value(json!({
-        "availability":"current","phase":"active","run_token":"run",
-        "mounts":[{"mount_id":"mount","guest_path":"/workspace","startup":"background",
-            "run_token":"run","binding_generation":1,"initial":"complete","health":"syncing"}]
-    }))
-    .unwrap();
-    let mut activity = SyncActivity {
-        phase: SyncPhase::ScanningSource,
-        ..Default::default()
-    };
-    let label = |activity: &SyncActivity| {
-        sync_label_with_activity(Some(&view), view.mounts.first(), Some(activity))
-    };
-    assert_eq!(label(&activity), "Ready");
-    activity.phase = SyncPhase::Applying;
-    activity.operations_total = Some(4);
-    activity.operations_completed = 2;
-    assert_eq!(label(&activity), "Syncing");
+fn s3_connection_retains_proxy_dns_and_explicit_direct_replaces_it() {
+    let value = json!({"id":"mount-id","name":"source","source":{"kind":"s3","backend":"garage","endpoint":"https://objects.example.com","region":"garage","bucket":"bucket","prefix":"","credential_provider":"provider-id","connection":{"route":{"mode":"proxy","proxy":"11111111-1111-1111-1111-111111111111"},"dns":"proxy"}}});
+    let mut form = MountForm::new(&value);
+    let serialized = serde_json::to_value(form.definition(Some("source")).unwrap()).unwrap();
     assert_eq!(
-        progress_label(label(&activity), Some(&activity)),
-        "Syncing (50%)"
+        serialized["source"]["connection"],
+        value["source"]["connection"]
     );
-    activity.phase = SyncPhase::Committing;
-    activity.operations_completed = 4;
+    form.connection = Some(firemage_wire::OutboundConnection::direct());
+    let serialized = serde_json::to_value(form.definition(Some("source")).unwrap()).unwrap();
     assert_eq!(
-        progress_label(label(&activity), Some(&activity)),
-        "Syncing (99%)"
+        serialized["source"]["connection"],
+        json!({"route":{"mode":"direct"}})
     );
-    activity.phase = SyncPhase::Complete;
-    assert_eq!(label(&activity), "Ready");
+    assert!(serialized["source"]["upstream_proxy"].is_null());
 }

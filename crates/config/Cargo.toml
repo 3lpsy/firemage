@@ -1,26 +1,30 @@
 [package]
 name = "firemage-config"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-firemage-update = { path = "../update" }
-firemage-outbound-types = { path = "../outbound-types" }
-firemage-hardware-types = { path = "../hardware-types" }
-firemage-unix-tunnel = { path = "../unix-tunnel" }
-firemage-credentials-types = { path = "../credentials-types" }
-anyhow.workspace = true
-ipnet.workspace = true
-libc.workspace = true
-serde.workspace = true
-toml.workspace = true
-clap.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
-url.workspace = true
-tempfile.workspace = true
+firemage-errors = { workspace = true }
+firemage-update = { workspace = true }
+firemage-outbound-types = { workspace = true }
+firemage-hardware-types = { workspace = true }
+firemage-unix-tunnel = { workspace = true }
+firemage-credentials-types = { workspace = true }
+anyhow = { workspace = true }
+ipnet = { workspace = true }
+libc = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+url = { workspace = true }
+tempfile = { workspace = true }
 
-firemage-egress-policy = { path = "../egress-policy" }
-firemage-redact = { path = "../redact" }
-firemage-wire = { path = "../wire" }
+firemage-egress-policy = { workspace = true }
+firemage-redact = { workspace = true }
+firemage-wire = { workspace = true }
+
+[lints]
+workspace = true

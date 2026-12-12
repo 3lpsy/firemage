@@ -53,3 +53,10 @@ pub enum AdvancedTab {
     FirecrackerLogs,
     FirecrackerApi,
 }
+/// Sub tabs grouped under Logs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LogsTab {
+    #[default]
+    VmLogs,
+    Serial,
+}

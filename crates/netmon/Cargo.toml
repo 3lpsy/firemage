@@ -1,21 +1,25 @@
 [package]
 name = "firemage-netmon"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-nix = { version = "0.29", features = ["socket"] }
-anyhow.workspace = true
-libc.workspace = true
-serde_json.workspace = true
-tokio.workspace = true
-tracing.workspace = true
-firemage-wire = { path = "../wire" }
-etherparse = "0.21"
-netlink-packet-netfilter = "0.4"
-netlink-packet-core = "0.9"
+nix = { workspace = true, features = ["socket"] }
+anyhow = { workspace = true }
+libc = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+firemage-wire-network.workspace = true
+etherparse = { workspace = true }
+netlink-packet-netfilter = { workspace = true }
+netlink-packet-core = { workspace = true }
 
 [dev-dependencies]
-nix = { version = "0.29", features = ["fs"] }
-tempfile.workspace = true
+nix = { workspace = true, features = ["fs"] }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

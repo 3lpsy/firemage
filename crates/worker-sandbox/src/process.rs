@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use std::process::Child;
 
 /// A launched worker. Dropping it kills and reaps the child.

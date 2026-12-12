@@ -18,13 +18,15 @@ impl Runtime {
     ) -> anyhow::Result<()> {
         let _configuration = self.lock(&format!("mount-config:{id}")).await;
         let row = firemage_queries::mount_owned(&self.db, owner, id).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             row.revision == revision && revision > 0,
             "mount definition changed; reload it and reconnect source"
         );
         let definition: MountDefinition = serde_json::from_str(&row.spec)?;
         let MountSource::Remote { endpoint_id } = definition.source else {
-            anyhow::bail!("mount source is not a remote directory")
+            return Err(firemage_errors::invalid!(
+                "mount source is not a remote directory"
+            ));
         };
         anyhow::ensure!(epoch > 0, "invalid source lease epoch");
         let worker = self.ensure_mount_worker_locked(owner, id, true).await?;

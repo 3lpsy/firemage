@@ -107,7 +107,6 @@ impl SocksUdpAssociation {
 }
 
 #[cfg(test)]
-#[path = "tests/socks_udp_tests.rs"]
 mod tests;
 
 async fn select_relay(

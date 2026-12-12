@@ -38,14 +38,18 @@ impl Layout {
             Self::Batch(count) => count,
         }
     }
-    pub(super) fn slot(self, index: usize) -> CString {
-        assert!(index < self.count());
+    pub(super) fn slot(self, index: usize) -> std::io::Result<CString> {
+        if index >= self.count() {
+            return Err(std::io::Error::other("invalid mount staging slot"));
+        }
         match self {
-            Self::Single => CString::new("entry").unwrap(),
-            Self::Batch(_) => CString::new(format!("slot-{index:02}")).unwrap(),
+            Self::Single => Ok(c"entry".to_owned()),
+            Self::Batch(_) => {
+                CString::new(format!("slot-{index:02}")).map_err(std::io::Error::other)
+            }
         }
     }
     pub(super) fn is_allowed(self, name: &[u8]) -> bool {
-        (0..self.count()).any(|index| self.slot(index).as_bytes() == name)
+        (0..self.count()).any(|index| self.slot(index).is_ok_and(|slot| slot.as_bytes() == name))
     }
 }

@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -63,7 +63,7 @@ impl HardwareIdentity {
 
     pub fn ensure_valid(&self) -> Result<()> {
         match self {
-            Self::Usbmuxd { udid } => ensure!(
+            Self::Usbmuxd { udid } => firemage_errors::ensure_valid!(
                 (8..=128).contains(&udid.len())
                     && udid.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'),
                 "invalid usbmuxd device identifier"
@@ -74,20 +74,20 @@ impl HardwareIdentity {
                 observation,
                 ..
             } => {
-                ensure!(
+                firemage_errors::ensure_valid!(
                     descriptor_sha256.len() == 64
                         && descriptor_sha256
                             .bytes()
                             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
                     "invalid USB descriptor fingerprint"
                 );
-                ensure!(
+                firemage_errors::ensure_valid!(
                     serial.as_ref().is_none_or(|serial| !serial.is_empty()
                         && serial.len() <= 255
                         && !serial.chars().any(char::is_control)),
                     "invalid USB serial number"
                 );
-                ensure!(
+                firemage_errors::ensure_valid!(
                     observation.is_none_or(|id| !id.is_nil())
                         && (observation.is_some() || serial.is_some()),
                     "raw USB requires a current observation or durable serial identity"
@@ -105,7 +105,7 @@ impl HardwareIdentity {
 }
 
 pub fn ensure_bluetooth_address(value: &str) -> Result<()> {
-    ensure!(
+    firemage_errors::ensure_valid!(
         value.len() == 17
             && value.bytes().enumerate().all(|(i, b)| {
                 if i % 3 == 2 {
@@ -121,7 +121,7 @@ pub fn ensure_bluetooth_address(value: &str) -> Result<()> {
 }
 
 pub fn ensure_hardware_alias(alias: &str) -> Result<()> {
-    ensure!(
+    firemage_errors::ensure_valid!(
         !alias.is_empty()
             && alias.len() <= 64
             && alias

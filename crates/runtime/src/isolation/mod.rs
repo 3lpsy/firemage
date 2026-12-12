@@ -5,10 +5,8 @@ mod host;
 mod identity;
 mod launch;
 mod policy;
+mod resources;
 pub(crate) use host::*;
-pub use host::{ensure_trusted_path, executable};
-mod range;
-pub use range::{ensure_reserved_range, reserved_range_overlaps};
 
 mod snapshots;
 

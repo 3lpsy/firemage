@@ -25,8 +25,8 @@ impl VmConfigDocument {
     /// Portability gate: aliases instead of catalog ids, no attached socket, no catalog kernel
     /// as a disk. `allow_local` admits `Asset::Local` disks (manifests); exports refuse them.
     pub fn ensure_portable(&self, allow_local: bool) -> anyhow::Result<()> {
-        anyhow::ensure!(self.version == 1, "unsupported VM config version");
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(self.version == 1, "unsupported VM config version");
+        firemage_errors::ensure_valid!(
             self.vm.services.is_empty()
                 && self.vm.mounts.is_empty()
                 && self.vm.kernel.is_none()
@@ -35,7 +35,7 @@ impl VmConfigDocument {
                 && self.vm.egress_policies.is_empty(),
             "use kernel, asset, mount and egress policy aliases, not catalog filenames or IDs"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.vm.socket.is_none(),
             "external socket configurations cannot be exported or imported"
         );
@@ -46,7 +46,7 @@ impl VmConfigDocument {
             .chain(self.vm.initrd.iter())
             .chain(self.vm.drives.iter().map(|drive| &drive.asset))
         {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 !matches!(asset, Asset::Kernel { .. })
                     && (allow_local || !matches!(asset, Asset::Local { .. })),
                 "local disk paths cannot be exported or imported; use an OCI image or verified remote disk"
@@ -58,32 +58,32 @@ impl VmConfigDocument {
         self.egress_policy_aliases
             .ensure_valid(crate::ensure_asset_alias)?;
         if !self.egress_policy_aliases.is_empty() {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 self.vm.egress.is_none(),
                 "choose an egress policy alias or legacy inline policy, not both"
             );
         }
         if let Some(alias) = &self.userdata_alias {
             crate::ensure_asset_alias(alias)?;
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 self.vm.userdata.is_none(),
                 "choose inline userdata or a userdata asset alias, not both"
             );
         }
-        anyhow::ensure!(self.mounts.len() <= 32, "too many mount attachments");
+        firemage_errors::ensure_valid!(self.mounts.len() <= 32, "too many mount attachments");
         let mut names = std::collections::BTreeSet::new();
         let mut mounts = Vec::with_capacity(self.mounts.len());
         for (index, mount) in self.mounts.iter().enumerate() {
             mount.validate()?;
-            anyhow::ensure!(names.insert(&mount.name), "duplicate mount alias");
+            firemage_errors::ensure_valid!(names.insert(&mount.name), "duplicate mount alias");
             mounts.push(mount.resolve(format!("00000000-0000-4000-8000-{index:012x}")));
         }
         crate::validate_mount_attachments(&mounts)?;
-        anyhow::ensure!(self.services.len() <= 32, "too many service attachments");
+        firemage_errors::ensure_valid!(self.services.len() <= 32, "too many service attachments");
         let mut services = std::collections::BTreeSet::new();
         for service in &self.services {
             service.ensure_valid()?;
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 services.insert((&service.name, &service.route)),
                 "duplicate service attachment"
             );
@@ -143,6 +143,10 @@ pub struct VmConfigImport {
     /// Keep the document's guest address instead of taking a suggestion; fails when taken.
     #[serde(default)]
     pub keep_address: bool,
+    /// Replacing an existing VM whose document names a different root image rebuilds its
+    /// root disk first; volumes are kept and root data is lost.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rebuild: bool,
 }
 
 /// The document holds environment values and userdata; only its size prints.
@@ -152,6 +156,7 @@ impl std::fmt::Debug for VmConfigImport {
             .field("toml", &firemage_redact::Len(self.toml.len()))
             .field("name", &self.name)
             .field("keep_address", &self.keep_address)
+            .field("rebuild", &self.rebuild)
             .finish()
     }
 }
@@ -169,5 +174,4 @@ pub struct ConfigReference {
 }
 
 #[cfg(test)]
-#[path = "tests/vm_config_tests.rs"]
 mod tests;

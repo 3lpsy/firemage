@@ -8,13 +8,13 @@ slow-timeout = { period = "60s", terminate-after = 4 }
 
 # The 50k journal test needs the runner's full I/O budget.
 [[profile.default.overrides]]
-filter = "package(firemage-mount-sync) & test(=fifty_thousand_entries_with_two_attachments_persist)"
+filter = "package(firemage-mount-sync) & test(=journal_size::fifty_thousand_entries_with_two_attachments_persist)"
 threads-required = "num-test-threads"
 slow-timeout = { period = "60s", terminate-after = 10 }
 
 # Reserve I/O for the concurrent ancestor-swap security check.
 [[profile.default.overrides]]
-filter = "package(firemage-mount-fs) & test(=concurrent_ancestor_swaps_never_follow_outside_symlinks)"
+filter = "package(firemage-mount-fs) & test(=confinement::concurrent_ancestor_swaps_never_follow_outside_symlinks)"
 threads-required = "num-test-threads"
 
 # Stateful command matrices need the I/O budget without competing with timed PTY tests.
@@ -26,6 +26,3 @@ threads-required = "num-test-threads"
 [[profile.default.overrides]]
 filter = "package(firemage-server) & (test(=update_install::execute::tests::update_failed_exec_restores_original_without_touching_schema) | test(=update_install::execute::tests::update_reexec_retains_data_lock_argv_environment_and_completion_journal))"
 threads-required = "num-test-threads"
-
-[profile.ci.junit]
-path = "junit.xml"

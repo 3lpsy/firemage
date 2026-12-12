@@ -30,7 +30,7 @@ fn Step(crumb: Crumb, onback: Option<EventHandler<()>>, busy: bool) -> Element {
                 "{crumb.label}"
             }
         } else {
-            a { href: crumb.href, "{crumb.label}" }
+            Link { to: crumb.href, "{crumb.label}" }
         }
         span { "/" }
     }

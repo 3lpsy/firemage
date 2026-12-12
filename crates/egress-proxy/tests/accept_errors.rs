@@ -1,7 +1,10 @@
+#![cfg(test)]
+
 //! Alone in its binary: it lowers the process-wide open-file limit.
 use firemage_egress_policy::{EgressPolicy, TcpTunnel, UpstreamRoute};
 use firemage_egress_proxy::EgressManager;
 use firemage_outbound::NoSecrets;
+use firemage_test_support::reserve_port;
 use nix::sys::resource::{Resource, getrlimit, setrlimit};
 use std::{net::Ipv4Addr, sync::Arc, time::Duration};
 use tokio::{
@@ -44,11 +47,7 @@ async fn descriptor_exhaustion_does_not_end_a_shared_listener() {
     let directory = tempfile::tempdir().unwrap();
     let manager = EgressManager::new(directory.path()).await.unwrap();
     let target = echo().await;
-    let proxy = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let proxy = reserve_port();
     let policy = EgressPolicy {
         socks_listener: None,
         socks: Vec::new(),

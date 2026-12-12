@@ -1,4 +1,5 @@
 use dioxus::prelude::*;
+use firemage_webui_component_code::{CodeEditor, Syntax};
 use firemage_webui_component_controls::*;
 use firemage_webui_provider_api::{pretty, request};
 use firemage_webui_provider_auth::use_auth;
@@ -16,10 +17,11 @@ pub fn Metadata(id: String, initial: Value, onchanged: EventHandler<()>) -> Elem
                 "Firecracker MMDS v2 serves JSON over IPv4 inside the guest. Use dual stack if the guest also needs IPv6, or an isolated network for metadata without external access. The guest must request an MMDS session token."
             }
         }
-        Editor {
+        CodeEditor {
             label: "Metadata JSON",
             id: "vm-metadata",
             value,
+            syntax: Syntax::Json,
             rows: 12,
             disabled: !auth.is_admin(),
         }

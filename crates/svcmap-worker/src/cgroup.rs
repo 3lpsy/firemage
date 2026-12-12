@@ -107,7 +107,6 @@ fn remove_abandoned_groups(parent: &Path) {
 }
 
 #[cfg(test)]
-#[path = "tests/cgroup_tests.rs"]
 mod tests;
 impl Drop for Cgroup {
     fn drop(&mut self) {

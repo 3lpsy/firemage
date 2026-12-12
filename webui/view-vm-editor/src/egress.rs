@@ -43,7 +43,13 @@ pub fn EgressFields(
             p { class: "small muted", "Choose a Firemage-only network to select a controlled egress policy." }
             if !selected.is_empty() || base()["socks_listener"].is_object() {
                 p { class: "small", "This draft has controlled egress settings. Choose a Firemage-only network or clear them before saving." }
-                button { r#type: "button", onclick: move |_| { let mut value = base(); value["egress_policies"] = json!([]); value.as_object_mut().unwrap().remove("egress_policy"); value.as_object_mut().unwrap().remove("socks_listener"); base.set(value); }, "Clear controlled egress" }
+                button { r#type: "button", onclick: move |_| {
+                    if let Some(spec) = base.write().as_object_mut() {
+                        spec.insert("egress_policies".into(), json!([]));
+                        spec.remove("egress_policy");
+                        spec.remove("socks_listener");
+                    }
+                }, "Clear controlled egress" }
             }
             if let Some(Err(message)) = networks.read().as_ref() { Notice { message: message.clone() } }
         }

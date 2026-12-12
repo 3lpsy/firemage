@@ -1,0 +1,23 @@
+[package]
+name = "firemage-trace-context"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Records this test binary's spans in memory, for tests of what a unit exports.
+capture = ["dep:opentelemetry_sdk"]
+
+[dependencies]
+http = { workspace = true }
+opentelemetry = { workspace = true }
+opentelemetry_sdk = { workspace = true, optional = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+firemage-logging = { workspace = true, features = ["capture"] }
+tokio = { workspace = true }
+
+[lints]
+workspace = true

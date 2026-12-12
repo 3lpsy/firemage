@@ -9,8 +9,12 @@ pub struct FilterRules {
 }
 impl Default for FilterRules {
     fn default() -> Self {
-        Self::new(&firemage_mount_types::default_include_patterns(), &[])
-            .expect("default mount filter")
+        let patterns = firemage_mount_types::default_include_patterns();
+        Self {
+            include: IgnoreRules::compile(&patterns, true),
+            exclude: IgnoreRules::default(),
+            patterns: patterns.into_iter().map(String::into_bytes).collect(),
+        }
     }
 }
 impl FilterRules {
@@ -93,13 +97,13 @@ impl FilterRules {
             .map(|(path, _)| path.clone())
             .collect();
         for path in selected.clone() {
-            for parent in ancestors(&path)? {
+            for parent in path.ancestors() {
                 selected.insert(parent);
             }
         }
         for (path, entry) in manifest.iter() {
             if !selected.contains(path) {
-                retained.extend(ancestors(path)?);
+                retained.extend(path.ancestors());
                 if matches!(entry.kind, EntryKind::Directory) {
                     retained.push(path.clone());
                 }
@@ -123,12 +127,4 @@ impl FilterRules {
         retained.dedup();
         Ok(())
     }
-}
-fn ancestors(path: &RelativePath) -> io::Result<Vec<RelativePath>> {
-    path.as_bytes()
-        .iter()
-        .enumerate()
-        .filter(|(_, byte)| **byte == b'/')
-        .map(|(at, _)| RelativePath::new(&path.as_bytes()[..at]).map_err(io::Error::other))
-        .collect()
 }

@@ -1,0 +1,26 @@
+[package]
+name = "firemage-guest-control"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+firemage-guest-control-protocol = { workspace = true }
+firemage-guest-protocol = { workspace = true }
+firemage-guest-session = { workspace = true }
+firemage-guest-workload = { workspace = true }
+firemage-mount-fs = { workspace = true }
+firemage-mount-protocol = { workspace = true }
+firemage-mount-sync = { workspace = true }
+firemage-mount-types = { workspace = true }
+libc = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

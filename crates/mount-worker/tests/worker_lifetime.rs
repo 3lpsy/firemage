@@ -1,4 +1,7 @@
+#![cfg(test)]
+
 //! CORE-068: a worker spawned from a pooled blocking thread must outlive that thread.
+#![allow(unsafe_code)]
 use firemage_mount_types::{MountDefinition, MountSource, Permissions};
 use firemage_mount_worker::{WorkerConfig, WorkerHandle};
 use std::{

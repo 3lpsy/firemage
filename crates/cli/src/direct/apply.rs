@@ -1,18 +1,27 @@
-use crate::backend::Backend;
-use crate::manifest::uploads::{push, secrets};
+use firemage_cli_manifest::uploads::{push, secrets};
+use firemage_cli_support::backend::Backend;
+use firemage_cli_support::upsert;
 use firemage_doctor::Scope;
 use std::path::Path;
 
+/// `direct apply` flags; `rebuild` rebuilds existing VMs whose document names a new image.
+pub struct Options {
+    pub no_run: bool,
+    pub from: Option<String>,
+    pub quiet: bool,
+    pub rebuild: bool,
+}
+
 /// Upserts every manifest resource by name or alias, then runs the VMs in order and stops
 /// at the first failure. Re-running is idempotent.
-pub async fn apply(
-    backend: &Backend,
-    path: &Path,
-    no_run: bool,
-    from: Option<String>,
-    quiet: bool,
-) -> anyhow::Result<()> {
-    let direct = backend.direct().expect("direct backend");
+pub async fn apply(backend: &Backend, path: &Path, options: Options) -> anyhow::Result<()> {
+    let Options {
+        no_run,
+        from,
+        quiet,
+        rebuild,
+    } = options;
+    let direct = backend.require_direct()?;
     let resolved = firemage_manifest::load(path)?.resolve()?;
     for warning in resolved.validate()? {
         eprintln!("warning: {warning}");
@@ -38,7 +47,7 @@ pub async fn apply(
     firemage_manifest_apply::apply_resource_catalog(direct.runtime(), &direct.owner, &document)
         .await?;
     for network in &resolved.networks {
-        crate::upsert::network(backend, network.clone()).await?;
+        upsert::network(backend, network.clone()).await?;
     }
     firemage_manifest_apply::apply_credential_trust(direct.runtime(), &direct.owner, &document)
         .await?;
@@ -50,6 +59,7 @@ pub async fn apply(
     let options = firemage_runtime::ImportOptions {
         allow_local: true,
         keep_address: true,
+        rebuild: false,
     };
     firemage_manifest_apply::apply_service_catalog(
         direct.runtime(),
@@ -61,7 +71,7 @@ pub async fn apply(
     let mut ids = Vec::new();
     for vm in &resolved.vms {
         let toml = toml::to_string(&vm.document)?;
-        ids.push(crate::upsert::vm_document(backend, toml, None).await?.id);
+        ids.push(upsert::vm_document(backend, toml, None, rebuild).await?.id);
     }
     firemage_manifest_apply::apply_credential_bindings(direct.runtime(), &direct.owner, &document)
         .await?;
@@ -79,8 +89,14 @@ pub async fn apply(
             }
         }
         eprintln!("running {name} ({id})");
-        let outcome =
-            super::run::run_vm(backend, &id, vm.overrides.clone(), &vm.outputs, quiet).await?;
+        let outcome = firemage_cli_support::direct::run_vm(
+            backend,
+            &id,
+            vm.overrides.clone(),
+            &vm.outputs,
+            quiet,
+        )
+        .await?;
         outcome.report();
         if outcome.exit_code != 0 {
             std::process::exit(outcome.exit_code);

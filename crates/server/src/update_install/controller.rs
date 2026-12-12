@@ -1,5 +1,7 @@
 use super::target::Target;
-use firemage_runtime::{Runtime, UpdateFreeze};
+use anyhow::Context;
+use firemage_runtime::Runtime;
+use firemage_runtime_host::UpdateFreeze;
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Default)]
@@ -41,12 +43,7 @@ impl UpdateController {
         if runtime.config.firemage_guest_bin_path.is_some() || runtime.config.webui_dir.is_some() {
             problems.push("External guest helpers or web assets require a manual update".into());
         }
-        let database = runtime.config.database();
-        let is_memory_mode = reqwest::Url::parse(&database).ok().is_some_and(|url| {
-            url.query_pairs()
-                .any(|(name, value)| name == "mode" && value == "memory")
-        });
-        if !database.starts_with("sqlite:") || database.contains(":memory:") || is_memory_mode {
+        if !firemage_queries::is_persistent_sqlite(&runtime.config.database()) {
             problems.push("Updates require a persistent SQLite database".into());
         }
         if let Err(error) = Target::current() {
@@ -61,7 +58,7 @@ impl UpdateController {
     pub async fn begin(&self, runtime: &Runtime) -> anyhow::Result<UpdateReservation> {
         let freeze = runtime.freeze_for_update().await?;
         let problems = self.prerequisites(runtime).await;
-        anyhow::ensure!(problems.is_empty(), "{}", problems.join("; "));
+        firemage_errors::ensure_state!(problems.is_empty(), "{}", problems.join("; "));
         Ok(UpdateReservation {
             controller: self.clone(),
             runtime: runtime.clone(),
@@ -86,10 +83,18 @@ impl UpdateController {
         self.0.stop.cancelled().await;
     }
     pub(crate) fn is_pending(&self) -> bool {
-        self.0.pending.lock().unwrap().is_some()
+        self.0
+            .pending
+            .lock()
+            .map_or(true, |pending| pending.is_some())
     }
-    pub(crate) fn take(&self) -> Option<Install> {
-        self.0.pending.lock().unwrap().take()
+    pub(crate) fn take(&self) -> anyhow::Result<Option<Install>> {
+        Ok(self
+            .0
+            .pending
+            .lock()
+            .map_err(|_| anyhow::anyhow!("pending update state is poisoned"))?
+            .take())
     }
     pub fn status(
         &self,
@@ -101,7 +106,7 @@ impl UpdateController {
 impl UpdateReservation {
     pub fn stage(&self, version: &str) -> anyhow::Result<tempfile::NamedTempFile> {
         use std::os::unix::fs::MetadataExt;
-        let target = self.target.as_ref().unwrap();
+        let target = self.target.as_ref().context("update target is missing")?;
         let stage = target.stage()?;
         stage.as_file().sync_all()?;
         target.directory.sync_all()?;
@@ -117,8 +122,13 @@ impl UpdateReservation {
                 path: target
                     .path
                     .parent()
-                    .unwrap()
-                    .join(stage.path().file_name().unwrap()),
+                    .context("installed executable has no parent")?
+                    .join(
+                        stage
+                            .path()
+                            .file_name()
+                            .context("staged executable has no name")?,
+                    ),
                 device: metadata.dev(),
                 inode: metadata.ino(),
             }),
@@ -136,11 +146,19 @@ impl UpdateReservation {
         staged.as_file().sync_all()?;
         let staged = staged.into_temp_path();
         super::preflight::candidate(&staged, version, &self.runtime.config, None).await?;
-        self.target.as_ref().unwrap().ensure_current()?;
+        self.target
+            .as_ref()
+            .context("update target is missing")?
+            .ensure_current()?;
         let problems = self.runtime.update_vm_blockers().await?;
-        anyhow::ensure!(problems.is_empty(), "{}", problems.join("; "));
-        let mut pending = self.controller.0.pending.lock().unwrap();
-        anyhow::ensure!(pending.is_none(), "another update is pending");
+        firemage_errors::ensure_state!(problems.is_empty(), "{}", problems.join("; "));
+        let mut pending = self
+            .controller
+            .0
+            .pending
+            .lock()
+            .map_err(|_| anyhow::anyhow!("pending update state is poisoned"))?;
+        firemage_errors::ensure_state!(pending.is_none(), "another update is pending");
         let mut journal = firemage_engine::UpdateJournal::read(&self.runtime.config.data_dir())?
             .ok_or_else(|| anyhow::anyhow!("download journal is missing"))?;
         use std::os::unix::fs::MetadataExt;
@@ -152,12 +170,17 @@ impl UpdateReservation {
                 ),
             "staged update journal identity changed"
         );
+        let freeze = self
+            .freeze
+            .take()
+            .context("update lost its admission freeze")?;
+        let target = self.target.take().context("update target is missing")?;
         journal.phase = firemage_engine::UpdatePhase::Preparing;
         journal.message = "Update accepted; draining server operations".into();
         journal.save(&self.runtime.config.data_dir())?;
         *pending = Some(Install {
-            _freeze: self.freeze.take().unwrap(),
-            target: self.target.take().unwrap(),
+            _freeze: freeze,
+            target,
             staged,
             version: version.into(),
         });

@@ -21,7 +21,9 @@ impl Runtime {
         firemage_wire::ensure_alias("egress policy alias", &input.alias)?;
         let _credentials = self.lock("managed-identities").await;
         let _guard = self.lock("egress-catalog").await;
-        self.ensure_credential_pins(owner, pins).await?;
+        self.credentials()
+            .ensure_credential_pins(owner, pins)
+            .await?;
         self.validate_policy_input(owner, &input).await?;
         firemage_queries::insert_egress_policy(&self.db, owner, &input).await
     }
@@ -70,7 +72,9 @@ impl Runtime {
     ) -> anyhow::Result<firemage_orm::egress_policies::Model> {
         let _credentials = self.lock("managed-identities").await;
         let _guard = self.lock("egress-catalog").await;
-        self.ensure_credential_pins(owner, pins).await?;
+        self.credentials()
+            .ensure_credential_pins(owner, pins)
+            .await?;
         let previous = firemage_queries::egress_policy(&self.db, owner, id).await?;
         if u64::try_from(previous.revision)? != input.revision {
             return Err(firemage_queries::CatalogRevisionConflict.into());
@@ -186,7 +190,7 @@ impl Runtime {
         let _vm = self.lock(id).await;
         let row = firemage_queries::vm(&self.db, owner, id).await?;
         let mut spec: VmSpec = serde_json::from_str(&row.spec)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             spec.egress_policies.len() <= 1 || policy_ids.is_explicit_list(),
             "this VM has multiple egress policies; send policy_ids explicitly"
         );

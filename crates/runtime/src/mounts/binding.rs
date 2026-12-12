@@ -29,14 +29,14 @@ impl Runtime {
         guest: &GuestAttachmentConfig,
     ) -> anyhow::Result<()> {
         let definition = self.attached_mount_definition(owner, attachment).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             guest.include == definition.include,
             "mount {} include filters changed since this guest booted; stop the VM and start it again",
             definition.name
         );
         ensure_ordered_ignores_current(&guest.filter(), &definition.filter())?;
         let dropped = dropped_ignores(&guest.ignore, &definition.ignore);
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             dropped.is_empty(),
             "mount {} no longer ignores {} since this guest booted; stop the VM and start it again",
             definition.name,
@@ -61,7 +61,7 @@ pub(crate) fn ensure_ordered_ignores_current(
     guest: &firemage_mount_types::MountFilter,
     current: &firemage_mount_types::MountFilter,
 ) -> anyhow::Result<()> {
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         !(guest.is_ordered_ignore_required() || current.is_ordered_ignore_required())
             || guest.ignore == current.ignore,
         "ordered mount ignore rules changed since this guest booted; stop the VM and start it again"

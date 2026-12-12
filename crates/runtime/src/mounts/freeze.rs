@@ -7,7 +7,7 @@ impl Runtime {
         if spec.mounts.is_empty() {
             return Ok(());
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             self.is_mount_restore_pending(id, spec)?,
             "mounted VM requires a snapshot captured with its workload frozen"
         );
@@ -17,7 +17,7 @@ impl Runtime {
     pub(crate) fn is_mount_restore_pending(&self, id: &str, spec: &VmSpec) -> anyhow::Result<bool> {
         match std::fs::read(self.directory(id).join("mounts-frozen")) {
             Ok(actual) => {
-                anyhow::ensure!(
+                firemage_errors::ensure_state!(
                     actual == freeze_identity(spec)?,
                     "frozen mount attachments changed"
                 );

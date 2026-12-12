@@ -10,7 +10,9 @@ pub struct CredentialProviderInput {
 impl CredentialProviderInput {
     pub fn validate(&self) -> anyhow::Result<()> {
         crate::ensure_name(&self.name)?;
-        self.source.ensure_valid().map_err(anyhow::Error::msg)
+        self.source
+            .ensure_valid()
+            .map_err(|error| firemage_errors::invalid!("{error}"))
     }
 }
 

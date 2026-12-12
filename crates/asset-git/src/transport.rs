@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{
     FetchContext,
     failure::{Cause, Failure},
@@ -47,30 +48,47 @@ impl Operation {
     pub fn fail(&self, failure: Failure) -> anyhow::Error {
         self.failure
             .lock()
-            .expect("Git failure")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get_or_insert(failure);
         failure.into()
     }
     /// The first cause wins, and a recorded category already says more than any cause.
     pub fn record(&self, cause: Cause) {
-        if self.failure.lock().expect("Git failure").is_none() {
-            self.cause.lock().expect("Git cause").get_or_insert(cause);
+        if self
+            .failure
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_none()
+        {
+            self.cause
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get_or_insert(cause);
         }
     }
     /// The public text, carrying a recorded cause, over libgit2's class and code.
     pub fn fetch_error(&self, error: &git2::Error) -> anyhow::Error {
         let _ = self.ensure_active();
         let libgit2 = crate::failure::libgit2(error);
-        let failure = *self.failure.lock().expect("Git failure");
-        let cause = self.cause.lock().expect("Git cause").clone();
-        match (failure, cause) {
+        let failure = *self
+            .failure
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cause = self
+            .cause
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        // The remote or the route to it failed, whatever the cause: the request itself was sound.
+        let error = match (failure, cause) {
             (Some(failure), Some(cause)) => libgit2.context(cause.to_string()).context(failure),
             (Some(failure), None) => libgit2.context(failure),
             (None, Some(cause)) => libgit2.context(format!("Git fetch failed: {cause}")),
             (None, None) => {
                 libgit2.context("Git fetch failed; check source, ref, credentials and host trust")
             }
-        }
+        };
+        firemage_errors::mark(firemage_errors::Kind::Upstream, error)
     }
 }
 #[derive(Clone)]
@@ -123,7 +141,10 @@ pub(crate) struct Registration {
 }
 impl Drop for Registration {
     fn drop(&mut self) {
-        bindings().lock().expect("Git transports").remove(&self.url);
+        bindings()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.url);
     }
 }
 pub(crate) fn register(operation: Arc<Operation>, url: &str) -> anyhow::Result<Registration> {
@@ -148,7 +169,7 @@ pub(crate) fn register(operation: Arc<Operation>, url: &str) -> anyhow::Result<R
                         })?;
                         let binding = bindings()
                             .lock()
-                            .expect("Git transports")
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .get(key)
                             .cloned()
                             .ok_or_else(|| {
@@ -167,7 +188,7 @@ pub(crate) fn register(operation: Arc<Operation>, url: &str) -> anyhow::Result<R
     let is_https = match url::Url::parse(url)?.scheme() {
         "https" => true,
         "ssh" => false,
-        _ => anyhow::bail!("unsupported Git transport"),
+        _ => return Err(firemage_errors::invalid!("unsupported Git transport")),
     };
     let scheme = if is_https {
         "firemage-https"
@@ -175,14 +196,17 @@ pub(crate) fn register(operation: Arc<Operation>, url: &str) -> anyhow::Result<R
         "firemage-ssh"
     };
     let internal = format!("{scheme}://{}", uuid::Uuid::new_v4());
-    bindings().lock().expect("Git transports").insert(
-        internal.clone(),
-        Binding {
-            operation,
-            url: url.into(),
-            is_https,
-        },
-    );
+    bindings()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(
+            internal.clone(),
+            Binding {
+                operation,
+                url: url.into(),
+                is_https,
+            },
+        );
     Ok(Registration { url: internal })
 }
 pub(crate) fn operation(mut context: FetchContext) -> Arc<Operation> {

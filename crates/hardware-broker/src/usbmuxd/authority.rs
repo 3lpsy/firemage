@@ -47,7 +47,7 @@ impl UsbmuxdAuthority {
         for grant in grants {
             inventory
                 .read()
-                .expect("usbmuxd inventory lock")
+                .map_err(|_| anyhow::anyhow!("usbmuxd inventory unavailable"))?
                 .ensure_current(&grant.observation)?;
             ensure!(
                 grant.synthetic_id > 0
@@ -103,7 +103,14 @@ impl UsbmuxdAuthority {
     }
     pub fn ensure_current(&self) -> Result<()> {
         self.fence.ensure_open()?;
-        let inventory = self.inventory.read().expect("usbmuxd inventory lock");
+        let inventory = match self.inventory.read() {
+            Ok(inventory) => inventory,
+            Err(error) => {
+                drop(error);
+                self.revoke();
+                anyhow::bail!("hardware authorization inventory unavailable");
+            }
+        };
         if self
             .grants
             .values()
@@ -119,7 +126,7 @@ impl UsbmuxdAuthority {
         self.fence.revoke();
         self.listeners
             .lock()
-            .expect("usbmuxd listener lock")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
     }
     fn devices(&self) -> Vec<Value> {
@@ -136,7 +143,10 @@ impl UsbmuxdAuthority {
             }
             UsbmuxdRequest::Listen => {
                 let (tx, events) = mpsc::channel(32);
-                let mut listeners = self.listeners.lock().expect("usbmuxd listener lock");
+                let mut listeners = self
+                    .listeners
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("usbmuxd listeners unavailable"))?;
                 listeners.retain(|sender| !sender.is_closed());
                 ensure!(
                     listeners.len() < firemage_hardware_types::MAX_VM_STREAMS,

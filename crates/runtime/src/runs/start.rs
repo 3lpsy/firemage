@@ -16,7 +16,7 @@ impl Runtime {
         spec: &VmSpec,
         overrides: Option<RunOverrides>,
     ) -> anyhow::Result<String> {
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             firemage_queries::active_run(&self.db, &row.owner_id, &row.id)
                 .await?
                 .is_none(),
@@ -29,6 +29,7 @@ impl Runtime {
             None => spec.clone(),
         };
         self.ensure_isolation_policy(&effective)?;
+        self.settle_rebuild(row, spec).await?;
         *row = self.set_state(row.clone(), "starting", None, None).await?;
         self.ensure_fresh_base(&row.id, &effective).await?;
         self.materialize_assets(row, &effective).await?;
@@ -40,8 +41,10 @@ impl Runtime {
             .map(|overrides| serde_json::to_string(&overrides))
             .transpose()?;
         let run = firemage_queries::insert_run(&self.db, &row.owner_id, &row.id, recorded).await?;
+        tracing::info!(vm = %row.id, run = %run.id, number = run.number, overrides = run.overrides.is_some(), "job run created");
         let disks = self.run_disks(&row.id, &run.id, &effective);
         self.clone_run_disks(&row.id, &disks).await?;
+        tracing::debug!(vm = %row.id, run = %run.id, drives = disks.drives.len(), "job run disks cloned");
         self.launch_process(row, &effective, &disks, false).await?;
         self.prepare(row, fc, &effective, &disks).await?;
         self.ensure_live_update_active(&row.id)?;

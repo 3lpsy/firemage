@@ -131,5 +131,4 @@ pub(crate) fn event(id: u64, route: &str, protocol: ServiceProtocol) -> ServiceO
 }
 
 #[cfg(test)]
-#[path = "tests/relay_tests.rs"]
 mod tests;

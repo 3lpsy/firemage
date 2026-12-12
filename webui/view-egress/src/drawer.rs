@@ -68,7 +68,7 @@ pub fn Drawer(
                         h3 { "Associated VMs ({crate::catalog_model::usage(&value,\"vm\")})" }
                         for vm in value["vms"].as_array().into_iter().flatten() {
                             div { class: "catalog-reference-row",
-                                a { href: "#vms/{text(vm,\"id\")}", "{crate::catalog_model::vm_label(vm)}" }
+                                Link { to: format!("/vms/{}", text(vm, "id")), "{crate::catalog_model::vm_label(vm)}" }
                                 Status { value: text(vm,"state") }
                                 if let Some(message) = vm["error"].as_str() { span { class: "small", role: "alert", "{message}" } }
                             }
@@ -121,6 +121,9 @@ fn PolicyDetails(value: Value) -> Element {
                 strong { if crate::model::is_deny(rule) { "deny " } "{crate::model::rule_target(rule)}" }
                 p { class: "small", if crate::model::string(rule,"methods").is_empty() { "all methods" } else { "{crate::model::string(rule,\"methods\")}" } " · {text(rule,\"path_prefix\")}" if rule["timeout_secs"].is_number() { " · timeout {text(rule,\"timeout_secs\")} s" } }
                 if !crate::model::is_deny(rule) { p { class: "small purple", "Upstream: {crate::catalog_model::route_label(rule, &proxies)}" } }
+                // Manifests author these two; the inspector shows them and the editor keeps them.
+                if rule["clients"].as_array().is_some_and(|labels| !labels.is_empty()) { p { class: "small muted", "Client labels: {crate::model::string(rule,\"clients\")}" } }
+                if rule["rewrite_host"].is_string() { p { class: "small muted", "Connects to {text(rule,\"rewrite_host\")}" } }
                 if rule["websocket"].is_object() { span { class: "small purple", "WebSockets · idle {rule[\"websocket\"][\"idle_timeout_secs\"]} s" } }
                 for (name,source) in rule["headers"].as_object().into_iter().flatten() {
                     p { class: "small muted", "{name}: " if source["secret"].is_string() { "secret {text(source,\"secret\")}" } else { "configured value" } }
@@ -155,13 +158,13 @@ fn ProxyDetails(value: Value) -> Element {
         if crate::catalog_model::usage(&value,"server_trust") > 0 {
             h3 { "Server trust using this proxy" }
             for trust in value["server_trusts"].as_array().into_iter().flatten() {
-                div { class: "catalog-reference-row", a { href: "#credentials/trust/{text(trust,\"id\")}", "{text(trust,\"alias\")}" } }
+                div { class: "catalog-reference-row", Link { to: format!("/credentials/trust/{}", text(trust, "id")), "{text(trust,\"alias\")}" } }
             }
         }
         crate::proxy_fields::UdpCapability { value: value["udp_capability"].clone() }
         h3 { "Policies using this proxy" }
         for policy in value["policies"].as_array().into_iter().flatten() {
-            div { class: "catalog-reference-row", a { href: "#egress/policies/{text(policy,\"id\")}", "{text(policy,\"alias\")}" } }
+            div { class: "catalog-reference-row", Link { to: format!("/egress/policies/{}", text(policy, "id")), "{text(policy,\"alias\")}" } }
         }
         if crate::catalog_model::usage(&value,"policy") == 0 { p { class: "small muted", "No policies use this proxy." } }
     }

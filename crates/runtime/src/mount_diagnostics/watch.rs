@@ -28,25 +28,30 @@ impl Runtime {
         if watches.is_empty() {
             return;
         }
+        let vm = watches
+            .iter()
+            .map(|(vm, _)| vm.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
         let client = match self.mount_worker_client(mount).await {
             Ok(client) => client,
             Err(error) => {
-                tracing::debug!(mount, %error, "mount diagnostic watches await an available worker");
+                tracing::debug!(mount, vm, log_source = "mount", %error, "mount diagnostic watches await an available worker");
                 return;
             }
         };
-        let mount = mount.to_owned();
+        let owned = mount.to_owned();
         let outcome = crate::mount_status::blocking::read(move || {
             for (vm, watch) in watches {
                 if let Err(error) = client.watch_diagnostics(&vm, watch) {
-                    tracing::debug!(mount, vm, %error, "mount diagnostic watch was not acknowledged");
+                    tracing::debug!(mount = %owned, vm, log_source = "mount", %error, "mount diagnostic watch was not acknowledged");
                     if client.is_failed() { break; }
                 }
             }
             Ok(())
         }).await;
         if let Err(error) = outcome {
-            tracing::debug!(%error, "mount diagnostic watch registration deferred");
+            tracing::debug!(mount, vm, log_source = "mount", %error, "mount diagnostic watch registration deferred");
         }
     }
 }

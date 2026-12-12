@@ -37,7 +37,7 @@ impl JailFacts {
         let jailer = config.jailer.clone().unwrap_or_else(|| "jailer".into());
         let range = match (config.jailer_uid_base, config.jailer_uid_count) {
             (Some(base), Some(count)) => {
-                match firemage_runtime::reserved_range_overlaps(base, count) {
+                match firemage_runtime_host_checks::reserved_range_overlaps(base, count) {
                     Ok(overlaps) if overlaps.is_empty() => Ok(()),
                     Ok(overlaps) => Err(format!(
                         "jailer identity range overlaps {}",
@@ -50,7 +50,7 @@ impl JailFacts {
         };
         Self {
             is_root: is_root(),
-            jailer: firemage_runtime::executable(&jailer)
+            jailer: firemage_runtime_host_checks::executable(&jailer)
                 .map_err(|error| format!("{}: {error}", jailer.display())),
             range,
             // The jail base lives under the data directory, whose whole ancestry must be trusted.
@@ -62,7 +62,7 @@ impl JailFacts {
 
 /// Trust of a directory and its ancestors, or of its nearest existing ancestor while missing.
 pub(crate) fn directory_trust(path: &Path) -> DataDir {
-    let error = match firemage_runtime::ensure_trusted_path(path) {
+    let error = match firemage_runtime_host_checks::ensure_trusted_path(path) {
         Ok(_) => return DataDir::Trusted,
         Err(error) => error,
     };
@@ -73,7 +73,7 @@ pub(crate) fn directory_trust(path: &Path) -> DataDir {
         return DataDir::Untrusted(error.to_string());
     }
     DataDir::Missing(match nearest_existing(path) {
-        Some(ancestor) => firemage_runtime::ensure_trusted_path(&ancestor)
+        Some(ancestor) => firemage_runtime_host_checks::ensure_trusted_path(&ancestor)
             .map(drop)
             .map_err(|error| error.to_string()),
         None => Err(format!("{}: {error}", path.display())),

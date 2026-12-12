@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::HostEndpoint;
 use std::{
     io,

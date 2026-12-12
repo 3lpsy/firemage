@@ -1,3 +1,5 @@
+#![cfg(test)]
+#![allow(unsafe_code)]
 use firemage_svcmap::*;
 use firemage_svcmap_worker::*;
 use std::{
@@ -234,21 +236,18 @@ fn main() {
         return;
     }
     let args = libtest_mimic::Arguments::from_args();
-    let tests = vec![
-        libtest_mimic::Trial::test(
-            "worker_confinement_and_datagrams_requires_linux_user_namespaces_and_bwrap",
-            || {
-                tokio::runtime::Runtime::new()
-                    .unwrap()
-                    .block_on(async {
-                        tokio::time::timeout(std::time::Duration::from_secs(30), run())
-                            .await
-                            .unwrap()
-                    })
-                    .map_err(|error| error.to_string().into())
-            },
-        )
-        .with_ignored_flag(true),
-    ];
+    let tests = vec![libtest_mimic::Trial::test(
+        "worker_confinement_and_datagrams_requires_linux_user_namespaces_and_bwrap",
+        || {
+            tokio::runtime::Runtime::new()
+                .unwrap()
+                .block_on(async {
+                    tokio::time::timeout(std::time::Duration::from_secs(30), run())
+                        .await
+                        .unwrap()
+                })
+                .map_err(|error| error.to_string().into())
+        },
+    )];
     libtest_mimic::run(&args, tests).exit();
 }

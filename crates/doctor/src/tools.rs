@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::Check;
 use firemage_config::Server;
 use std::path::Path;

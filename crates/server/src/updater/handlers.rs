@@ -1,8 +1,15 @@
 use crate::{App, error::Result, identity::Identity};
 use axum::{Json, extract::State};
-use serde::Deserialize;
+use firemage_wire::{HostUpdateCheck, HostUpdateInstall as Install};
 use serde_json::{Value, json};
 
+/// The latest check result behind a brief lock; `running` admits one check at a time, so
+/// status and install never wait for a running check's downloads.
+#[derive(Default)]
+pub(crate) struct UpdateChecks {
+    pub(super) running: tokio::sync::Mutex<()>,
+    pub(super) latest: tokio::sync::Mutex<Option<Checked>>,
+}
 #[derive(Clone)]
 pub(crate) struct Checked {
     id: String,
@@ -10,32 +17,46 @@ pub(crate) struct Checked {
     manifest: firemage_update::Manifest,
     notes: Option<String>,
     checked: std::time::Instant,
+    target: Option<String>,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Install {
-    release_id: String,
-}
-
-pub(crate) async fn check(identity: Identity, State(app): State<App>) -> Result<Json<Value>> {
+pub(crate) async fn check(
+    identity: Identity,
+    State(app): State<App>,
+    input: Option<Json<Option<HostUpdateCheck>>>,
+) -> Result<Json<Value>> {
     identity.ensure_admin()?;
-    let mut cache = app
+    let target = input
+        .and_then(|Json(input)| input)
+        .and_then(|input| input.version);
+    if let Some(version) = &target {
+        firemage_wire::ensure_release_version(version)?;
+    }
+    let _running = app
         .update_checks
+        .running
         .try_lock()
-        .map_err(|_| anyhow::anyhow!("an update check is already running"))?;
+        .map_err(|_| firemage_errors::conflict!("an update check is already running"))?;
     let config = app.management.snapshot().updater();
-    crate::ensure!(config.enabled, "updater is disabled");
+    firemage_errors::ensure_state!(config.enabled, "updater is disabled");
     config.validate()?;
     firemage_update::public_key(config.key())?;
-    let client = app
-        .runtime
-        .updater_client(&identity.user.id, &config.outbound)
-        .await?
-        .with_deadline(tokio::time::Instant::now() + std::time::Duration::from_secs(30));
     let checked = async {
-        let (bytes, manifest) = super::transfer::manifest(&client, &config).await?;
+        if target.as_deref() == Some(env!("CARGO_PKG_VERSION")) {
+            return Ok::<_, anyhow::Error>(None);
+        }
+        let client = app
+            .runtime
+            .updater_client(&identity.user.id, &config.outbound)
+            .await?
+            .with_deadline(tokio::time::Instant::now() + std::time::Duration::from_secs(30));
+        let (bytes, manifest) =
+            super::transfer::selected_manifest(&client, &config, target.as_deref()).await?;
         manifest.host_artifact()?;
         if !manifest.is_newer_than(env!("CARGO_PKG_VERSION"))? {
+            crate::ensure!(
+                target.is_none(),
+                "requested version would downgrade the installed release"
+            );
             return Ok::<_, anyhow::Error>(None);
         }
         let notes = super::transfer::notes(&client, &config, &manifest).await;
@@ -45,17 +66,18 @@ pub(crate) async fn check(identity: Identity, State(app): State<App>) -> Result<
             manifest,
             notes,
             checked: std::time::Instant::now(),
+            target,
         }))
     }
     .await;
     match checked {
         Ok(checked) => {
-            *cache = checked;
+            *app.update_checks.latest.lock().await = checked.clone();
             app.record(&identity, "updater.check", "host").await?;
-            Ok(Json(view(&app, cache.as_ref()).await))
+            Ok(Json(view(&app, checked.as_ref()).await))
         }
         Err(error) => {
-            *cache = None;
+            *app.update_checks.latest.lock().await = None;
             app.record(&identity, "updater.check_failed", "host")
                 .await?;
             Err(error.into())
@@ -64,7 +86,7 @@ pub(crate) async fn check(identity: Identity, State(app): State<App>) -> Result<
 }
 pub(crate) async fn status(identity: Identity, State(app): State<App>) -> Result<Json<Value>> {
     identity.ensure_admin()?;
-    let checked = app.update_checks.lock().await.clone();
+    let checked = app.update_checks.latest.lock().await.clone();
     let mut result = view(&app, checked.as_ref()).await;
     result["last_update"] = match app.updates.status(&app.runtime)? {
         Some(journal) => {
@@ -93,7 +115,13 @@ pub(crate) async fn install(
     Json(input): Json<Install>,
 ) -> Result<Json<Value>> {
     identity.ensure_admin()?;
-    let result = install_selected(&app, &identity, input).await;
+    let install = install_selected(&app, &identity, input);
+    // Download and verification; the binary swap runs after the exporter has stopped.
+    let result = firemage_trace_context::operation_result(
+        firemage_trace_context::Operation::UpdateInstall,
+        install,
+    )
+    .await;
     if result.is_err() {
         app.record(&identity, "updater.install_failed", "host")
             .await?;
@@ -104,18 +132,19 @@ async fn install_selected(app: &App, identity: &Identity, input: Install) -> Res
     firemage_update::ensure_digest(&input.release_id)?;
     let checked = app
         .update_checks
+        .latest
         .lock()
         .await
         .clone()
-        .ok_or_else(|| anyhow::anyhow!("check for updates before installing"))?;
-    crate::ensure!(
+        .ok_or_else(|| firemage_errors::conflict!("check for updates before installing"))?;
+    firemage_errors::ensure_state!(
         checked.id == input.release_id
             && checked.checked.elapsed() <= std::time::Duration::from_secs(600),
         "release selection expired; check for updates again"
     );
     let reservation = app.updates.begin(&app.runtime).await?;
     let _config = app.runtime.lock("server-config").await;
-    crate::ensure!(
+    firemage_errors::ensure_state!(
         app.management.snapshot().updater() == checked.config && checked.config.enabled,
         "updater settings changed; check for updates again"
     );
@@ -123,8 +152,10 @@ async fn install_selected(app: &App, identity: &Identity, input: Install) -> Res
         .runtime
         .updater_client(&identity.user.id, &checked.config.outbound)
         .await?;
-    let (bytes, manifest) = super::transfer::manifest(&client, &checked.config).await?;
-    crate::ensure!(
+    let (bytes, manifest) =
+        super::transfer::selected_manifest(&client, &checked.config, checked.target.as_deref())
+            .await?;
+    firemage_errors::ensure_state!(
         firemage_update::digest(&bytes) == checked.id
             && manifest.is_newer_than(env!("CARGO_PKG_VERSION"))?,
         "release changed; check for updates again"

@@ -1,0 +1,15 @@
+[package]
+name = "firemage-server-secrets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+axum = { workspace = true }
+firemage-runtime = { workspace = true }
+firemage-server-extractors = { workspace = true }
+firemage-wire = { workspace = true }
+
+[lints]
+workspace = true

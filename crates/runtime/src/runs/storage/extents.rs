@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use std::{fs::File, os::fd::AsRawFd};
 
 const LAST: u32 = 0x1;
@@ -77,5 +78,4 @@ fn scan(allocated: u64, mut query: impl FnMut(&mut Map) -> bool) -> Option<u64> 
 }
 
 #[cfg(test)]
-#[path = "tests/extents_tests.rs"]
 mod tests;

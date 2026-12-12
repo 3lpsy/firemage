@@ -51,7 +51,7 @@ impl RunOverrides {
     /// Bounds the only input `VmSpec::validate` does not size itself.
     pub fn validate(&self) -> anyhow::Result<()> {
         if let Some(metadata) = &self.metadata {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 serde_json::to_vec(metadata)?.len() <= 64 * 1024,
                 "run metadata exceeds 64 KiB"
             );
@@ -172,7 +172,7 @@ pub struct RunDelete {
 }
 impl RunDelete {
     pub fn validate(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             (1..=256).contains(&self.ids.len()),
             "select 1-256 runs to delete"
         );
@@ -184,5 +184,4 @@ impl RunDelete {
 }
 
 #[cfg(test)]
-#[path = "tests/run_tests.rs"]
 mod tests;

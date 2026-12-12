@@ -159,5 +159,4 @@ fn burst_duration(rate: u64) -> Duration {
 }
 
 #[cfg(test)]
-#[path = "tests/rate_tests.rs"]
 mod tests;

@@ -187,5 +187,4 @@ impl FilesystemEndpoint {
 }
 
 #[cfg(test)]
-#[path = "tests/batch_tests.rs"]
 mod tests;

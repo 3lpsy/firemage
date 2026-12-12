@@ -1,3 +1,5 @@
+#![cfg(test)]
+#![allow(unsafe_code)]
 use firemage_unix_tunnel::{Grant, ReservedPeers, ResolvedGrant, authorize, connect};
 use libtest_mimic::{Arguments, Trial};
 use std::{
@@ -29,10 +31,12 @@ fn main() {
     libtest_mimic::run(
         &Arguments::from_args(),
         vec![
+            // Requires a home directory without shared-writable ancestors.
             Trial::test(
                 "connector_identity_restart_rejection_and_cancellation",
                 || run().map_err(|e| e.to_string().into()),
-            ),
+            )
+            .with_ignored_flag(true),
             Trial::test("connector_from_root_private_executable_directory", || {
                 private_executable().map_err(|error| error.to_string().into())
             })

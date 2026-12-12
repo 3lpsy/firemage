@@ -46,14 +46,14 @@ pub(crate) fn empty_tap(
             .routes
             .iter()
             .flatten()
-            .any(|row| fingerprints::references_device(row, tap)),
+            .any(|row| fingerprints::is_referencing_device(row, tap)),
         "unlabelled TAP has routes"
     );
     ensure!(
         !snapshot
             .nft_objects
             .iter()
-            .any(|object| super::legacy_proof::contains_string(object, tap)),
+            .any(|object| super::legacy_proof::is_string_present(object, tap)),
         "unlabelled TAP has firewall references"
     );
     Ok(link.index)

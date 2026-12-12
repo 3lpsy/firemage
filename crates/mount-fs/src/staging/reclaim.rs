@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use super::{MARKER, layout::Layout};
 use crate::sys;
 use firemage_mount_sync::changed;
@@ -77,13 +78,13 @@ pub(super) fn reclaim_with_visit(
     super::links::ensure_internal(root, &targets, max_entries, checkpoint, visit)?;
     for (slot, expected) in &slots {
         checkpoint()?;
-        if !sys::same(expected, &sys::stat_at(dir.as_raw_fd(), slot)?) {
+        if !sys::is_same(expected, &sys::stat_at(dir.as_raw_fd(), slot)?) {
             return Err(changed("staging entry changed before cleanup"));
         }
     }
     for (slot, expected) in slots {
         checkpoint()?;
-        if !sys::same(&expected, &sys::stat_at(dir.as_raw_fd(), slot)?) {
+        if !sys::is_same(&expected, &sys::stat_at(dir.as_raw_fd(), slot)?) {
             return Err(changed("staging entry changed during cleanup"));
         }
         sys::cvt(unsafe { libc::unlinkat(dir.as_raw_fd(), sys::cstring(slot)?.as_ptr(), 0) })?;

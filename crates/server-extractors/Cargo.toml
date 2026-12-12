@@ -1,0 +1,29 @@
+[package]
+name = "firemage-server-extractors"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+firemage-trace-context = { workspace = true }
+anyhow = { workspace = true }
+axum = { workspace = true }
+firemage-config = { workspace = true }
+firemage-errors = { workspace = true }
+firemage-network = { workspace = true }
+firemage-outbound = { workspace = true }
+firemage-orm = { workspace = true }
+firemage-queries = { workspace = true }
+firemage-redact = { workspace = true }
+firemage-runtime = { workspace = true }
+firemage-wire = { workspace = true }
+firemage-runtime-netmon = { workspace = true }
+futures-util = { workspace = true }
+reqwest = { workspace = true }
+sea-orm = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

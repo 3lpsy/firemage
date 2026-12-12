@@ -2,6 +2,7 @@ use crate::Runtime;
 use firemage_mount_types::Direction;
 use firemage_wire::VmSpec;
 use std::time::Duration;
+use tracing::Instrument;
 
 impl Runtime {
     // Boot admission validates static policy; remote transport belongs to the attachment controller.
@@ -23,6 +24,14 @@ impl Runtime {
         if spec.mounts.is_empty() && self.guest_mount_run_identity(row)?.is_none() {
             return Ok(());
         }
+        super::logged::logged(&row.id, "pause", self.mounts_freeze_for_pause(row, spec)).await
+    }
+
+    async fn mounts_freeze_for_pause(
+        &self,
+        row: &firemage_orm::vms::Model,
+        spec: &VmSpec,
+    ) -> anyhow::Result<()> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(48);
         let frozen = tokio::time::timeout_at(deadline, async {
             self.stop_mount_supervisor(&row.id).await?;
@@ -72,6 +81,16 @@ impl Runtime {
         if spec.mounts.is_empty() {
             return;
         }
+        self.mounts_final_pass(row, spec)
+            .instrument(firemage_vm_log_layer::vm_span!(
+                row.id,
+                Mount,
+                phase = "final sync"
+            ))
+            .await;
+    }
+
+    async fn mounts_final_pass(&self, row: &firemage_orm::vms::Model, spec: &VmSpec) {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
         let final_pass = tokio::time::timeout_at(deadline, async {
             self.stop_mount_supervisor(&row.id).await?;
@@ -103,7 +122,9 @@ impl Runtime {
                 .await
         })
         .await;
-        if !matches!(final_pass, Ok(Ok(()))) {
+        if matches!(final_pass, Ok(Ok(()))) {
+            tracing::info!("final mount sync finished");
+        } else {
             for attachment in spec
                 .mounts
                 .iter()
@@ -127,6 +148,14 @@ impl Runtime {
             .await
             .remove(id)
             .unwrap_or_default();
+        if !mounts.is_empty() {
+            tracing::debug!(
+                vm = id,
+                log_source = "mount",
+                streams = mounts.len(),
+                "mount streams detached"
+            );
+        }
         for mount in mounts {
             self.untrack_mount_stream(id, &mount);
         }

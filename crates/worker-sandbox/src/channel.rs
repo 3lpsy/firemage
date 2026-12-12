@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use std::{
     io,
     os::{
@@ -102,5 +103,4 @@ pub fn receive_fds(socket: &UnixDatagram, maximum: usize) -> io::Result<(Vec<u8>
 }
 
 #[cfg(test)]
-#[path = "tests/channel_tests.rs"]
 mod tests;

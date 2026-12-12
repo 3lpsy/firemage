@@ -216,5 +216,4 @@ fn is_number(scalar: &str) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../tests/yaml_tests.rs"]
 mod tests;

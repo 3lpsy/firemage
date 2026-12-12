@@ -86,11 +86,11 @@ fn usbmuxd_correlation_requires_exact_location_product_and_normalized_serial() {
         host.usbmuxd_device(location, 0x0104, "00008110-0012345678901235")
             .is_err()
     );
-    assert!(!crate::usbmuxd::serial_matches(
+    assert!(!crate::usbmuxd::is_serial_match(
         "0123456789ABCDEF01234567",
         "01234567-89abcdef01234567"
     ));
-    assert!(!crate::usbmuxd::serial_matches(
+    assert!(!crate::usbmuxd::is_serial_match(
         "0123456789ABCDEF01234567",
         "0123456-789ABCDEF01234567"
     ));

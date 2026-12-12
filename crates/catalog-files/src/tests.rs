@@ -205,3 +205,30 @@ fn list_reports_modification_times_and_sweep_removes_only_import_temps() {
     assert!(root.path().join(".import-directory").is_dir());
     assert_eq!(catalog.list().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn staging_hashes_streams_and_refuses_the_first_byte_past_the_maximum() {
+    use sha2::{Digest, Sha256};
+    let root = tempfile::tempdir().unwrap();
+    let catalog = crate::Directory::open(root.path(), 0, 7).unwrap();
+    let chunks = |parts: &'static [&'static [u8]]| {
+        crate::Upload::stream(futures_util::stream::iter(
+            parts
+                .iter()
+                .map(|part| Ok::<_, std::io::Error>(bytes::Bytes::from_static(part))),
+        ))
+    };
+    let staged = catalog.stage(chunks(&[b"con", b"tent"])).await.unwrap();
+    assert_eq!(staged.size_bytes, 7);
+    assert_eq!(staged.sha256, hex::encode(Sha256::digest(b"content")));
+    catalog.publish("asset", staged.file).unwrap();
+    for upload in [chunks(&[b"conte", b"nt!"]), b"content!".to_vec().into()] {
+        let error = catalog.stage(upload).await.err().unwrap();
+        assert_eq!(error.downcast_ref::<crate::TooLarge>().unwrap().0, 7);
+    }
+    let names: Vec<_> = std::fs::read_dir(root.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["asset"]);
+}

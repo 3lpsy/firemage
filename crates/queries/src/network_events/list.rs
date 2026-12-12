@@ -2,6 +2,7 @@ use super::scoped;
 use crate::DatabaseConnection;
 use firemage_orm::network_events::{self, Column};
 use firemage_wire::{NetworkEvent, NetworkEventFilter, NetworkEventList};
+use sea_orm::sea_query::ExprTrait;
 use sea_orm::{
     ColumnTrait, Condition, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
     sea_query::{Expr, LikeExpr},

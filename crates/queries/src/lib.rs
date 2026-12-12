@@ -89,9 +89,11 @@ pub use asset_host_keys::*;
 mod oidc_replay;
 pub use oidc_replay::*;
 
+mod shell_sessions;
+pub use shell_sessions::*;
+
 mod credential_restrictions;
 pub use credential_restrictions::*;
 
 #[cfg(test)]
-#[path = "tests/upgrade_tests.rs"]
-mod upgrade_tests;
+mod tests;

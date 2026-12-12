@@ -10,10 +10,13 @@ impl Runtime {
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
         spec.validate()?;
         let restricted = self.is_restricted_network(owner, &spec).await?;
-        let hardware = self.hardware_environment(owner, id, &spec).await?;
+        let hardware = self
+            .hardware()
+            .hardware_environment(owner, id, &spec)
+            .await?;
         let mut seed =
             crate::seed::manifest(&spec, restricted, hardware.values().any(Option::is_some));
-        let sources = self.asset_source_metadata(owner).await?;
+        let sources = self.assets().asset_source_metadata(owner).await?;
         let advanced: std::collections::HashSet<_> = spec
             .attachments
             .iter()

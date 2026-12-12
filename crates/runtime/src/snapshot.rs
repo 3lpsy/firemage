@@ -1,5 +1,6 @@
 use crate::Runtime;
 use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_wire::VmSpec;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -39,7 +40,9 @@ impl Runtime {
             record["gateway_mac"] = firemage_network::current_tap_mac(&row.id).await?.into();
         }
         let path = self.snapshot_record_path(&row.id, &record)?;
-        firemage_config::write_private(&path, &serde_json::to_vec(&record)?)
+        firemage_config::write_private(&path, &serde_json::to_vec(&record)?)?;
+        tracing::debug!(vm = %row.id, path = %path.display(), "snapshot record written");
+        Ok(())
     }
     pub(crate) async fn ensure_snapshot(
         &self,
@@ -79,8 +82,10 @@ impl Runtime {
                 return Ok(None);
             }
             Err(error) => {
-                return Err(error)
-                    .context("restore requires a snapshot created by this VM through Firemage");
+                return Err(error).expected(
+                    firemage_errors::Kind::Conflict,
+                    "restore requires a snapshot created by this VM through Firemage",
+                );
             }
         };
         let mut saved: Value = serde_json::from_slice(&saved_bytes)?;
@@ -101,11 +106,11 @@ impl Runtime {
             super::snapshot_restore::take_web_terminal(&mut saved)?.as_ref(),
             super::snapshot_restore::take_web_terminal(&mut expected)?.as_ref(),
         )?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             saved.get("workload_tty") == expected.get("workload_tty"),
             "workload.tty settings changed since this snapshot; restore them to restore it"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             saved == expected,
             "snapshot provenance or network configuration changed; restore requires this VM's unchanged managed snapshot"
         );
@@ -114,6 +119,7 @@ impl Runtime {
         } else {
             self.clear_guest_boot_snapshot(&row.id)?;
         }
+        tracing::debug!(vm = %row.id, "snapshot record matches this VM");
         Ok(gateway_mac)
     }
     async fn snapshot_record(
@@ -201,8 +207,8 @@ impl Runtime {
                     "legacy snapshot network name differs from its definition"
                 );
                 let network = firemage_queries::network_by_name(&self.db, owner, name).await
-                    .context("legacy private snapshot network was renamed or removed; restore requires its original network name")?;
-                anyhow::ensure!(
+                    .expected(firemage_errors::Kind::Conflict, "legacy private snapshot network was renamed or removed; restore requires its original network name")?;
+                firemage_errors::ensure_state!(
                     expected["network"]["attachment"]["network"] == network.id,
                     "legacy snapshot belongs to another network"
                 );
@@ -232,17 +238,21 @@ pub(crate) async fn load_snapshot(
     fc: &firemage_firecracker::Firecracker,
     load: Value,
 ) -> anyhow::Result<()> {
+    let started = std::time::Instant::now();
     fc.call("PUT", "/snapshot/load", load)
         .await
-        .map(drop)
-        .map_err(describe_load_error)
+        .map_err(describe_load_error)?;
+    // Callers run in the VM's span, which ties this to its log.
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    tracing::info!(elapsed_ms, "snapshot loaded");
+    Ok(())
 }
 
 // Upstream `SnapshotError::InvalidFormatVersion` in `src/vmm/src/snapshot/mod.rs` renders as
 // "Invalid data version: {0}"; recheck the text when upgrading Firecracker.
 fn describe_load_error(error: anyhow::Error) -> anyhow::Error {
     if error.to_string().contains("Invalid data version") {
-        anyhow::anyhow!(
+        firemage_errors::conflict!(
             "snapshot was saved by an incompatible Firecracker release and cannot be restored on this host ({error})"
         )
     } else {
@@ -251,5 +261,4 @@ fn describe_load_error(error: anyhow::Error) -> anyhow::Error {
 }
 
 #[cfg(test)]
-#[path = "tests/snapshot_tests.rs"]
 mod tests;

@@ -1,5 +1,6 @@
 use super::manager::{Worker, call, call_client};
 use crate::Runtime;
+use crate::state_lock::StateLock;
 use firemage_mount_types::{MountDefinition, MountSource};
 use firemage_mount_worker::{WorkerConfig, WorkerHandle};
 use std::sync::{Arc, Mutex};
@@ -48,7 +49,7 @@ impl Runtime {
                 Ok((definition, identity))
             })
             .await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             identity == row.source_identity,
             "mount root identity changed; explicit rebind is required"
         );
@@ -59,12 +60,19 @@ impl Runtime {
                 if let Ok(status) = &status
                     && let Err(error) = self.record_mount_diagnostics(id, status).await
                 {
-                    tracing::warn!(mount = id, %error, "mount diagnostics persistence failed");
+                    let vm = self.mount_vm_field(id).await;
+                    tracing::warn!(mount = id, vm, %error, "mount diagnostics persistence failed");
                 }
                 if is_worker_reusable(&definition.source, status.as_ref().ok()) {
                     return Ok(worker);
                 }
-                tracing::warn!(mount = id, "restarting unhealthy mount worker");
+                let vm = self.mount_vm_field(id).await;
+                tracing::warn!(
+                    mount = id,
+                    vm,
+                    log_source = "mount",
+                    "restarting unhealthy mount worker"
+                );
             }
             drop(worker);
             self.discard_dead_mount_worker(id).await?;
@@ -99,11 +107,13 @@ impl Runtime {
             local_identity,
             address_space_mib: self.config.mount_policy().worker_address_space_mib(),
         };
+        let audit = self.config.mount_policy().audit_interval();
+        self.refresh_mount_worker_logs(id).await?;
         let control = firemage_mount_worker::LaunchControl::new(deadline.into_std());
         let _cancel_launch = CancelLaunch(control.clone());
         let (handle, _reservation) = self
             .mount_metadata_read(cancelled.clone(), deadline, move || {
-                let handle = WorkerHandle::spawn_cancellable(config, control)?;
+                let handle = WorkerHandle::spawn_cancellable(config, control, audit)?;
                 Ok((handle, _reservation))
             })
             .await?;
@@ -112,8 +122,7 @@ impl Runtime {
         let cancellation = handle.cancellation()?;
         let worker = Arc::new(Mutex::new(handle));
         self.mount_worker_cancellations
-            .lock()
-            .expect("mount worker cancellations")
+            .lock_checked("mount worker cancellations")?
             .insert(
                 id.into(),
                 super::cancellation::Control {
@@ -173,5 +182,4 @@ fn is_worker_reusable(
 }
 
 #[cfg(test)]
-#[path = "tests/construction_tests.rs"]
 mod tests;

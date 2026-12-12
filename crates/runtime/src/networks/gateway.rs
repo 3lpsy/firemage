@@ -7,7 +7,7 @@ impl Runtime {
     pub(super) async fn ensure_gateway_unassigned(&self, spec: &NetworkSpec) -> anyhow::Result<()> {
         for row in firemage_queries::vms(&self.db, None).await? {
             let vm: VmSpec = serde_json::from_str(&row.spec)?;
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 vm.network.is_none_or(|net| net
                     .addresses()
                     .iter()
@@ -18,7 +18,7 @@ impl Runtime {
         }
         for row in firemage_queries::all_networks(&self.db).await? {
             let net: NetworkSpec = serde_json::from_str(&row.spec)?;
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 net.name == spec.name
                     || net
                         .policy

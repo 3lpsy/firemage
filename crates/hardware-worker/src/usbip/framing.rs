@@ -100,16 +100,22 @@ impl Writer {
     }
 
     pub(super) async fn write(&mut self, stream: &mut (impl AsyncWrite + Unpin)) -> Result<usize> {
-        let frame = self.frames.front().expect("pending output");
+        let frame = self
+            .frames
+            .front()
+            .ok_or_else(|| anyhow::anyhow!("no pending USB output"))?;
         let count = tokio::time::timeout_at(
-            self.started.expect("output deadline") + Duration::from_secs(30),
+            self.started
+                .ok_or_else(|| anyhow::anyhow!("USB output has no deadline"))?
+                + Duration::from_secs(30),
             stream.write(&frame[self.offset..]),
         )
         .await??;
         ensure!(count > 0, "raw USB stream closed during write");
         self.offset += count;
         if self.offset == frame.len() {
-            self.bytes -= self.frames.pop_front().expect("pending output").len();
+            self.bytes -= frame.len();
+            self.frames.pop_front();
             self.offset = 0;
             self.started = self.frames.front().map(|_| Instant::now());
         }

@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use super::coordination::NamespaceLock;
 use anyhow::{Context, ensure};
 use std::{

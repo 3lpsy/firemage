@@ -25,22 +25,27 @@ pub(super) async fn run(
     cancel: CancellationToken,
 ) {
     let result = supervise(&channel, &process, &status, observer, &cancel).await;
-    cancel.cancel();
-    let _ = process.lock().unwrap().kill();
-    let _ = process.lock().unwrap().wait();
     let (exit, relay) = {
-        let mut process = process.lock().unwrap();
+        // The owned child must be killed and reaped even if supervision failed.
+        let mut process = process
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = process.kill();
+        let _ = process.wait();
         (process.try_wait().ok().flatten(), process.relay.clone())
     };
+    // Publish terminal status before cancelling so callers observing `stopped()` see it.
+    if let Ok(mut status) = status.lock() {
+        status.counters.merge(&counters.snapshot());
+        if let Err(error) = &result {
+            status.fail(&error.to_string());
+        } else if status.phase == RawUsbPhase::Running {
+            status.phase = RawUsbPhase::Closed;
+        }
+    }
+    cancel.cancel();
     if let Some(relay) = relay {
         relay.report_exit(exit, result.is_ok()).await;
-    }
-    let mut status = status.lock().unwrap();
-    status.counters.merge(&counters.snapshot());
-    if let Err(error) = result {
-        status.fail(&error.to_string());
-    } else if status.phase == RawUsbPhase::Running {
-        status.phase = RawUsbPhase::Closed;
     }
 }
 
@@ -59,7 +64,7 @@ async fn supervise(
             biased;
             _ = cancel.cancelled() => return Ok(()),
             result = observations.join_next(), if !observations.is_empty() => {
-                let (request, observed) = result.expect("pending observation")?;
+                let (request, observed) = result.ok_or_else(|| anyhow::anyhow!("pending USB observation missing"))??;
                 tokio::time::timeout(Duration::from_secs(1), channel.send(&Parent::RawLayout { request, observed: observed? }, None)).await??;
             }
             message = channel.receive::<Worker>() => {
@@ -77,7 +82,7 @@ async fn supervise(
                     Worker::RawClosed { status: mut update } => {
                         update.ensure_valid()?;
                         ensure!(update.phase != RawUsbPhase::Running, "invalid raw USB terminal phase");
-                        let mut status = status.lock().unwrap();
+                        let mut status = status.lock().map_err(|_| anyhow::anyhow!("USB worker status unavailable"))?;
                         update.counters.merge(&status.counters);
                         *status = update;
                         return Ok(());
@@ -86,7 +91,7 @@ async fn supervise(
                 }
             }
             _ = tick.tick() => {
-                ensure!(process.lock().unwrap().try_wait()?.is_none(), "raw USB worker exited unexpectedly");
+                ensure!(process.lock().map_err(|_| anyhow::anyhow!("USB worker process unavailable"))?.try_wait()?.is_none(), "raw USB worker exited unexpectedly");
             }
         }
     }

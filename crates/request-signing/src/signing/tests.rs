@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 struct Secrets;
 #[async_trait::async_trait]
 impl SecretResolver for Secrets {
-    async fn resolve(&self, name: &str) -> anyhow::Result<String> {
+    async fn resolve(&self, name: &str) -> anyhow::Result<crate::Secret<String>> {
         match name {
-            "key" => Ok("test-key".into()),
-            "aws" => Ok("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".into()),
+            "key" => Ok(String::from("test-key").into()),
+            "aws" => Ok(String::from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY").into()),
             _ => anyhow::bail!("sensitive upstream failure"),
         }
     }
@@ -16,7 +16,7 @@ impl SecretResolver for Secrets {
 #[test]
 fn rfc4231_hmac_sha256_vector() {
     assert_eq!(
-        hex::encode(super::apply::hmac(&[0x0b; 20], b"Hi There")),
+        hex::encode(super::apply::hmac(&[0x0b; 20], b"Hi There").unwrap()),
         "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
     );
 }
@@ -50,7 +50,7 @@ async fn hmac_verifies_the_exact_http_target() {
             "GET\n{target}\n{timestamp}\n{}",
             hex::encode(Sha256::digest(b""))
         );
-        let expected = hex::encode(super::apply::hmac(b"test-key", message.as_bytes()));
+        let expected = hex::encode(super::apply::hmac(b"test-key", message.as_bytes()).unwrap());
         assert_eq!(headers["x-signature"].to_str().unwrap(), expected);
     }
 }

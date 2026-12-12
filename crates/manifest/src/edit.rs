@@ -1,5 +1,5 @@
 use crate::{Entry, Manifest};
-use anyhow::Context;
+use firemage_errors::ExpectedContext;
 
 /// Which `[[section]]` a `manifest add|remove` verb targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +29,11 @@ impl std::str::FromStr for Section {
             "egress" => Self::Egress,
             "secrets" | "secret" => Self::Secrets,
             "vms" | "vm" => Self::Vms,
-            _ => anyhow::bail!("unknown manifest section {value:?}"),
+            _ => {
+                return Err(firemage_errors::invalid!(
+                    "unknown manifest section {value:?}"
+                ));
+            }
         })
     }
 }
@@ -48,7 +52,7 @@ fn remove_by<T>(
 ) -> anyhow::Result<()> {
     let before = items.len();
     items.retain(|item| !matches(item));
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         items.len() < before,
         "no {what} named {key:?} in the manifest"
     );
@@ -70,7 +74,7 @@ fn push_entry<T>(
     name: impl Fn(&T) -> &str,
 ) -> anyhow::Result<()> {
     let key = entry_key(&entry, &name).to_owned();
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         !items.iter().any(|item| entry_key(item, &name) == key),
         "{what} {key:?} is already in the manifest"
     );
@@ -112,7 +116,7 @@ impl Manifest {
     }
     /// Adds an entry after checking that its key is not already present.
     pub fn add_kernel(&mut self, entry: crate::KernelEntry) -> anyhow::Result<()> {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !self
                 .kernels
                 .iter()
@@ -124,7 +128,7 @@ impl Manifest {
         Ok(())
     }
     pub fn add_asset(&mut self, entry: crate::AssetEntry) -> anyhow::Result<()> {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !self.assets.iter().any(|a| a.alias == entry.alias),
             "asset {:?} is already in the manifest",
             entry.alias
@@ -176,8 +180,8 @@ impl Manifest {
     /// A VM keyed by its file, or by `config.vm.name` for inline and `base` entries.
     pub fn add_vm(&mut self, entry: crate::VmEntry) -> anyhow::Result<()> {
         entry.ensure_shape(self.vms.len() + 1)?;
-        let key = entry.key().context("VM entry has no key")?;
-        anyhow::ensure!(
+        let key = entry.key().context_invalid("VM entry has no key")?;
+        firemage_errors::ensure_valid!(
             !self.vms.iter().any(|vm| vm.key() == Some(key)),
             "VM {key:?} is already in the manifest"
         );

@@ -17,7 +17,6 @@ impl std::fmt::Debug for AwsCredentials {
     }
 }
 #[cfg(test)]
-#[path = "tests/bundle_tests.rs"]
 mod tests;
 
 impl AwsCredentials {
@@ -64,16 +63,20 @@ impl AwsCredentials {
 
 #[async_trait::async_trait]
 impl firemage_request_signing::SecretResolver for AwsCredentials {
-    async fn resolve(&self, name: &str) -> anyhow::Result<String> {
+    async fn resolve(
+        &self,
+        name: &str,
+    ) -> anyhow::Result<firemage_request_signing::Secret<String>> {
         self.ensure_valid()?;
-        match name {
-            "access-key" => Ok(self.access_key.clone()),
-            "secret-key" => Ok(self.secret_key.clone()),
+        let value = match name {
+            "access-key" => self.access_key.clone(),
+            "secret-key" => self.secret_key.clone(),
             "session-token" => self
                 .session_token
                 .clone()
-                .ok_or_else(|| anyhow::anyhow!("AWS session token unavailable")),
+                .ok_or_else(|| anyhow::anyhow!("AWS session token unavailable"))?,
             _ => anyhow::bail!("unknown AWS credential component"),
-        }
+        };
+        Ok(firemage_request_signing::Secret::new(value))
     }
 }

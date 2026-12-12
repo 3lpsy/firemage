@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use firemage_mount_types::{ConflictPolicy, Limits, MountDefinition, MountSource, Permissions};
 use firemage_mount_worker::{WorkerConfig, WorkerHandle};
 use std::io;
@@ -91,12 +92,20 @@ fn main() -> io::Result<()> {
             for line in mounts.lines() {
                 let path = line.split_whitespace().nth(4).unwrap_or_default();
                 if path.starts_with("/tmp/firemage-mount-launch-") {
-                    aliases.insert(std::path::PathBuf::from(path).parent().unwrap().to_owned());
+                    let parent = std::path::Path::new(path)
+                        .parent()
+                        .ok_or_else(|| io::Error::other("mount path needs a parent"))?;
+                    aliases.insert(parent.to_owned());
                 }
             }
             let status = std::fs::read_to_string(format!("/proc/{child}/status"))?;
             for (key, expected) in [("Uid:", uid), ("Gid:", gid)] {
-                let line = status.lines().find(|line| line.starts_with(key)).unwrap();
+                let line = status
+                    .lines()
+                    .find(|line| line.starts_with(key))
+                    .ok_or_else(|| {
+                        io::Error::other(format!("missing {key} in child process status"))
+                    })?;
                 assert!(
                     line.split_whitespace()
                         .skip(1)

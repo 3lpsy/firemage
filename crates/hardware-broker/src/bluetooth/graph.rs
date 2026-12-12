@@ -124,17 +124,14 @@ fn synthetic_path(inventory: &BluetoothInventory, path: &str, depth: usize) -> R
         .get(path)
         .ok_or_else(|| anyhow::anyhow!("Bluetooth object unavailable"))?;
     let id = object.id.simple();
-    if object.kind == Kind::Adapter {
-        return Ok(format!("/org/bluez/hci{id}"));
-    }
-    let ancestor = parent(object).ok_or_else(|| anyhow::anyhow!("Bluetooth parent unavailable"))?;
     let prefix = match object.kind {
         Kind::Device => "dev_",
         Kind::Service => "service",
         Kind::Characteristic => "char",
         Kind::Descriptor => "desc",
-        Kind::Adapter => unreachable!(),
+        Kind::Adapter => return Ok(format!("/org/bluez/hci{id}")),
     };
+    let ancestor = parent(object).ok_or_else(|| anyhow::anyhow!("Bluetooth parent unavailable"))?;
     Ok(format!(
         "{}/{prefix}{id}",
         synthetic_path(inventory, ancestor, depth + 1)?

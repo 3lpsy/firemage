@@ -53,9 +53,13 @@ pub fn WebSocket(mut draft: Signal<Draft>, index: usize) -> Element {
 
 pub fn clean(rule: &mut Value) -> Result<(), String> {
     let enabled = is_enabled(rule);
-    rule.as_object_mut().unwrap().remove("_websocket_disabled");
+    rule.as_object_mut()
+        .ok_or("HTTP rule must be an object")?
+        .remove("_websocket_disabled");
     if !enabled {
-        rule.as_object_mut().unwrap().remove("websocket");
+        rule.as_object_mut()
+            .ok_or("HTTP rule must be an object")?
+            .remove("websocket");
         return Ok(());
     }
     let text = string(&rule["websocket"], "idle_timeout_secs");

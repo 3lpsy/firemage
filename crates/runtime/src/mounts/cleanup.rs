@@ -1,11 +1,12 @@
 use super::manager::call;
 use crate::Runtime;
+use crate::state_lock::StateLock;
 
 impl Runtime {
     /// Refuses while any VM references the mount; the caller holds `mount-config:{id}`.
     pub(crate) async fn stop_mount_worker(&self, owner: &str, id: &str) -> anyhow::Result<()> {
         firemage_queries::mount_owned(&self.db, owner, id).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             firemage_queries::mount_references(&self.db, id)
                 .await?
                 .is_empty(),
@@ -20,8 +21,7 @@ impl Runtime {
             call(worker, |handle| handle.shutdown()).await?;
         }
         self.mount_worker_cancellations
-            .lock()
-            .expect("mount worker cancellations")
+            .lock_checked("mount worker cancellations")?
             .remove(id);
         self.stop_mount_storage_broker(id).await
     }

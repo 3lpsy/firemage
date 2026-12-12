@@ -4,12 +4,18 @@ use firemage_wire::SecretSource;
 use std::{collections::BTreeMap, future::Future, pin::Pin, time::Instant};
 
 impl Vault {
-    pub async fn resolve(&self, owner: &str, name: &str) -> anyhow::Result<String> {
-        Ok(self
-            .resolve_batch(owner, &[name.to_owned()])
-            .await?
-            .value(name)?
-            .to_owned())
+    /// One secret's value, redacted when formatted; callers read it with `expose`.
+    pub async fn resolve(
+        &self,
+        owner: &str,
+        name: &str,
+    ) -> anyhow::Result<firemage_redact::Secret<String>> {
+        Ok(firemage_redact::Secret::new(
+            self.resolve_batch(owner, &[name.to_owned()])
+                .await?
+                .value(name)?
+                .to_owned(),
+        ))
     }
 
     pub async fn resolve_batch(
@@ -18,8 +24,8 @@ impl Vault {
         names: &[String],
     ) -> anyhow::Result<ResolvedSecrets> {
         firemage_wire::ensure_asset_id(owner)?;
-        anyhow::ensure!(names.len() <= 128, "secret batch exceeds 128 names");
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(names.len() <= 128, "secret batch exceeds 128 names");
+        firemage_errors::ensure_state!(
             !firemage_queries::user(&self.db, owner).await?.disabled
                 || self.direct_owner && owner == firemage_queries::DIRECT_OWNER_ID,
             "secret owner is disabled"
@@ -41,17 +47,17 @@ impl Vault {
             })
         })
         .await
-        .map_err(|_| anyhow::anyhow!("secret resolution timed out"))?
+        .map_err(|_| firemage_errors::upstream!("secret resolution timed out"))?
     }
 
     pub async fn ensure_current(&self, owner: &str, stamp: &ResolutionStamp) -> anyhow::Result<()> {
         firemage_wire::ensure_asset_id(owner)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !firemage_queries::user(&self.db, owner).await?.disabled
                 || self.direct_owner && owner == firemage_queries::DIRECT_OWNER_ID,
             "secret owner is disabled"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             stamp
                 .expires_at
                 .is_none_or(|deadline| deadline > Instant::now()),
@@ -89,7 +95,7 @@ impl Vault {
                     )
                 }
             };
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 revision == dependency.revision && incarnation == dependency.incarnation,
                 "secret dependency changed; resolve again"
             );

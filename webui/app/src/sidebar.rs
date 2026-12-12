@@ -8,8 +8,9 @@ use firemage_webui_routes::{Page, is_leave_allowed, navigate};
 pub(crate) fn Sidebar(page: Signal<Page>) -> Element {
     let admin = use_auth().is_admin();
     rsx! {
-        aside { class: "sidebar",
-            a { class: "brand", href: "/",
+        // RUM names clicks by this literal, never by a link's label.
+        aside { class: "sidebar", "data-rum-action": "sidebar",
+            Link { class: "brand", to: "/",
                 span { class: "brand-mark",
                     Icon { name: "brand", size: 27 }
                 }

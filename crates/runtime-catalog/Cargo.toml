@@ -1,0 +1,27 @@
+[package]
+name = "firemage-runtime-catalog"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+firemage-errors = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+chrono = { workspace = true, features = ["clock"] }
+firemage-catalog-files = { workspace = true }
+firemage-orm = { workspace = true }
+firemage-outbound = { workspace = true }
+firemage-queries = { workspace = true }
+firemage-runtime-host = { workspace = true }
+firemage-wire = { workspace = true }
+libc = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[lints]
+workspace = true

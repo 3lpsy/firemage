@@ -20,12 +20,11 @@ impl FilesystemEndpoint {
             firemage_mount_types::SyncActivity,
         ) -> io::Result<()>,
     ) -> io::Result<Manifest> {
-        let invalidate = self
-            .watcher
-            .as_mut()
-            .is_none_or(|watcher| watcher.begin_scan());
-        if invalidate {
-            self.hashes.get_mut().clear();
+        match self.watcher.as_mut().map(|watcher| watcher.begin_scan()) {
+            None | Some(crate::watch::Invalidation::All) => self.hashes.get_mut().clear(),
+            Some(crate::watch::Invalidation::Paths(paths)) => {
+                self.hashes.get_mut().invalidate(&paths)
+            }
         }
         let operation = self.operation.clone();
         let initial = operation
@@ -219,5 +218,4 @@ impl FilesystemEndpoint {
 }
 
 #[cfg(test)]
-#[path = "tests/hardlink_index_tests.rs"]
 mod tests;

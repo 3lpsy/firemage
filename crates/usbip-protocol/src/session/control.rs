@@ -20,7 +20,10 @@ impl DeviceSession {
             confirmation.sequence == sequence,
             "USB layout confirmation sequence mismatch"
         );
-        confirmation.layout.observation().ensure_matches(observed)?;
+        confirmation
+            .layout
+            .observation()?
+            .ensure_matches(observed)?;
         let pending = self
             .pending
             .get(&sequence)
@@ -32,7 +35,7 @@ impl DeviceSession {
         self.active = self
             .confirmation
             .take()
-            .expect("validated confirmation")
+            .ok_or_else(|| anyhow::anyhow!("USB layout confirmation disappeared"))?
             .layout;
         self.remove_submit(sequence);
         Ok(Action::Forward)

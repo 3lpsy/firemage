@@ -51,7 +51,7 @@ pub(super) async fn run(
                         let confirmation = held.take().ok_or_else(|| anyhow::anyhow!("unsolicited raw USB layout observation"))?;
                         ensure!(confirmation.request == request, "stale raw USB layout observation");
                         ensure!(session.confirm_layout(confirmation.sequence, &observed)? == Action::Forward, "invalid raw USB layout confirmation");
-                        status.counters.complete(&confirmation.completion);
+                        status.counters.complete(&confirmation.completion)?;
                         to_guest.push(confirmation.completion)?;
                     }
                     _ => anyhow::bail!("invalid raw USB control message"),
@@ -74,7 +74,7 @@ pub(super) async fn run(
                 let Some(frame) = frame? else { return Ok(()); };
                 match session.accept_host(&frame)? {
                     Action::Forward => {
-                        status.counters.complete(&frame);
+                        status.counters.complete(&frame)?;
                         to_guest.push(frame)?;
                     },
                     Action::DiscardLateCompletion => {},

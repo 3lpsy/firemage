@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use std::{
     fs::File,
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
@@ -123,5 +124,4 @@ impl CounterWriter {
 }
 
 #[cfg(test)]
-#[path = "tests/counters_tests.rs"]
 mod tests;

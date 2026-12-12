@@ -7,9 +7,18 @@ use serde_json::Value;
 pub(crate) fn RootDisk(vm: Value, onchanged: EventHandler<()>) -> Element {
     let auth = use_auth();
     let mut editing = use_signal(|| false);
+    let mut rebuilding = use_signal(|| None::<bool>);
     let spec = &vm["spec"];
     let growable = super::form::is_growable(spec);
     let stopped = is_vm_stopped(&vm);
+    let active = super::form::is_maintenance_active(&vm);
+    let updatable = super::form::is_updatable(spec);
+    let job = spec["kind"] == "job";
+    let title = if job {
+        "Refresh base image"
+    } else {
+        "Rebuild root disk"
+    };
     let size = spec["rootfs"]["size_mib"].as_u64();
     let source = spec["rootfs"]["kind"].as_str().unwrap_or("External");
     let at_limit = size.is_some_and(|size| size >= firemage_wire::MAX_OCI_DISK_MIB);
@@ -19,9 +28,24 @@ pub(crate) fn RootDisk(vm: Value, onchanged: EventHandler<()>) -> Element {
                     p { "Stop the VM to increase its root disk size. Size increases take effect on the next start. Firemage expands both the disk and its filesystem, preserving existing files." }
             }),
             if auth.is_admin() && growable {
-                button { disabled: !stopped || at_limit || size.is_none(), onclick: move |_| editing.set(true), "Increase size" }
+                button { disabled: active || !stopped || at_limit || size.is_none(), onclick: move |_| editing.set(true), "Increase size" }
+            }
+            if auth.is_admin() && updatable {
+                button { disabled: active || !stopped, onclick: move |_| rebuilding.set(Some(false)), "{title}" }
             }
         }
+        if updatable {
+            p { class: "small muted", "Repull the configured tag or choose another image. Stop the VM first." }
+        }
+        if vm["maintenance_operation"].is_object() {
+            div { class: "root-maintenance-summary", role: "status",
+                super::progress::MaintenanceProgress { operation: vm["maintenance_operation"].clone() }
+                if auth.is_admin() {
+                    button { onclick: move |_| rebuilding.set(Some(true)), if active { "View progress" } else { "View result" } }
+                }
+            }
+        }
+        if updatable { super::helper::GuestHelper { vm: vm.clone(), onchanged } }
         dl { class: "key-values",
             dt { "Source" }
             dd { "{source}" }
@@ -44,6 +68,10 @@ pub(crate) fn RootDisk(vm: Value, onchanged: EventHandler<()>) -> Element {
                 editing.set(false);
                 onchanged.call(());
             } }
+        }
+        if let Some(observing) = rebuilding() {
+            super::rebuild::RebuildRootDisk { vm: vm.clone(), observing,
+                onclose: move |_| rebuilding.set(None), onchanged }
         }
     }
 }

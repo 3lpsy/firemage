@@ -1,6 +1,8 @@
-use crate::{ShellAttachRequest, ShellSessionConfig, ShellTarget, WebTerminal};
+use crate::{
+    ShellAttachRequest, ShellSessionConfig, ShellSessionDefinition, ShellTarget, WebTerminal,
+};
 
-/// What a shell connection runs, resolved from the request and the VM's `web_terminal`.
+/// What a shell connection runs, resolved from the request and the VM's sessions.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ShellLaunch {
     pub target: ShellTarget,
@@ -8,6 +10,8 @@ pub struct ShellLaunch {
     pub command: Vec<String>,
     /// `None` runs as root.
     pub user: Option<String>,
+    /// `None` keeps the guest default: the user's home, or the helper's directory for root.
+    pub cwd: Option<String>,
 }
 
 /// argv may carry credentials; only its length prints.
@@ -17,44 +21,55 @@ impl std::fmt::Debug for ShellLaunch {
             .field("target", &self.target)
             .field("command", &firemage_redact::Items(self.command.len()))
             .field("user", &self.user)
+            .field("cwd", &self.cwd)
             .finish()
     }
 }
 
 impl ShellLaunch {
-    /// Whether the guest needs the version 2 `Attach` frame; `Open` v1 cannot carry a user or
-    /// a session, `main` included.
-    pub fn needs_attach(&self) -> bool {
-        self.user.is_some() || self.target.is_persistent()
+    /// Whether the guest needs the version 2 `Attach` frame; `Open` v1 cannot carry a user,
+    /// a working directory or a session, `main` included.
+    pub fn is_attach_needed(&self) -> bool {
+        self.user.is_some() || self.cwd.is_some() || self.target.is_persistent()
     }
 }
 
 impl WebTerminal {
-    /// A configured session runs its own command and user and refuses overrides; other shells
-    /// take the request's, then the terminal defaults. `main` never runs as another user.
-    pub fn launch(&self, request: &ShellAttachRequest) -> anyhow::Result<ShellLaunch> {
+    /// A configured or added session runs its own definition and refuses overrides; other
+    /// shells take the request's, then the terminal defaults. `main` never runs as another user.
+    pub fn launch(
+        &self,
+        request: &ShellAttachRequest,
+        added: &[ShellSessionDefinition],
+    ) -> anyhow::Result<ShellLaunch> {
         let target = request.target();
-        let (command, user) = match &target {
-            ShellTarget::Main => (self.command.clone(), None),
-            ShellTarget::Named(name) if self.sessions.contains_key(name) => {
-                anyhow::ensure!(
+        let definition = match &target {
+            ShellTarget::Named(name) => self.definition(name, added),
+            _ => None,
+        };
+        let (command, user, cwd) = match (&target, definition) {
+            (ShellTarget::Main, _) => (self.command.clone(), None, None),
+            (ShellTarget::Named(name), Some((_, session))) => {
+                firemage_errors::ensure_valid!(
                     !request.is_override(),
-                    "session {name} is configured by the VM and takes no command or user; run `firemage vm shell VM --session {name}` without them"
+                    "session {name} is defined on the VM and takes no command or user; run `firemage vm shell VM --session {name}` without them"
                 );
-                self.configured(&self.sessions[name])
+                (session.command, session.user, session.cwd)
             }
-            ShellTarget::Named(_) | ShellTarget::Ephemeral => (
+            (ShellTarget::Named(_) | ShellTarget::Ephemeral, _) => (
                 request
                     .command
                     .clone()
                     .unwrap_or_else(|| self.command.clone()),
                 request.user.clone().or_else(|| self.user.clone()),
+                None,
             ),
         };
         Ok(ShellLaunch {
             target,
             command,
             user,
+            cwd,
         })
     }
 
@@ -71,5 +86,4 @@ impl WebTerminal {
 }
 
 #[cfg(test)]
-#[path = "tests/shell_launch_tests.rs"]
 mod tests;

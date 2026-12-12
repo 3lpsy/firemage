@@ -1,5 +1,8 @@
+#![cfg(test)]
+#![allow(unsafe_code)]
 use firemage_egress_policy::{EgressPolicy, TcpTunnel, TunnelDestination, UpstreamRoute};
 use firemage_egress_proxy::{EgressManager, EgressSink, ProxyEvent, ProxyKind, Replacement};
+use firemage_test_support::reserve_port;
 use firemage_unix_tunnel::{Grant, authorize};
 use libtest_mimic::{Arguments, Trial};
 use nix::libc;
@@ -11,13 +14,13 @@ use std::{
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpSocket, UnixListener},
+    net::{TcpSocket, UnixListener},
 };
 
 struct Secrets;
 #[async_trait::async_trait]
 impl firemage_request_signing::SecretResolver for Secrets {
-    async fn resolve(&self, _: &str) -> anyhow::Result<String> {
+    async fn resolve(&self, _: &str) -> anyhow::Result<firemage_request_signing::Secret<String>> {
         anyhow::bail!("no secrets")
     }
 }
@@ -36,15 +39,16 @@ fn main() {
     }
     libtest_mimic::run(
         &Arguments::from_args(),
-        vec![Trial::test(
-            "unix_streams_revoke_and_account_without_host_paths",
-            || {
+        // Requires a home directory without shared-writable ancestors.
+        vec![
+            Trial::test("unix_streams_revoke_and_account_without_host_paths", || {
                 tokio::runtime::Runtime::new()
                     .unwrap()
                     .block_on(run())
                     .map_err(|e| e.to_string().into())
-            },
-        )],
+            })
+            .with_ignored_flag(true),
+        ],
     )
     .exit();
 }
@@ -80,7 +84,7 @@ async fn run() -> anyhow::Result<()> {
     )?;
     let events = Arc::new(Events::default());
     let manager = EgressManager::new_with_sink(directory.path().join("ca"), events.clone()).await?;
-    let port = TcpListener::bind("127.0.0.1:0").await?.local_addr()?.port();
+    let port = reserve_port();
     let policy = EgressPolicy {
         socks_listener: None,
         socks: Vec::new(),

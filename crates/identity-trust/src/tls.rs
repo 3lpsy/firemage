@@ -12,7 +12,7 @@ pub(super) fn validate(mode: TlsRootsMode, bytes: &[u8]) -> anyhow::Result<Valid
         ssh_keys: vec![],
     };
     if bytes.is_empty() {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             mode == TlsRootsMode::SystemAndProvided,
             "custom TLS trust requires at least one CA certificate"
         );
@@ -20,29 +20,31 @@ pub(super) fn validate(mode: TlsRootsMode, bytes: &[u8]) -> anyhow::Result<Valid
     }
     let certificates = X509::stack_from_pem(bytes)
         .or_else(|_| X509::from_der(bytes).map(|cert| vec![cert]))
-        .map_err(|_| anyhow::anyhow!("TLS trust must contain PEM or DER CA certificates"))?;
-    anyhow::ensure!(
+        .map_err(|_| {
+            firemage_errors::invalid!("TLS trust must contain PEM or DER CA certificates")
+        })?;
+    firemage_errors::ensure_valid!(
         !certificates.is_empty() && certificates.len() <= 32,
         "TLS trust requires 1 to 32 CA certificates"
     );
     for certificate in certificates {
         let der = certificate.to_der()?;
         let (_, parsed) = x509_parser::parse_x509_certificate(&der)
-            .map_err(|_| anyhow::anyhow!("invalid TLS CA certificate"))?;
-        anyhow::ensure!(
+            .map_err(|_| firemage_errors::invalid!("invalid TLS CA certificate"))?;
+        firemage_errors::ensure_valid!(
             parsed
                 .basic_constraints()?
                 .is_some_and(|value| value.value.ca),
             "TLS trust contains a certificate that is not a CA"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             parsed
                 .key_usage()?
                 .is_none_or(|value| value.value.key_cert_sign()),
             "TLS CA key usage does not permit certificate signing"
         );
         for extension in parsed.extensions() {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 !extension.critical
                     || matches!(
                         extension.parsed_extension(),

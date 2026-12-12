@@ -41,5 +41,4 @@ pub async fn delete_run_records(
 }
 
 #[cfg(test)]
-#[path = "tests/run_retention_tests.rs"]
 mod tests;

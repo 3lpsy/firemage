@@ -22,7 +22,7 @@ impl Runtime {
         let Some(row) = firemage_queries::resource_source(&self.db, kind, id).await? else {
             return Ok(None);
         };
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             row.owner_id == owner,
             "catalog source belongs to another credential owner"
         );

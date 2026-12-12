@@ -1,4 +1,5 @@
 //! Thin libc helpers shared by the AF_PACKET and netlink sockets.
+#![allow(unsafe_code)]
 use std::{io, os::fd::RawFd, time::Duration};
 
 pub(crate) fn set_recv_timeout(fd: RawFd, timeout: Duration) -> io::Result<()> {

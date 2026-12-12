@@ -1,0 +1,29 @@
+#![cfg(test)]
+
+mod asset_text;
+mod catalog_pages;
+mod cli_shell;
+mod control_plane;
+mod credentials;
+mod database_reads;
+mod egress_catalog;
+mod file_assets;
+mod kernels;
+mod launch_plan;
+mod login_budget;
+mod manifest_apply;
+mod manifest_bundle;
+mod mount_catalog;
+mod mount_progress;
+mod mount_source_revision;
+mod network_monitor;
+mod network_rename;
+mod request_log;
+mod service_maps;
+mod snapshots;
+mod token_scope;
+mod users;
+mod vm_config;
+mod vm_logs;
+mod vm_updates;
+mod volumes;

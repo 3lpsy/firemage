@@ -26,3 +26,13 @@ firemage-mount-worker = { path = "../mount-worker" }
 
 [dev-dependencies]
 tempfile.workspace = true
+
+# This manifest is copied into the benchmark's baseline checkout, so it inherits nothing the
+# baseline's workspace lacks: its own lint table, inline versions and paths for what was added later.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

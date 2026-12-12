@@ -26,7 +26,7 @@ pub fn EgressRows(
                     let open = id == selected;
                     let target = if open { kind.to_owned() } else { format!("{kind}/{id}") };
                     rsx! {
-                        CatalogRow { key: "{id}", label: text(&row, "alias"), href: "#egress/{kind}/{id}", open,
+                        CatalogRow { key: "{id}", label: text(&row, "alias"), href: "/egress/{kind}/{id}", open,
                             toggle_title: "Toggle egress details",
                             detail: if proxies { String::new() } else { catalog_model::policy_summary(&row) },
                             ontoggle: move |_| crate::catalog::navigate(&target),

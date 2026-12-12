@@ -39,7 +39,7 @@ impl Updater {
         firemage_update::public_key(self.key())?;
         firemage_update::ensure_https(&self.manifest_url)?;
         firemage_update::ensure_https(&self.releases_url)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.artifact_url_template.contains("{artifact}"),
             "updater artifact template requires {{artifact}}"
         );
@@ -51,12 +51,6 @@ impl Updater {
         self.outbound.validate()?;
         Ok(())
     }
-}
-pub(crate) fn parse(value: &str) -> Result<Updater, String> {
-    let config: Updater =
-        toml::from_str(value).map_err(|_| "updater requires TOML fields".to_owned())?;
-    config.validate().map_err(|error| error.to_string())?;
-    Ok(config)
 }
 impl crate::Server {
     pub fn updater(&self) -> Updater {

@@ -30,18 +30,20 @@ pub struct WorkerHandle {
 }
 impl WorkerHandle {
     pub fn client(&mut self) -> io::Result<crate::WorkerClient> {
-        if self.client_socket.is_none() {
-            self.client_socket = Some(std::sync::Arc::new(std::sync::Mutex::new(
-                crate::client::Transport {
-                    socket: self.socket.try_clone()?,
-                    failed: false,
-                    fence: self.writer.clone(),
-                },
-            )));
-        }
-        Ok(crate::WorkerClient {
-            socket: self.client_socket.as_ref().unwrap().clone(),
-        })
+        let socket = match &self.client_socket {
+            Some(socket) => socket.clone(),
+            None => self
+                .client_socket
+                .insert(std::sync::Arc::new(std::sync::Mutex::new(
+                    crate::client::Transport {
+                        socket: self.socket.try_clone()?,
+                        failed: false,
+                        fence: self.writer.clone(),
+                    },
+                )))
+                .clone(),
+        };
+        Ok(crate::WorkerClient { socket })
     }
     pub fn is_alive(&mut self) -> io::Result<bool> {
         Ok(self.exit_status()?.is_none())
@@ -52,13 +54,16 @@ impl WorkerHandle {
             crate::LaunchControl::new(
                 std::time::Instant::now() + std::time::Duration::from_secs(90),
             ),
+            firemage_mount_types::DEFAULT_AUDIT_INTERVAL,
         )
     }
+    /// `audit` is how often the local source re-hashes every file; see `DEFAULT_AUDIT_INTERVAL`.
     pub fn spawn_cancellable(
         config: WorkerConfig,
         control: crate::LaunchControl,
+        audit: std::time::Duration,
     ) -> io::Result<Self> {
-        crate::launch::spawn(config, control)
+        crate::launch::spawn(config, control, audit)
     }
     /// `identity` names a remote source tree; `rebind` accepts one the baselines do not describe.
     pub fn set_source(

@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 fn form() -> Form {
     Form {
         name: "runner".into(),
+        description: String::new(),
         mode: "managed".into(),
         isolation: "jailed".into(),
         socket: String::new(),
@@ -476,14 +477,14 @@ fn web_terminal_defaults_validates_and_survives_guided_toml() {
     limited["web_terminal"]["scrollback_kib"] = json!(1024);
     limited["web_terminal"]["user"] = json!("agent");
     limited["web_terminal"]["sessions"] = json!({"claude":{"command":["/bin/claude"]}});
-    let bash = |sessions: firemage_webui_view_web_shell::TerminalForm| {
+    let bash = |sessions: firemage_webui_component_web_shell::TerminalForm| {
         let mut input = form();
         input.web_terminal = true;
         input.shell_command = r#"["/bin/bash","-l"]"#.into();
         input.shell_sessions = sessions;
         input.spec()
     };
-    let loaded = firemage_webui_view_web_shell::TerminalForm::from_spec(&limited);
+    let loaded = firemage_webui_component_web_shell::TerminalForm::from_spec(&limited);
     let saved = super::merge::merge_guided(&limited, bash(loaded).unwrap());
     assert_eq!(
         saved["web_terminal"],
@@ -498,9 +499,9 @@ fn web_terminal_defaults_validates_and_survives_guided_toml() {
         json!({"command":["/bin/bash","-l"],"max_sessions":4,"scrollback_kib":1024})
     );
     // The spec validation also checks the sessions, here a relative program.
-    let relative = firemage_webui_view_web_shell::TerminalForm {
+    let relative = firemage_webui_component_web_shell::TerminalForm {
         user: String::new(),
-        sessions: vec![firemage_webui_view_web_shell::SessionRow {
+        sessions: vec![firemage_webui_component_web_shell::SessionRow {
             name: "claude".into(),
             command: r#"["claude"]"#.into(),
             user: String::new(),
@@ -684,4 +685,18 @@ fn storage_connection_edits_preserve_other_sources_and_initialize_only_new_route
     let parsed: serde_json::Value = toml::from_str(&updated).unwrap();
     assert_eq!(parsed["drives"], edited["drives"]);
     assert_eq!(parsed["initrd"]["connection"]["route"]["mode"], "direct");
+}
+
+#[test]
+fn description_is_trimmed_into_the_spec_and_omitted_when_blank() {
+    let mut input = form();
+    assert!(input.clone().spec().unwrap().get("description").is_none());
+    input.description = "  Release builds ".into();
+    assert_eq!(
+        input.clone().spec().unwrap()["description"],
+        "Release builds"
+    );
+    input.description = "a".repeat(firemage_wire::MAX_DESCRIPTION_CHARS + 1);
+    assert!(input.clone().spec().is_err());
+    assert!(input.draft().is_ok());
 }

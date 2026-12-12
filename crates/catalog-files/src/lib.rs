@@ -1,7 +1,9 @@
 mod directory;
 mod download;
+mod hop;
+mod stage;
 pub use directory::*;
-pub use download::Download;
+pub use stage::{Staged, TooLarge, Upload};
 
 #[cfg(test)]
 mod tests;

@@ -72,14 +72,14 @@ impl Runtime {
         let net: NetworkSpec = serde_json::from_str(&row.spec)?;
         let identity = net.identity(attachment)?;
         let (reserved, macs) = self.address_reservations(except).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             identity
                 .pairs()
                 .iter()
                 .all(|pair| !reserved.contains(&pair.guest())),
             "guest IP is outside the subnet, reserved, or already assigned to a VM or host interface"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !macs.contains(&attachment.mac()?.to_ascii_lowercase()),
             "MAC address is already assigned to a VM"
         );
@@ -152,5 +152,4 @@ pub(crate) fn suggest_address6(net: &NetworkSpec, reserved: &BTreeSet<IpAddr>) -
 }
 
 #[cfg(test)]
-#[path = "tests/addressing_tests.rs"]
 mod tests;

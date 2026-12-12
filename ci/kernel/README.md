@@ -10,7 +10,7 @@ ordinary bulk-only USB storage remains supported.
 FIREMAGE_KERNEL_BUILD_JOBS=2 bash ci/build/hardware-kernel.sh
 ```
 
-Build prerequisites are GCC, binutils, make, Python 3.12+, flex, bison, bc, libelf
+Build prerequisites are GCC, binutils, make, flex, bison, bc, curl, jq, xz, git, libelf
 headers and OpenSSL headers. Source and baseline downloads are SHA-256 pinned in
 `source.json`. No Cargo or guest module installation is involved. Guest images
 own device-node permissions and their hotplug rules.
@@ -20,9 +20,9 @@ own device-node permissions and their hotplug rules.
 argument selects output, defaulting to `dist/hardware-kernel`.
 
 Output contains `vmlinux`, the final `config`, `build.json` provenance and
-`SHA256SUMS`. CI must supply a digest-pinned `FIREMAGE_TOOLCHAIN_IMAGE`; local builds
+`SHA256SUMS`. CI must supply a digest-pinned `TOOLCHAIN_IMAGE`; local builds
 record a null toolchain digest plus actual compiler and build-tool versions. Public
 provenance records the image digest without its registry address. A build is
 not USB acceptance. Test these exact kernel bytes with the privileged disposable
-infrastructure fixture before release. Publication belongs to the normal candidate
-and release pipeline, never this script.
+infrastructure fixture before release. CI stores a build with `kernel.yml` and
+imports it into releases through the pin in `.forgejo/ci.toml`, never this script.

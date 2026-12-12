@@ -46,7 +46,11 @@ impl super::Client {
         if let Some(revision) = revision {
             request = request.header(reqwest::header::IF_MATCH, format!("\"{revision}\""));
         }
-        super::response_json(request.json(&firemage_wire::VmAction::Rebuild { rootfs })).await
+        super::response_json(request.json(&firemage_wire::VmAction::Rebuild {
+            rootfs,
+            start: false,
+        }))
+        .await
     }
 
     pub async fn volumes(&self, id: &str) -> anyhow::Result<Vec<firemage_wire::VolumeView>> {

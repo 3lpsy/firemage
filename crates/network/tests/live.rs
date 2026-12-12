@@ -1,3 +1,5 @@
+#![cfg(test)]
+#![allow(unsafe_code)]
 use firemage_network::RoutingContext;
 use firemage_wire::{NetworkAttachment, NetworkSpec};
 use serde_json::{Value, json};
@@ -93,7 +95,11 @@ async fn live_update_fences_foreign_route_failure_and_repairs_before_opening() {
     let link = output("ip", &["-j", "link", "show", TAP]).await;
     assert!(link[0]["flags"].as_array().unwrap().contains(&json!("UP")));
     let routes = output("ip", &["-4", "-j", "-N", "route", "show", "table", "61822"]).await;
-    assert_eq!(routes[0]["protocol"], 4);
+    assert!(
+        routes[0]["protocol"] == 4 || routes[0]["protocol"] == "4",
+        "unexpected route protocol: {}",
+        routes[0]["protocol"]
+    );
     let tables = output("nft", &["-j", "list", "tables"]).await;
     assert!(tables.to_string().contains(&format!("{TAP}pending")));
     command(
@@ -136,7 +142,11 @@ async fn live_update_fences_foreign_route_failure_and_repairs_before_opening() {
     )
     .await;
     assert_eq!(lookup[0]["dev"], TAP);
-    assert_eq!(lookup[0]["table"], 61822);
+    assert!(
+        lookup[0]["table"] == 61822 || lookup[0]["table"] == "61822",
+        "unexpected route table: {}",
+        lookup[0]["table"]
+    );
     firemage_network::remove(&routing, ID).await.unwrap();
     assert!(
         !output("nft", &["-j", "list", "tables"])

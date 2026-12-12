@@ -1,5 +1,6 @@
 use crate::Runtime;
-use anyhow::Context;
+use crate::state_lock::StateLock;
+use firemage_errors::ExpectedContext;
 use firemage_mount_types::{MountDefinition, MountSource};
 use firemage_mount_worker::{WorkerClient, WorkerHandle};
 use std::{
@@ -36,12 +37,10 @@ pub(crate) async fn call_client<T: Send + 'static>(
 
 impl Runtime {
     pub(crate) async fn mount_worker(&self, id: &str) -> anyhow::Result<Worker> {
-        self.mount_workers
-            .lock()
-            .await
-            .get(id)
-            .cloned()
-            .context("mount worker is not running")
+        self.mount_workers.lock().await.get(id).cloned().expected(
+            firemage_errors::Kind::Conflict,
+            "mount worker is not running",
+        )
     }
 
     pub(crate) async fn mount_worker_client(&self, id: &str) -> anyhow::Result<WorkerClient> {
@@ -82,8 +81,7 @@ impl Runtime {
     pub(super) async fn discard_dead_mount_worker(&self, id: &str) -> anyhow::Result<()> {
         let removed = self.mount_workers.lock().await.remove(id);
         self.mount_worker_cancellations
-            .lock()
-            .expect("mount worker cancellations")
+            .lock_checked("mount worker cancellations")?
             .remove(id);
         self.disconnect_mount_worker_streams(id).await;
         let stopped = match removed {
@@ -119,8 +117,7 @@ impl Runtime {
         {
             let removed = self.mount_workers.lock().await.remove(id);
             self.mount_worker_cancellations
-                .lock()
-                .expect("mount worker cancellations")
+                .lock_checked("mount worker cancellations")?
                 .remove(id);
             crate::spawn_blocking_operation(move || {
                 drop(removed);

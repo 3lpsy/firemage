@@ -24,10 +24,16 @@ impl Pending {
         &self,
         request: u64,
         bytes: Result<Vec<u8>, firemage_hardware_bluetooth::BluetoothFailure>,
-    ) {
-        if let Some(send) = self.replies.lock().unwrap().remove(&request) {
+    ) -> anyhow::Result<()> {
+        if let Some(send) = self
+            .replies
+            .lock()
+            .map_err(|_| anyhow::anyhow!("hardware replies unavailable"))?
+            .remove(&request)
+        {
             let _ = send.send(bytes);
         }
+        Ok(())
     }
 }
 pub(super) struct Proxy {
@@ -49,7 +55,11 @@ impl BluetoothBroker for Proxy {
                 .ok_or_else(|| anyhow::anyhow!("hardware request IDs exhausted"))?;
             let (send, receive) = oneshot::channel();
             {
-                let mut replies = self.pending.replies.lock().unwrap();
+                let mut replies = self
+                    .pending
+                    .replies
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("hardware replies unavailable"))?;
                 anyhow::ensure!(replies.len() < 64, "hardware pending limit exceeded");
                 replies.insert(request, send);
             }
@@ -76,6 +86,10 @@ struct Guard {
 }
 impl Drop for Guard {
     fn drop(&mut self) {
-        self.pending.replies.lock().unwrap().remove(&self.request);
+        self.pending
+            .replies
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.request);
     }
 }

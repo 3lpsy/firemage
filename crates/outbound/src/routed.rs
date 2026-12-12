@@ -202,9 +202,7 @@ impl RoutedClient {
     }
 }
 
-#[path = "routed_stream.rs"]
 mod stream;
 
 #[cfg(test)]
-#[path = "tests/routed_watch_tests.rs"]
-mod watch_tests;
+mod tests;

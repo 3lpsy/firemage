@@ -1,3 +1,4 @@
+pub(crate) mod added;
 mod guest_io;
 mod opening;
 mod relay;

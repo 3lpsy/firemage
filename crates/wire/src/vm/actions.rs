@@ -31,6 +31,8 @@ pub struct Vm {
     pub stop_operation: Option<super::VmStopOperation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shutdown_operation: Option<super::VmShutdownOperation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maintenance_operation: Option<super::VmMaintenanceOperation>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
@@ -45,6 +47,8 @@ pub enum VmAction {
     Pause,
     Resume,
     Shutdown,
+    /// Gracefully shuts down a managed Persistent VM, then cold starts it.
+    Restart,
     Stop,
     /// Stops only if this run is still active; a later run is left alone.
     StopRun {
@@ -62,11 +66,12 @@ pub enum VmAction {
     Metadata {
         value: Value,
     },
-    /// Rebuilds a stopped Persistent root disk from its image, or from `rootfs` when given;
-    /// volumes, drives and grants are kept.
+    /// Replaces a stopped root or Job base disk; Persistent data volumes and Job runs stay.
     Rebuild {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rootfs: Option<Asset>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        start: bool,
     },
 }
 /// `Metadata` carries MMDS values; every other variant prints as derived.
@@ -97,12 +102,17 @@ impl std::fmt::Debug for VmAction {
                 .debug_struct("Metadata")
                 .field("value", &firemage_redact::Redacted)
                 .finish(),
-            Self::Rebuild { rootfs } => f.debug_struct("Rebuild").field("rootfs", rootfs).finish(),
+            Self::Rebuild { rootfs, start } => f
+                .debug_struct("Rebuild")
+                .field("rootfs", rootfs)
+                .field("start", start)
+                .finish(),
             Self::Prepare => f.write_str("Prepare"),
             Self::Launch => f.write_str("Launch"),
             Self::Pause => f.write_str("Pause"),
             Self::Resume => f.write_str("Resume"),
             Self::Shutdown => f.write_str("Shutdown"),
+            Self::Restart => f.write_str("Restart"),
             Self::Stop => f.write_str("Stop"),
             Self::StopRun { run_id } => f.debug_struct("StopRun").field("run_id", run_id).finish(),
             Self::Refresh => f.write_str("Refresh"),
@@ -123,6 +133,7 @@ impl VmAction {
             Self::Pause => "pause",
             Self::Resume => "resume",
             Self::Shutdown => "shutdown",
+            Self::Restart => "restart",
             Self::Stop => "stop",
             Self::StopRun { .. } => "stop-run",
             Self::Refresh => "refresh",

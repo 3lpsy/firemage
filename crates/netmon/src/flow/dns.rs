@@ -5,7 +5,7 @@ use crate::{
     event::blank,
     limits::{DNS_PENDING, DNS_TIMEOUT_SECS},
 };
-use firemage_wire::{NetworkEvent, NetworkEventKind, Verdict};
+use firemage_wire_network::{NetworkEvent, NetworkEventKind, Verdict};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap};
 
@@ -109,12 +109,12 @@ impl DnsPending {
         verdict: &dyn Fn(&FlowKey) -> Option<Verdict>,
     ) {
         while let Some((&sequence, &id)) = self.order.first_key_value() {
-            match self.map.get(&id) {
-                None => {
+            match self.map.entry(id) {
+                std::collections::hash_map::Entry::Vacant(_) => {
                     self.order.remove(&sequence);
                 }
-                Some(pending) if due(pending) => {
-                    let pending = self.map.remove(&id).expect("checked above");
+                std::collections::hash_map::Entry::Occupied(entry) if due(entry.get()) => {
+                    let pending = entry.remove();
                     self.order.remove(&sequence);
                     out.push(row(
                         &pending,
@@ -123,7 +123,7 @@ impl DnsPending {
                         verdict(&pending.key).unwrap_or(pending.verdict),
                     ));
                 }
-                Some(_) => break,
+                std::collections::hash_map::Entry::Occupied(_) => break,
             }
         }
     }
@@ -155,5 +155,4 @@ fn row(
 }
 
 #[cfg(test)]
-#[path = "tests/dns_tests.rs"]
 mod tests;

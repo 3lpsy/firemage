@@ -15,12 +15,12 @@ impl DeviceSession {
             header.device() == 0 && header.direction() == 0 && header.endpoint() == 0,
             "invalid USB/IP response base fields"
         );
-        header.ensure_status(20)?;
+        header.ensure_status::<20>()?;
         match header.command() {
             RET_SUBMIT => {
                 let pending = self.find_submit(header.sequence())?;
-                let actual = header.bounded(24, MAX_TRANSFER_BYTES)?;
-                let packets = header.bounded(32, MAX_ISO_PACKETS)?;
+                let actual = header.bounded::<24>(MAX_TRANSFER_BYTES)?;
+                let packets = header.bounded::<32>(MAX_ISO_PACKETS)?;
                 ensure!(
                     actual <= pending.requested,
                     "USB/IP completion exceeds requested bytes"
@@ -29,7 +29,7 @@ impl DeviceSession {
                     packets == pending.packets.len(),
                     "USB/IP completion packet count changed"
                 );
-                header.bounded(36, packets)?;
+                header.bounded::<36>(packets)?;
                 header.ensure_zero(40)?;
                 if pending.transfer_type == TransferType::Isochronous && packets == 0 {
                     ensure!(actual == 0, "empty ISO completion contains data");
@@ -61,13 +61,13 @@ impl DeviceSession {
             return self.complete_unlink(&header);
         }
         let pending = self.find_submit(header.sequence())?;
-        let actual = header.word(24) as usize;
+        let actual = header.word::<24>() as usize;
         let payload = if pending.direction == 1 { actual } else { 0 };
         iso::complete(&bytes[HEADER_BYTES + payload..], pending, actual)?;
         if let Some(change) = pending.change {
             // A failed mutation may leave physical state changed; close rather than guess its endpoint layout.
             ensure!(
-                header.signed(20) == 0,
+                header.signed::<20>() == 0,
                 "USB layout change failed; reconnect required"
             );
             ensure!(
@@ -80,7 +80,7 @@ impl DeviceSession {
             );
             // Linux can fall back to a raw control URB after helper failure; success does not prove cached layout.
             let layout = self.changed_layout(change)?;
-            let expected = layout.observation();
+            let expected = layout.observation()?;
             self.confirmation = Some(Confirmation {
                 sequence: header.sequence(),
                 layout,
@@ -107,19 +107,19 @@ impl DeviceSession {
             );
             // Never evict unresolved metadata: a wrapped/reused sequence must not alias a late completion.
             ensure!(
-                header.signed(20) != 0 || self.recent.len() < MAX_RECENT_COMPLETIONS,
+                header.signed::<20>() != 0 || self.recent.len() < MAX_RECENT_COMPLETIONS,
                 "USB/IP unresolved completion limit reached; reconnect required"
             );
         } else {
             ensure!(
-                header.signed(20) == 0,
+                header.signed::<20>() == 0,
                 "completed USB request has a nonzero UNLINK result"
             );
         }
         self.unlinks.remove(&header.sequence());
         if let Some(pending) = self.remove_submit(target) {
             // Status zero can overtake an already queued SUBMIT completion; keep bounded framing metadata.
-            if header.signed(20) == 0 {
+            if header.signed::<20>() == 0 {
                 self.remember_cancelled(target, pending);
             }
         }

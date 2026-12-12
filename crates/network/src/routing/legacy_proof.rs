@@ -136,7 +136,7 @@ pub(crate) async fn prove(
             if kind == "metainfo" || kind == "table" {
                 continue;
             }
-            if contains_string(value, &tap) {
+            if is_string_present(value, &tap) {
                 ensure!(allowed_tables.iter().any(|(family, name)| value["family"] == *family && value["table"] == *name),
                     "unknown firewall object references legacy TAP {tap}");
             }
@@ -145,7 +145,7 @@ pub(crate) async fn prove(
     for (family, entries) in snapshot.routes.iter().enumerate() {
         for raw in entries
             .iter()
-            .filter(|raw| fingerprints::references_device(raw, &tap))
+            .filter(|raw| fingerprints::is_referencing_device(raw, &tap))
         {
             let legacy = tag
                 .identity
@@ -212,15 +212,15 @@ pub(crate) async fn prove(
     })
 }
 
-pub(super) fn contains_string(value: &serde_json::Value, expected: &str) -> bool {
+pub(super) fn is_string_present(value: &serde_json::Value, expected: &str) -> bool {
     match value {
         serde_json::Value::String(value) => value == expected,
-        serde_json::Value::Array(values) => {
-            values.iter().any(|value| contains_string(value, expected))
-        }
+        serde_json::Value::Array(values) => values
+            .iter()
+            .any(|value| is_string_present(value, expected)),
         serde_json::Value::Object(values) => values
             .values()
-            .any(|value| contains_string(value, expected)),
+            .any(|value| is_string_present(value, expected)),
         _ => false,
     }
 }

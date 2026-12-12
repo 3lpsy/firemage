@@ -36,9 +36,11 @@ pub async fn ensure_asset_host_key(
         .iter()
         .find(|old| old.host == host && old.port == i32::from(port))
     {
-        anyhow::ensure!(old.public_key == key, "Git SSH host key changed");
+        if !(old.public_key == key) {
+            return Err(firemage_errors::upstream!("Git SSH host key changed"));
+        };
     } else {
-        anyhow::ensure!(current.len() < 64, "too many Git SSH host keys");
+        firemage_errors::ensure_valid!(current.len() < 64, "too many Git SSH host keys");
         asset_host_keys::ActiveModel {
             owner_id: Set(owner.into()),
             asset_id: Set(asset.into()),
@@ -60,9 +62,9 @@ pub async fn replace_asset_host_keys(
 ) -> anyhow::Result<()> {
     firemage_wire::ensure_asset_id(owner)?;
     firemage_wire::ensure_asset_id(asset)?;
-    anyhow::ensure!(keys.len() <= 64, "too many Git SSH host keys");
+    firemage_errors::ensure_valid!(keys.len() <= 64, "too many Git SSH host keys");
     for row in keys {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             row.owner_id == owner && row.asset_id == asset,
             "invalid Git SSH host key owner"
         );
@@ -74,7 +76,7 @@ pub async fn replace_asset_host_keys(
         .exec(db)
         .await?;
     for row in keys {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             row.owner_id == owner
                 && row.asset_id == asset
                 && !row.host.is_empty()
@@ -90,7 +92,7 @@ pub async fn replace_asset_host_keys(
 }
 
 fn validate_endpoint(host: &str, port: u16, key: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         !host.is_empty()
             && host.len() <= 253
             && !host.chars().any(|c| c.is_control() || c.is_whitespace())

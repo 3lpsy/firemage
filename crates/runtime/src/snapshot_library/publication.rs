@@ -1,4 +1,5 @@
-use crate::{Runtime, catalog_publication::Publication};
+use crate::Runtime;
+use firemage_runtime_catalog::Publication;
 use firemage_wire::Snapshot;
 
 impl Runtime {
@@ -19,7 +20,10 @@ impl Runtime {
             let recorded = async {
                 crate::spawn_blocking_operation(move || {
                     std::fs::File::open(&target)?.sync_all()?;
-                    std::fs::File::open(target.parent().expect("snapshot directory"))?.sync_all()
+                    std::fs::File::open(target.parent().ok_or_else(|| {
+                        std::io::Error::other("snapshot has no parent directory")
+                    })?)?
+                    .sync_all()
                 })
                 .await??;
                 firemage_queries::insert_snapshot(&runtime.db, row.clone()).await
@@ -33,5 +37,4 @@ impl Runtime {
 }
 
 #[cfg(test)]
-#[path = "tests/publication_tests.rs"]
 mod tests;

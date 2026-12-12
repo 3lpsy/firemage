@@ -68,7 +68,7 @@ pub(crate) fn file_limit(
         .file_size_mib
         .map(|v| v * 1024 * 1024)
         .unwrap_or(minimum);
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         limit >= minimum,
         "file_size_mib must cover writable disk sizes, guest memory plus 64 MiB for snapshots, and serial_max_bytes plus 64 MiB"
     );

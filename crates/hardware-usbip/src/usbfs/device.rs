@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use super::UsbfsNodeIdentity;
 use crate::{DeviceKey, DriverBinding, UsbHost, directory::Directory};
 use anyhow::{Context, Result, ensure};
@@ -58,11 +59,10 @@ impl UsbfsDevice {
         ensure_bindings(bindings)?;
         let mut claimed = Vec::new();
         let result = (|| {
-            for binding in bindings
+            for (interface, binding) in bindings
                 .iter()
-                .filter(|binding| binding.interface.is_some())
+                .filter_map(|binding| Some((binding.interface?, binding)))
             {
-                let interface = binding.interface.expect("filtered interface");
                 let name = binding.driver.as_deref().unwrap_or("");
                 let mut request = DisconnectClaim {
                     interface: u32::from(interface),

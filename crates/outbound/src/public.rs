@@ -39,12 +39,12 @@ impl PublicResolver {
 
     /// Refuses a literal-IP host that is not public or allowlisted; names go through `resolve`.
     pub fn ensure_literal(&self, host: &str) -> anyhow::Result<()> {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !host.contains('%'),
             "scoped addresses are not durable destinations"
         );
         if let Some(ip) = literal_ip(host) {
-            anyhow::ensure!(
+            firemage_errors::ensure_permitted!(
                 self.is_allowed_address(host, ip, is_host_address(ip)),
                 "server downloads require a public destination; allowlist private hosts in outbound_private_hosts"
             );
@@ -137,5 +137,4 @@ fn allowlist_name(host: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-#[path = "tests/public_tests.rs"]
 mod tests;

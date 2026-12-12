@@ -43,8 +43,8 @@ impl ResolvedSecrets {
 // An immutable batch is used only inside the operation whose caller checked its stamp.
 #[async_trait::async_trait]
 impl crate::SecretResolver for ResolvedSecrets {
-    async fn resolve(&self, name: &str) -> anyhow::Result<String> {
-        Ok(self.value(name)?.to_owned())
+    async fn resolve(&self, name: &str) -> anyhow::Result<firemage_redact::Secret<String>> {
+        Ok(firemage_redact::Secret::new(self.value(name)?.to_owned()))
     }
 }
 

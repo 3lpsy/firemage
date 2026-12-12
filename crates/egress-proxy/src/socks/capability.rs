@@ -16,7 +16,9 @@ fn signature(proxy: &UpstreamProxy) -> String {
 }
 impl Checks {
     pub fn record(&self, id: &str, proxy: &UpstreamProxy, available: bool) {
-        let mut checks = self.0.lock().expect("SOCKS capability checks");
+        let Ok(mut checks) = self.0.lock() else {
+            return;
+        };
         if checks.len() >= 256
             && !checks.contains_key(id)
             && let Some(first) = checks.keys().next().cloned()
@@ -45,9 +47,10 @@ impl Checks {
                 checked_at_ms: None,
             };
         }
-        self.0
-            .lock()
-            .expect("SOCKS capability checks")
+        let Ok(checks) = self.0.lock() else {
+            return UdpCapability::default();
+        };
+        checks
             .get(id)
             .filter(|(stamp, _)| *stamp == signature(proxy))
             .map(|(_, check)| check.clone())

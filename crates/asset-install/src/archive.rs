@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::archive_validation::{ensure_link, ensure_metadata_path, ensure_resolves_beneath};
 use crate::{
     AssetInstallEntry, MAX_DEPTH, MAX_ENTRIES,

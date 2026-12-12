@@ -1,4 +1,5 @@
 use crate::Runtime;
+use crate::state_lock::StateLock;
 use firemage_mount_storage::SourceUnavailable;
 use firemage_mount_types::{MountDefinition, MountSource};
 use firemage_mount_worker::WorkerClient;
@@ -44,8 +45,9 @@ impl Runtime {
                 .await?;
             anyhow::ensure!(!cancelled.is_cancelled(), "mount source setup cancelled");
             // Sending descriptors is short; cancellation owns the key before waiting on the actor.
-            admitted = Some(client.admit_source(stream, binding, epoch, None, false)?);
-            wait_command(client.clone(), admitted.as_ref().unwrap()).await
+            let command =
+                admitted.insert(client.admit_source(stream, binding, epoch, None, false)?);
+            wait_command(client.clone(), command).await
         };
         let result = tokio::select! {
             _ = cancelled.cancelled() => Err(anyhow::anyhow!("mount source setup cancelled")),
@@ -86,8 +88,7 @@ impl Runtime {
         if !completion {
             let control = self
                 .mount_worker_cancellations
-                .lock()
-                .expect("mount worker cancellations")
+                .lock_checked("mount worker cancellations")?
                 .get(id)
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("mount writer fence is unavailable"))?;

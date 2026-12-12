@@ -1,15 +1,14 @@
-use anyhow::ensure;
 use firemage_wire::{IsolationMode, SnapshotManifest};
 use std::collections::BTreeSet;
 
 pub fn validate_manifest(manifest: &SnapshotManifest, limit: u64) -> anyhow::Result<()> {
-    ensure!(manifest.version == 1, "unsupported snapshot bundle version");
+    firemage_errors::ensure_valid!(manifest.version == 1, "unsupported snapshot bundle version");
     firemage_wire::ensure_name(&manifest.source_vm_name)?;
-    ensure!(
+    firemage_errors::ensure_valid!(
         matches!(manifest.architecture.as_str(), "x86_64" | "aarch64"),
         "unsupported snapshot architecture"
     );
-    ensure!(
+    firemage_errors::ensure_valid!(
         !manifest.firecracker_version.is_empty()
             && manifest.firecracker_version.len() <= 64
             && manifest
@@ -19,7 +18,7 @@ pub fn validate_manifest(manifest: &SnapshotManifest, limit: u64) -> anyhow::Res
         "invalid Firecracker version"
     );
     manifest.spec.validate()?;
-    ensure!(
+    firemage_errors::ensure_valid!(
         manifest.spec.security.mode == IsolationMode::Jailed && manifest.spec.socket.is_none(),
         "portable snapshots require a managed jailed VM"
     );
@@ -37,7 +36,7 @@ pub fn validate_manifest(manifest: &SnapshotManifest, limit: u64) -> anyhow::Res
             .iter()
             .map(|d| format!("drive-{}.img", d.id)),
     );
-    ensure!(
+    firemage_errors::ensure_valid!(
         required
             .iter()
             .all(|name| manifest.files.contains_key(name)),
@@ -51,33 +50,33 @@ pub fn validate_manifest(manifest: &SnapshotManifest, limit: u64) -> anyhow::Res
         "egress-bootstrap".into(),
         "mounts-frozen".into(),
     ]);
-    ensure!(
+    firemage_errors::ensure_valid!(
         manifest.files.keys().all(|name| required.contains(name)),
         "snapshot bundle contains unexpected files"
     );
-    ensure!(
+    firemage_errors::ensure_valid!(
         manifest.files["state.bin"].size_bytes <= 64 * 1024 * 1024,
         "snapshot state exceeds 64 MiB"
     );
-    ensure!(
+    firemage_errors::ensure_valid!(
         manifest.files["kernel"].size_bytes <= 128 * 1024 * 1024,
         "snapshot kernel exceeds 128 MiB"
     );
-    ensure!(
+    firemage_errors::ensure_valid!(
         manifest.files["memory.bin"].size_bytes
             == u64::from(manifest.spec.memory_mib) * 1024 * 1024,
         "snapshot memory size does not match VM memory"
     );
     let mut total = 0u64;
     for file in manifest.files.values() {
-        ensure!(
+        firemage_errors::ensure_valid!(
             file.sha256.len() == 64 && file.sha256.bytes().all(|b| b.is_ascii_hexdigit()),
             "invalid snapshot file hash"
         );
         total = total
             .checked_add(file.size_bytes)
-            .ok_or_else(|| anyhow::anyhow!("snapshot size overflow"))?;
-        ensure!(
+            .ok_or_else(|| firemage_errors::invalid!("snapshot size overflow"))?;
+        firemage_errors::ensure_valid!(
             total <= limit,
             "expanded snapshot exceeds configured size limit"
         );
@@ -90,16 +89,23 @@ pub fn validate_manifest(manifest: &SnapshotManifest, limit: u64) -> anyhow::Res
         (None, None, None) => (),
         (Some(attachment), Some(network), Some(mac)) => {
             network.validate()?;
-            ensure!(
+            firemage_errors::ensure_valid!(
                 attachment.network == network.name && network.identity(attachment).is_ok(),
                 "snapshot network does not match guest attachment"
             );
             let mut spec = manifest.spec.clone();
-            spec.network.as_mut().unwrap().mac = Some(mac.clone());
+            spec.network
+                .as_mut()
+                .ok_or_else(|| firemage_errors::invalid!("snapshot network attachment is missing"))?
+                .mac = Some(mac.clone());
             spec.validate()?;
             spec.ensure_resolved_mmds()?;
         }
-        _ => anyhow::bail!("snapshot network metadata is incomplete"),
+        _ => {
+            return Err(firemage_errors::invalid!(
+                "snapshot network metadata is incomplete"
+            ));
+        }
     }
     Ok(())
 }

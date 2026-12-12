@@ -13,7 +13,7 @@ only to its current active run. They never start a job automatically.
 
 ## Runs
 
-`vm start` clones the prepared base disk, boots it and records a numbered run. When the workload exits, the managed init writes the code to `/firemage/output/exit-code`, the guest halts and the run keeps its disk, serial log (with any rotated `serial.log.N` segments) and Firecracker log until it is deleted or [retention](#retention) removes it. The prepared base is reused between runs.
+`vm start` clones the prepared base disk, boots it and records a numbered run. When the workload exits, the managed init writes the code to `/firemage/output/exit-code`, the guest halts and the run keeps its disk, serial log (with up to `serial_max_segments` rotated `serial.log.N` segments) and Firecracker log until it is deleted or [retention](#retention) removes it. The prepared base is reused between runs.
 
 With `workload.tty` a Job's program runs on a PTY that `vm attach` reaches; the exit code, outputs and the last lines in `serial.log` are kept. The program sees a terminal, so pagers and prompts (`git log`, confirmations) wait for input as under `docker run -t`, and the serial log gets CRLF line ends. See [Guest agent](GUEST_AGENT.md#main-process-terminal).
 
@@ -29,6 +29,17 @@ With `workload.tty` a Job's program runs on a PTY that `vm attach` reaches; the 
 | `vm file cp ID GUEST_PATH OUTPUT --run RUN` | Copy a file out of a finished run |
 
 `--run` accepts a run id, a run number, `latest` or `first`.
+
+## Refresh the base image
+
+With the Job stopped, open Storage → Root Disk → Refresh base image, or run
+`vm rebuild ID`. Keep the configured reference to repull the same tag, or select
+another tag or digest. The replacement affects future runs; existing run disks,
+logs and history stay. Refresh never starts a run, and a failed pull keeps the
+previous base. Base drives are prepared again on the next start.
+
+Ordinary Start reuses a matching prepared base. A mutable tag changing at the
+registry does not refresh that base automatically.
 
 ## Retention
 

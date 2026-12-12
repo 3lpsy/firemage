@@ -72,7 +72,10 @@ impl Service {
         if source_dirty {
             self.source_pending.extend(ids.iter().cloned());
         }
-        let dirty = match self.attachments.get_mut(&id).unwrap().endpoint.is_dirty() {
+        let Some(attachment) = self.attachments.get_mut(&id) else {
+            return;
+        };
+        let dirty = match attachment.endpoint.is_dirty() {
             Ok(value) => value,
             Err(error) => {
                 self.record_attachment_error(&id, &error);

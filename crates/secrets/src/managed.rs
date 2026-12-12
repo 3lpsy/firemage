@@ -31,7 +31,7 @@ impl Vault {
         bytes: &[u8],
     ) -> anyhow::Result<SealedIdentityMaterial> {
         ensure_context(owner, identity, revision)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !bytes.is_empty() && bytes.len() <= MAX_INTERNAL_MATERIAL_BYTES,
             "protected credential material exceeds its storage limit"
         );

@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use anyhow::Context;
 use std::{
     ffi::CString,
@@ -20,16 +21,16 @@ impl Directory {
             path.is_absolute(),
             "catalog file directory must be absolute"
         );
-        let mut directory = File::open("/")?;
+        let mut names = Vec::new();
         for component in path.components() {
-            let Component::Normal(name) = component else {
-                anyhow::ensure!(
-                    component == Component::RootDir,
-                    "invalid catalog file directory"
-                );
-                continue;
-            };
-            let name = CString::new(name.as_encoded_bytes())?;
+            match component {
+                Component::RootDir => {}
+                Component::Normal(name) => names.push(CString::new(name.as_encoded_bytes())?),
+                _ => anyhow::bail!("invalid catalog file directory"),
+            }
+        }
+        let mut directory = File::open("/")?;
+        for (index, name) in names.iter().enumerate() {
             let fd = directory.as_raw_fd();
             // mkdirat and openat operate relative to the already checked parent.
             let result = unsafe { libc::mkdirat(fd, name.as_ptr(), 0o700) };
@@ -38,11 +39,17 @@ impl Directory {
             {
                 return Err(std::io::Error::last_os_error().into());
             }
+            // Ancestors need only search permission, as in path resolution; the catalog is read.
+            let access = if index + 1 == names.len() {
+                libc::O_RDONLY
+            } else {
+                libc::O_PATH
+            };
             let next = unsafe {
                 libc::openat(
                     fd,
                     name.as_ptr(),
-                    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                    access | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
                 )
             };
             anyhow::ensure!(
@@ -66,7 +73,7 @@ impl Directory {
     pub fn file(&self, name: &str) -> anyhow::Result<File> {
         let file = self.open_file(name)?;
         let size = file.metadata()?.len();
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             size >= self.minimum && size <= self.maximum,
             "file size is outside catalog limits"
         );
@@ -157,7 +164,7 @@ impl Directory {
     ) -> anyhow::Result<()> {
         ensure_filename(name)?;
         let size = file.as_file().metadata()?.len();
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             size >= self.minimum && size <= self.maximum,
             "file size is outside catalog limits"
         );
@@ -169,7 +176,7 @@ impl Directory {
                 .map_err(|e| anyhow::anyhow!("cannot replace catalog file: {}", e.error))?;
         } else {
             file.persist_noclobber(target).map_err(|e| {
-                anyhow::anyhow!(
+                firemage_errors::conflict!(
                     "cannot publish catalog file; name may already exist: {}",
                     e.error
                 )
@@ -185,7 +192,7 @@ impl Directory {
         self.replace(name, self.staged(bytes)?)
     }
     fn staged(&self, bytes: &[u8]) -> anyhow::Result<tempfile::NamedTempFile> {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             bytes.len() as u64 >= self.minimum && bytes.len() as u64 <= self.maximum,
             "file size is outside catalog limits"
         );
@@ -210,7 +217,7 @@ impl Directory {
             .context("catalog file destination requires a parent")?;
         let mut output = tempfile::NamedTempFile::new_in(parent)?;
         let size = std::io::copy(&mut input.take(self.maximum + 1), &mut output)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             size >= self.minimum && size <= self.maximum,
             "catalog file exceeds size limit"
         );

@@ -1,4 +1,5 @@
 use anyhow::Context;
+use firemage_trace_context::{Operation, Unit};
 use firemage_wire::Asset;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -56,7 +57,7 @@ async fn materialize_inner(
     match asset {
         Asset::Kernel { .. } => anyhow::bail!("catalog kernels must be resolved by the runtime"),
         Asset::Local { path } => {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 path.is_absolute() && path.is_file(),
                 "local asset must be an absolute regular file path"
             );
@@ -65,12 +66,12 @@ async fn materialize_inner(
                 .context("copying local asset")?;
         }
         Asset::Remote { url, sha256, .. } => {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()),
                 "remote asset requires SHA-256 digest"
             );
             let url = reqwest::Url::parse(url)?;
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 url.scheme() == "https" && url.username().is_empty() && url.password().is_none(),
                 "asset URL must be HTTPS without credentials"
             );
@@ -87,31 +88,34 @@ async fn materialize_inner(
                     .await?
                 }
             };
-            let mut response =
-                crate::remote::get_following_redirects(&client, url, registry).await?;
             let tmp = destination.with_extension("download");
             let result = async {
+                let mut response =
+                    crate::remote::get_following_redirects(&client, url, registry).await?;
                 let mut file = tokio::fs::File::create(&tmp).await?;
                 let mut hash = Sha256::new();
                 let mut size = 0u64;
                 while let Some(chunk) = response.chunk().await? {
                     size += chunk.len() as u64;
-                    anyhow::ensure!(
+                    firemage_errors::ensure_valid!(
                         size <= 32 * 1024 * 1024 * 1024,
                         "remote asset exceeds 32 GiB"
                     );
                     hash.update(&chunk);
                     file.write_all(&chunk).await?;
                 }
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     hex::encode(hash.finalize()).eq_ignore_ascii_case(sha256),
                     "remote asset digest mismatch"
                 );
                 file.sync_all().await?;
                 tokio::fs::rename(&tmp, destination).await?;
                 anyhow::Ok(())
-            }
-            .await;
+            };
+            // A download error can name its URL, which may carry a token.
+            let result = Unit::new(Operation::HttpDownload)
+                .run_reported(result, |_| "download failed")
+                .await;
             if result.is_err() {
                 let _ = tokio::fs::remove_file(tmp).await;
             }
@@ -129,7 +133,7 @@ pub async fn ext4(
     size_mib: u64,
     label: &str,
 ) -> anyhow::Result<()> {
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         (16..=firemage_wire::MAX_OCI_DISK_MIB).contains(&size_mib),
         "disk size must be 16-65536 MiB"
     );

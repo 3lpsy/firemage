@@ -20,7 +20,10 @@ pub async fn mount_for_use(
             .one(db)
             .await?
             .ok_or(crate::NotFound("mount"))?;
-        anyhow::ensure!(!write || grant.write, "mount write permission required");
+        firemage_errors::ensure_permitted!(
+            !write || grant.write,
+            "mount write permission required"
+        );
     }
     Ok(row)
 }
@@ -70,7 +73,7 @@ pub async fn set_mount_grant(
     firemage_wire::ensure_asset_id(&input.user_id)?;
     let tx = db.begin().await?;
     super::mount_owned(&tx, owner, id).await?;
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         input.user_id != owner,
         "the mount owner already has full access"
     );

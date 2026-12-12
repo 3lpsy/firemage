@@ -3,6 +3,7 @@ use crate::{
     sections::{self, Section},
 };
 use dioxus::prelude::*;
+use firemage_webui_component_code::{CodeEditor, Syntax};
 use firemage_webui_component_controls::*;
 use serde_json::Value;
 
@@ -89,7 +90,7 @@ pub fn Guided(
                 }
                 Section { spec: sections::MEMORY_MANAGEMENT, summary: if (fields.memory_reclaim)() { "Reclaim enabled" } else { "Disabled" },
                     vm: vm.clone(), field: "memory_management", restart: true, disabled: active,
-                    firemage_webui_view_boot::MemoryManagementFields { enabled: fields.memory_reclaim, disabled: active || (fields.mode)() == "socket" }
+                    firemage_webui_component_boot::MemoryManagementFields { enabled: fields.memory_reclaim, disabled: active || (fields.mode)() == "socket" }
                 }
                 Section { spec: sections::STORAGE, summary: format!("{} · {} additional drives", (fields.source)(), count("drives")),
                     vm: vm.clone(), field: "drives", restart: true, disabled: active,
@@ -101,7 +102,7 @@ pub fn Guided(
                 }
                 Section { spec: sections::NETWORK, summary: network_summary,
                     crate::network::NetworkFields { fields, vm_id: vm_id.clone(), vm: vm.clone(), updates: updates.clone() }
-                    if existing { p { class: "small", a { href: "#vms/{vm_id}/hardware", target: "_blank", rel: "noopener", "Manage hardware access" } span { class: "muted", " · Opens in a new tab; changes apply now." } } }
+                    if existing { p { class: "small", a { href: "/vms/{vm_id}/hardware", target: "_blank", rel: "noopener", "Manage hardware access" } span { class: "muted", " · Opens in a new tab; changes apply now." } } }
                 }
                 Section { spec: sections::EGRESS, summary: egress_summary,
                     disabled: blocked("egress_policies") && blocked("socks_listener"),
@@ -114,25 +115,25 @@ pub fn Guided(
                 }
                 Section { spec: sections::ATTACHMENTS, summary: format!("{} files and secrets", attachments.read().len()),
                     vm: vm.clone(), field: "attachments", restart: true, disabled: active,
-                    firemage_webui_view_asset_attachments::Attachments { value: attachments }
+                    firemage_webui_component_asset_attachments::Attachments { value: attachments }
                 }
                 Section { spec: sections::MOUNTS, summary: format!("{} synchronized mounts", fields.mounts.read().len()),
                     vm: vm.clone(), updates: updates.clone(), field: "mounts", disabled: blocked("mounts"),
                     if active { p { class: "small muted", "Applying mount changes pauses the workload while files synchronize." } }
-                    firemage_webui_view_mounts::MountFields { value: fields.mounts, managed_init: fields.mount_init, custom_image: (fields.source)() != "oci", init_disabled: active, read_only_locked: active }
+                    firemage_webui_component_mounts::MountFields { value: fields.mounts, managed_init: fields.mount_init, custom_image: (fields.source)() != "oci", init_disabled: active, read_only_locked: active }
                 }
-                Section { spec: sections::VOLUMES, summary: firemage_webui_view_volumes::summary(&fields.volumes.read()),
+                Section { spec: sections::VOLUMES, summary: firemage_webui_component_volumes::summary(&fields.volumes.read()),
                     vm: vm.clone(), field: "volumes", restart: true, disabled: active,
-                    firemage_webui_view_volumes::VolumeFields { value: fields.volumes, vm_id: vm_id.clone(), available: volumes_available }
+                    firemage_webui_component_volumes::VolumeFields { value: fields.volumes, vm_id: vm_id.clone(), available: volumes_available }
                 }
                 Section { spec: sections::SERVICES, summary: format!("{} published routes", fields.services.read().len()),
                     vm: vm.clone(), updates: updates.clone(), field: "services", disabled: blocked("services"),
-                    firemage_webui_view_services::ServiceFields { value: fields.services, vm_id: vm_id.clone() }
+                    firemage_webui_component_services::ServiceFields { value: fields.services, vm_id: vm_id.clone() }
                 }
                 Section { spec: sections::BOOT, summary: boot_summary,
                     vm: vm.clone(), field: "files", restart: true, disabled: active,
                     Field { label: "Boot arguments", id: "vm-boot-args", value: fields.boot_args }
-                    firemage_webui_view_boot::UserdataSource { id: "vm-userdata", script: fields.userdata, asset: fields.userdata_asset, refresh: fields.userdata_asset_refresh, from_asset: fields.userdata_from_asset, rows: 6, new_tab: true }
+                    firemage_webui_component_boot::UserdataSource { id: "vm-userdata", script: fields.userdata, asset: fields.userdata_asset, refresh: fields.userdata_asset_refresh, from_asset: fields.userdata_from_asset, rows: 6, new_tab: true }
                     button { r#type: "button", onclick: move |_| onconfigure.call("boot".into()), "Configure boot inputs" }
                 }
                 Section { spec: sections::SECURITY, summary: (fields.isolation)(),
@@ -144,7 +145,7 @@ pub fn Guided(
                 }
                 Section { spec: sections::METADATA, summary: if (fields.metadata)().trim().is_empty() { "Not configured" } else { "Configured" },
                     vm: vm.clone(), field: "metadata", restart: true, disabled: active,
-                    Editor { label: "Metadata JSON (optional)", id: "vm-metadata", value: fields.metadata, rows: 8 }
+                    CodeEditor { label: "Metadata JSON (optional)", id: "vm-metadata", value: fields.metadata, syntax: Syntax::Json, rows: 8 }
                     p { class: "small muted", "Native MMDS requires IPv4; use a dual-stack network when you also need IPv6. Use Advanced → Metadata to update it while running." }
                 }
                 Section { spec: sections::TERMINAL, summary: if (fields.web_terminal)() { "Shell access enabled" } else if terminal() { "Serial input enabled" } else { "Disabled" },
@@ -156,7 +157,7 @@ pub fn Guided(
                     p { class: "small muted", "A managed guest must provide a console on ttyS0." }
                     VmUpdateHint { vm: vm.clone(), field: "terminal", restart: true }
                     VmUpdateHint { vm: vm.clone(), status: updates.clone(), field: "web_terminal" }
-                    firemage_webui_view_web_shell::Settings { enabled: fields.web_terminal, command: fields.shell_command, sessions: fields.shell_sessions, disabled: (fields.mode)() == "socket" || blocked("web_terminal"), command_disabled: (fields.mode)() == "socket" || blocked("web_terminal.command") }
+                    firemage_webui_component_web_shell::Settings { enabled: fields.web_terminal, command: fields.shell_command, sessions: fields.shell_sessions, disabled: (fields.mode)() == "socket" || blocked("web_terminal"), command_disabled: (fields.mode)() == "socket" || blocked("web_terminal.command") }
                     if (fields.web_terminal)() { VmUpdateHint { vm: vm.clone(), status: updates.clone(), field: "web_terminal.command" } }
                 }
                 crate::guest_agent::GuestAgent { fields, vm: vm.clone(), active }

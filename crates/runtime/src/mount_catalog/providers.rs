@@ -9,7 +9,9 @@ impl Runtime {
         owner: &str,
         source: &ProviderSource,
     ) -> anyhow::Result<()> {
-        source.ensure_valid().map_err(anyhow::Error::msg)?;
+        source
+            .ensure_valid()
+            .map_err(|error| firemage_errors::invalid!("{error}"))?;
         match source {
             ProviderSource::StoredAws { .. } | ProviderSource::VaultKv(_) => {
                 for name in source.secret_names() {
@@ -18,11 +20,10 @@ impl Runtime {
             }
             ProviderSource::Ec2ImdsV2 { profile } => {
                 let policy = self.config.mount_policy();
-                let grant = policy
-                    .metadata_profiles
-                    .get(profile)
-                    .ok_or_else(|| anyhow::anyhow!("metadata profile is not authorized"))?;
-                anyhow::ensure!(
+                let grant = policy.metadata_profiles.get(profile).ok_or_else(|| {
+                    firemage_errors::invalid!("metadata profile is not authorized")
+                })?;
+                firemage_errors::ensure_valid!(
                     grant.owners.iter().any(|id| id == owner),
                     "metadata profile is not authorized for this owner"
                 );

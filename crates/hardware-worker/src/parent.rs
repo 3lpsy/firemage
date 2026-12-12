@@ -13,10 +13,12 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+/// `label` names the worker in relayed log lines; it must be unique among running workers.
 pub async fn spawn_usbmuxd(
     uid: u32,
     gid: u32,
     generation: u64,
+    label: &str,
     broker: Arc<dyn UsbmuxdBroker>,
     fence: HardwareFence,
 ) -> Result<WorkerHandle> {
@@ -30,7 +32,7 @@ pub async fn spawn_usbmuxd(
             cgroup_fd: None,
             label: firemage_logging::WorkerLabel {
                 kind: "usbmuxd",
-                id: generation.to_string(),
+                id: label.to_owned(),
             },
         },
         &child,
@@ -103,9 +105,10 @@ async fn supervise(
             Some(_) = tasks.join_next(), if !tasks.is_empty() => {},
             message = channel.receive::<Worker>() => {
                 let Ok((message, None)) = message else { break; };
+                let Ok(mut live) = connections.lock() else { break; };
                 match message {
                     Worker::Request { connection, request, operation } => {
-                        let cancellation = connections.lock().unwrap().get(&connection).map(|connection| connection.cancel.clone());
+                        let cancellation = live.get(&connection).map(|connection| connection.cancel.clone());
                         let Some(cancellation) = cancellation else { break; };
                         if request == 0 || request <= highest.saturating_sub(16384) || !seen.insert(request) || tasks.len() >= 128 { break; }
                         highest = highest.max(request); seen.retain(|id| *id > highest.saturating_sub(16384));
@@ -113,11 +116,11 @@ async fn supervise(
                         tasks.spawn(async move { let _ = crate::dispatch::request(channel, broker, connection, request, operation, cancellation).await; });
                     }
                     Worker::Closed { connection, bytes_up, bytes_down } => {
-                        if let Some(connection) = connections.lock().unwrap().remove(&connection) {
+                        if let Some(connection) = live.remove(&connection) {
                             connection.cancel.cancel(); let _ = connection.finished.send((bytes_up, bytes_down));
                         }
                     }
-                    Worker::Denied { connection } => { if !connections.lock().unwrap().contains_key(&connection) { break; } broker.denied(); }
+                    Worker::Denied { connection } => { if !live.contains_key(&connection) { break; } broker.denied(); }
                     _ => break,
                 }
             }
@@ -125,7 +128,11 @@ async fn supervise(
     }
     fence.revoke();
     cancel.cancel();
-    for connection in connections.lock().unwrap().values() {
+    for connection in connections
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .values()
+    {
         connection.cancel.cancel();
     }
     let _ = tokio::time::timeout(
@@ -141,5 +148,8 @@ async fn supervise(
     let _ = process.kill();
     let _ = process.wait();
     process.report_exit(is_requested).await;
-    connections.lock().unwrap().clear();
+    connections
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
 }

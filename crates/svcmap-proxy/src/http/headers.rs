@@ -132,5 +132,4 @@ pub(super) fn clean_trailers(headers: &mut HeaderMap) -> io::Result<()> {
 }
 
 #[cfg(test)]
-#[path = "tests/headers_tests.rs"]
 mod tests;

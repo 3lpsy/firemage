@@ -92,6 +92,13 @@ impl Runtime {
             for socket in sockets.values() {
                 let _ = socket.shutdown(Shutdown::Both);
             }
+            if !sockets.is_empty() {
+                tracing::info!(
+                    vm = id,
+                    connections = sockets.len(),
+                    "shell connections revoked"
+                );
+            }
         }
     }
 }

@@ -78,8 +78,8 @@ impl<T: Read + Write + Send> RemoteEndpoint<T> {
                         .stream
                         .context
                         .as_ref()
-                        .unwrap()
-                        .observe("scan", previous)
+                        .ok_or_else(|| io::Error::other("missing mount operation context"))
+                        .and_then(|context| context.observe("scan", previous))
                         .and_then(|_| report(previous))
                     {
                         return self.poison_operation(error);

@@ -10,7 +10,7 @@ fn spec(value: serde_json::Value) -> VmSpec {
 /// Needs `mkfs.ext4`: the Job seed disk is built before the stub VMM exits on start.
 #[tokio::test]
 async fn open_is_exclusive_and_refresh_all_finalizes_a_finished_job() {
-    let directory = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let directory = tempfile::tempdir().unwrap();
     let kernel_dir = directory.path().join("kernels");
     std::fs::create_dir(&kernel_dir).unwrap();
     std::fs::write(kernel_dir.join("kernel"), b"kernel").unwrap();
@@ -18,11 +18,8 @@ async fn open_is_exclusive_and_refresh_all_finalizes_a_finished_job() {
         data_dir: Some(directory.path().into()),
         kernel_dir: Some(kernel_dir),
         asset_dir: Some(directory.path().join("assets")),
-        firecracker: Some("/usr/bin/python3".into()),
-        firecracker_args: Some(vec![format!(
-            "{}/../runtime/tests/fixtures/oneshot_vmm.py",
-            env!("CARGO_MANIFEST_DIR")
-        )]),
+        firecracker: Some(firemage_test_support::binary()),
+        firecracker_args: Some(vec!["vmm-oneshot".into()]),
         allow_trusted_vms: Some(true),
         ..Default::default()
     };
@@ -87,7 +84,7 @@ async fn open_is_exclusive_and_refresh_all_finalizes_a_finished_job() {
 /// Opening removes private-write temps from the runtime's record directories and nothing else.
 #[tokio::test]
 async fn open_sweeps_stale_private_write_temps() {
-    let directory = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let directory = tempfile::tempdir().unwrap();
     let data = directory.path();
     let vm = data.join("vms/00000000-0000-4000-8000-000000000001");
     for dir in ["jailer-identities", "kernels"] {
@@ -243,5 +240,4 @@ async fn background_refresh_skips_a_busy_vm() {
     );
 }
 
-#[path = "tests/update_journal_tests.rs"]
-mod update_journal_tests;
+mod update_journal;

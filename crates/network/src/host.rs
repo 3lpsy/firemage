@@ -183,7 +183,7 @@ async fn create_locked(
         }
         return Err(error);
     }
-    crate::services::remember(&update);
+    crate::services::remember(&update)?;
     Ok(tap)
 }
 
@@ -213,5 +213,4 @@ pub async fn suspend(context: &RoutingContext, id: &str) -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
-#[path = "tests/creation_tests.rs"]
 mod tests;

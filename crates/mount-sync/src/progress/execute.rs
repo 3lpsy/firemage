@@ -24,14 +24,15 @@ impl ApplyState {
     pub(crate) fn finish(self) -> (Manifest, Manifest) {
         (self.source.manifest, self.guest.manifest)
     }
-    fn accept(&mut self, operation: &Mutation, event: &Event) {
+    fn accept(&mut self, operation: &Mutation, event: &Event) -> io::Result<()> {
         if let Event::Accepted { entry, .. } = event {
             match operation.side {
                 Side::Source => &mut self.source,
                 Side::Guest => &mut self.guest,
             }
-            .apply(&operation.path, entry.clone());
+            .apply(&operation.path, entry.clone())?;
         }
+        Ok(())
     }
 }
 
@@ -66,7 +67,7 @@ impl Coordinator {
                 if let Some(context) = &self.operation {
                     context.checkpoint()?;
                 }
-                let active = self.progress.active.as_ref().unwrap();
+                let active = self.progress.active()?;
                 let end = active.groups.end(&active.plan, start).min(range.end);
                 for index in start..end {
                     self.progress.append_pending(Event::Intent { index })?;
@@ -77,8 +78,7 @@ impl Coordinator {
                     if let Some(context) = &self.operation {
                         context.checkpoint()?;
                     }
-                    let operation =
-                        self.progress.active.as_ref().unwrap().plan.operations[index].clone();
+                    let operation = self.progress.active()?.plan.operations[index].clone();
                     let endpoint: &mut dyn Endpoint = match operation.side {
                         Side::Source => &mut *source,
                         Side::Guest => &mut *guest,
@@ -87,9 +87,7 @@ impl Coordinator {
                     if batch.len() >= 2 {
                         let outcome = self.apply_destination_batch(endpoint, &batch)?;
                         for entry in outcome.entries {
-                            let operation = self.progress.active.as_ref().unwrap().plan.operations
-                                [index]
-                                .clone();
+                            let operation = self.progress.active()?.plan.operations[index].clone();
                             self.record_effect(
                                 state,
                                 &operation,
@@ -120,7 +118,7 @@ impl Coordinator {
                         .as_ref()
                         .is_some_and(|context| context.is_yield_requested())
                         && state.started.elapsed() >= std::time::Duration::from_millis(50)
-                        && index < self.progress.active.as_ref().unwrap().plan.operations.len()
+                        && index < self.progress.active()?.plan.operations.len()
                     {
                         return Err(crate::work_interruption(crate::WorkInterruption::Yielded));
                     }
@@ -142,7 +140,7 @@ impl Coordinator {
         event: Event,
     ) -> io::Result<()> {
         self.progress.append_pending(event.clone())?;
-        state.accept(operation, &event);
+        state.accept(operation, &event)?;
         if let Some(context) = &self.operation {
             context.complete_operation();
         }

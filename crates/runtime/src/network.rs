@@ -25,6 +25,7 @@ impl Runtime {
 
     /// Creates the TAP, filters and egress registration; `monitoring` is the effective
     /// setting of this boot and starts a capture whose failure fails the start.
+    #[tracing::instrument(name = "vm", skip_all, fields(vm = %row.id, log_source = "network"))]
     pub(crate) async fn network_tap(
         &self,
         row: &firemage_orm::vms::Model,
@@ -41,7 +42,7 @@ impl Runtime {
                 && !matches!(other.state.as_str(), "defined" | "stopped" | "failed")
             {
                 let other: VmSpec = serde_json::from_str(&other.spec)?;
-                anyhow::ensure!(
+                firemage_errors::ensure_state!(
                     !other.network.is_some_and(|n| n
                         .addresses()
                         .iter()
@@ -62,8 +63,10 @@ impl Runtime {
         } else {
             None
         };
-        let plan =
-            (!monitoring.is_off()).then(|| self.plan_monitor(crate::netmon::CaptureReason::Boot));
+        let plan = (!monitoring.is_off()).then(|| {
+            self.netmon()
+                .plan_monitor(firemage_runtime_netmon::CaptureReason::Boot)
+        });
         let resolved_mac = gateway_mac
             .map(str::to_owned)
             .map(Ok)
@@ -80,17 +83,21 @@ impl Runtime {
             &resolved_mac,
         )
         .await?;
+        tracing::debug!(tap = %tap, network = %net.network, "network tap created");
         if let Err(error) = self.register_egress(row, &spec, &network).await {
+            tracing::warn!(error = %format_args!("{error:#}"), "egress registration failed; network removed");
             let _ = firemage_network::remove(&self.network_routing()?, &row.id).await;
             return Err(error);
         }
         if let Some(plan) = plan {
-            let run = self.capture_run(row, &spec).await?;
-            let listeners = listeners(&network, &ports);
+            let run = self.netmon().capture_run(row, &spec).await?;
+            let listeners = firemage_runtime_netmon::listeners(&network, &ports);
             if let Err(error) = self
+                .netmon()
                 .start_capture(row, net, monitoring, plan, run, listeners)
                 .await
             {
+                tracing::warn!(error = %format_args!("{error:#}"), "network capture failed to start; network removed");
                 self.unregister_egress(&row.id).await;
                 let _ = firemage_network::remove(&self.network_routing()?, &row.id).await;
                 return Err(error);
@@ -103,20 +110,9 @@ impl Runtime {
             let _ = firemage_network::remove(&self.network_routing()?, &row.id).await;
             return Err(error.into());
         }
+        tracing::info!(tap = %tap, network = %net.network, egress_ports = ports.len(), monitoring = !monitoring.is_off(), "network attached");
         Ok(tap)
     }
-}
-
-/// Gateway endpoints of the VM's proxy and tunnel listeners, for the `proxied` flow verdict.
-pub(crate) fn listeners(
-    network: &firemage_wire::NetworkSpec,
-    ports: &[u16],
-) -> Vec<(std::net::IpAddr, u16)> {
-    network
-        .gateways()
-        .into_iter()
-        .flat_map(|gateway| ports.iter().map(move |port| (gateway, *port)))
-        .collect()
 }
 
 /// TAP and nft names use 40 bits of the VM id; a VM whose names match another's would tear
@@ -128,14 +124,13 @@ pub(crate) fn ensure_unique_host_names<'a>(
     let (tap, _) = firemage_network::identifiers(id)?;
     for other in others {
         if other != id && firemage_network::identifiers(other).is_ok_and(|(name, _)| name == tap) {
-            anyhow::bail!(
+            return Err(firemage_errors::conflict!(
                 "VM host network name {tap} collides with VM {other}; duplicate this VM to get a new id"
-            );
+            ));
         }
     }
     Ok(())
 }
 
 #[cfg(test)]
-#[path = "tests/network_tests.rs"]
 mod tests;

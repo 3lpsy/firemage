@@ -10,7 +10,10 @@ pub async fn put_secret_source(
     input: &SecretSourceUpdate,
 ) -> anyhow::Result<secrets::Model> {
     firemage_wire::ensure_name(name)?;
-    input.source.ensure_valid().map_err(anyhow::Error::msg)?;
+    input
+        .source
+        .ensure_valid()
+        .map_err(|error| firemage_errors::invalid!("{error}"))?;
     firemage_wire::ensure_asset_id(&input.source.provider)?;
     let tx = db.begin().await?;
     crate::reserve_secret_graph(&tx, owner).await?;
@@ -24,7 +27,7 @@ pub async fn put_secret_source(
     }
     let provider = crate::credential_provider(&tx, owner, &input.source.provider).await?;
     let provider: firemage_wire::ProviderSource = serde_json::from_str(&provider.spec)?;
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         matches!(provider, firemage_wire::ProviderSource::VaultKv(_)),
         "selected provider does not resolve Vault Secret values"
     );

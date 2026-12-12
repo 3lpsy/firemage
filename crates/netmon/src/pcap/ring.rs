@@ -145,9 +145,9 @@ fn validate_active(file: &mut File, snaplen: u32) -> io::Result<u64> {
         }
         let mut record = [0; super::writer::RECORD_HEADER_LEN];
         reader.read_exact(&mut record)?;
-        let micros = u32::from_le_bytes(record[4..8].try_into().expect("timestamp"));
-        let included = u32::from_le_bytes(record[8..12].try_into().expect("included length"));
-        let original = u32::from_le_bytes(record[12..16].try_into().expect("original length"));
+        let micros = u32::from_le_bytes([record[4], record[5], record[6], record[7]]);
+        let included = u32::from_le_bytes([record[8], record[9], record[10], record[11]]);
+        let original = u32::from_le_bytes([record[12], record[13], record[14], record[15]]);
         if included > snaplen || included > original || micros >= 1_000_000 {
             return Err(invalid());
         }

@@ -71,26 +71,30 @@ impl ShellAttachRequest {
     pub fn validate(&self) -> anyhow::Result<()> {
         if let Some(command) = &self.command {
             firemage_guest_protocol::validate_command(command).map_err(|_| {
-                anyhow::anyhow!("shell command needs 1-64 arguments within limits and without NUL")
+                firemage_errors::invalid!(
+                    "shell command needs 1-64 arguments within limits and without NUL"
+                )
             })?;
         }
         if let Some(user) = &self.user {
             firemage_guest_protocol::validate_user(user)
-                .map_err(|_| anyhow::anyhow!("invalid guest user name or uid"))?;
+                .map_err(|_| firemage_errors::invalid!("invalid guest user name or uid"))?;
         }
         if let Some(session) = &self.session {
-            firemage_guest_protocol::validate_session_name(session)?;
-            anyhow::ensure!(
+            firemage_guest_protocol::validate_session_name(session)
+                .map_err(|error| firemage_errors::mark(firemage_errors::Kind::Invalid, error))?;
+            firemage_errors::ensure_valid!(
                 session != firemage_guest_protocol::RESERVED_SESSION,
                 "session name main is reserved for the main workload"
             );
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !self.main || (self.session.is_none() && !self.is_override()),
             "attaching to the main process takes no session, command or user"
         );
         let (rows, cols) = self.size();
-        firemage_guest_protocol::validate_size(rows, cols)?;
+        firemage_guest_protocol::validate_size(rows, cols)
+            .map_err(|error| firemage_errors::mark(firemage_errors::Kind::Invalid, error))?;
         Ok(())
     }
 
@@ -136,5 +140,4 @@ impl std::fmt::Debug for WebShellSession {
 }
 
 #[cfg(test)]
-#[path = "tests/shell_tests.rs"]
 mod tests;

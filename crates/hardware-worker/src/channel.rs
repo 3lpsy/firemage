@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     io,

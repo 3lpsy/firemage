@@ -1,4 +1,7 @@
-use super::{AppliedAction, AppliedResource, ManifestApplied, ManifestApply, ManifestDocument};
+use super::{
+    AppliedAction, AppliedResource, ManifestApplied, ManifestApply, ManifestDocument,
+    ManifestPreflight,
+};
 use serde_json::{Value, json};
 
 fn document() -> Value {
@@ -249,4 +252,29 @@ fn a_pending_vm_without_fields_names_its_reason() {
         pending.ensure_runnable().unwrap_err().to_string(),
         "VM agent cannot take changes now (VM Stop is in progress); apply again once it settles"
     );
+}
+
+#[test]
+fn preflight_pending_names_must_be_references_of_the_document() {
+    let preflight = |document: Value, pending: Value| {
+        serde_json::from_value::<ManifestPreflight>(
+            json!({"document": document, "pending": pending}),
+        )
+        .unwrap()
+        .validate()
+    };
+    let all = json!({"secrets": ["token"], "assets": ["source"], "kernels": ["vmlinux-6.1"]});
+    preflight(document(), all).unwrap();
+    for pending in [
+        json!({"secrets": ["other"]}),
+        json!({"assets": ["other"]}),
+        json!({"kernels": ["other"]}),
+    ] {
+        assert!(preflight(document(), pending.clone()).is_err(), "{pending}");
+    }
+    // An imported asset is checked through its URL; pending cannot waive that.
+    let mut imported = document();
+    imported["assets"][0]["url"] = "https://assets.example.test/source.tar.gz".into();
+    let error = preflight(imported, json!({"assets": ["source"]})).unwrap_err();
+    assert!(error.to_string().contains("pending asset"), "{error}");
 }

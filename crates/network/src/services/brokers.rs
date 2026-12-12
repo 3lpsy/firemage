@@ -1,4 +1,4 @@
-use super::{network_lock, states};
+use super::{lock_states, network_lock};
 
 /// Exact guest-to-gateway host broker leases, independent of the baseline network policy.
 pub async fn replace_broker_ports(id: &str, ports: Vec<u16>) -> anyhow::Result<()> {
@@ -27,7 +27,7 @@ pub(crate) async fn replace_broker_ports_locked(
     mutation: &crate::routing::Mutation,
 ) -> anyhow::Result<()> {
     let (context, previous) = {
-        let mut states = states().lock().expect("service network state");
+        let mut states = lock_states()?;
         let state = states
             .get_mut(id)
             .ok_or_else(|| anyhow::anyhow!("broker network is not active"))?;
@@ -43,7 +43,7 @@ pub(crate) async fn replace_broker_ports_locked(
     if let Err(error) =
         crate::live::replace_rules_locked(std::slice::from_ref(&context), mutation).await
     {
-        if let Some(state) = states().lock().expect("service network state").get_mut(id) {
+        if let Some(state) = lock_states()?.get_mut(id) {
             state.broker_ports = previous;
         }
         let _ = crate::routing::suspend_locked(mutation, &context.routing, id).await;

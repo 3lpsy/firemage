@@ -1,4 +1,5 @@
 use firemage_orm::secrets;
+use sea_orm::sea_query::ExprTrait;
 use sea_orm::{QueryOrder, Set, TransactionTrait, prelude::*, sea_query::OnConflict};
 
 pub async fn put_secret(

@@ -2,6 +2,7 @@ use super::scoped;
 use crate::DatabaseConnection;
 use firemage_orm::network_events::Column;
 use firemage_wire::{NetworkEventKind, NetworkSummary, Verdict};
+use sea_orm::sea_query::ExprTrait;
 use sea_orm::{
     ColumnTrait, QueryFilter, QueryOrder, QuerySelect,
     sea_query::{Expr, Func, SimpleExpr},
@@ -48,7 +49,7 @@ pub async fn network_summary(
         .all(db)
         .await?;
     for (verdict, n, bytes) in by_verdict {
-        let bytes = bytes.unwrap_or_default().max(0) as u64;
+        let bytes = std::cmp::max(bytes.unwrap_or_default(), 0) as u64;
         if verdict == Verdict::Allowed.as_str() || verdict == Verdict::Proxied.as_str() {
             summary.allowed_bytes += bytes;
         } else if verdict == Verdict::Denied.as_str() {
@@ -68,7 +69,7 @@ pub async fn network_summary(
         .into_tuple()
         .one(db)
         .await?;
-    summary.denied_packets = denied.flatten().unwrap_or_default().max(0) as u64;
+    summary.denied_packets = std::cmp::max(denied.flatten().unwrap_or_default(), 0) as u64;
     let hosts: Vec<(String, Option<i64>)> = base()?
         .select_only()
         .column(Column::Host)
@@ -87,7 +88,7 @@ pub async fn network_summary(
         .await?;
     summary.top_hosts = hosts
         .into_iter()
-        .map(|(host, bytes)| (host, bytes.unwrap_or_default().max(0) as u64))
+        .map(|(host, bytes)| (host, std::cmp::max(bytes.unwrap_or_default(), 0) as u64))
         .collect();
     let bounds: Option<(Option<i64>, Option<i64>)> = base()?
         .select_only()

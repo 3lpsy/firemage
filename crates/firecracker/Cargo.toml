@@ -1,16 +1,22 @@
 [package]
 name = "firemage-firecracker"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow.workspace = true
-libc.workspace = true
-reqwest.workspace = true
-serde_json.workspace = true
+firemage-errors = { workspace = true }
+firemage-trace-context = { workspace = true }
+anyhow = { workspace = true }
+libc = { workspace = true }
+reqwest = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
-tokio.workspace = true
-tempfile.workspace = true
-axum.workspace = true
+tokio = { workspace = true }
+tempfile = { workspace = true }
+axum = { workspace = true }
+
+[lints]
+workspace = true

@@ -191,10 +191,8 @@ async fn none_runs_host_debugfs_on_the_disk_path() {
     assert_eq!(command.get_program(), "debugfs");
     let args: Vec<_> = command.get_args().map(|v| v.to_os_string()).collect();
     let canonical = std::fs::canonicalize(&disk).unwrap();
-    assert_eq!(
-        args,
-        ["-R", "cat /x", canonical.as_os_str().to_str().unwrap()]
-    );
+    assert_eq!(args, ["-c", "-R", "cat /x", "./disk.ext4"]);
+    assert_eq!(command.get_current_dir(), canonical.parent());
     let path = command
         .get_envs()
         .find(|(name, _)| *name == "PATH")

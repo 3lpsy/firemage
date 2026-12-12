@@ -33,7 +33,11 @@ impl WorkerHandle {
     }
     pub async fn shutdown(&self) {
         self.cancel.cancel();
-        let task = self.task.lock().unwrap().take();
+        let task = self
+            .task
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         if let Some(task) = task {
             let _ = task.await;
         }
@@ -50,7 +54,10 @@ impl WorkerHandle {
         let packet = self.next.fetch_add(1, Ordering::Relaxed);
         let (send, receive) = oneshot::channel();
         {
-            let mut pending = self.packets.lock().unwrap();
+            let mut pending = self.packets.lock().map_err(|_| {
+                self.cancel.cancel();
+                io::Error::other("service datagram queue unavailable")
+            })?;
             if pending.pending.len() >= 128 {
                 return Err(io::Error::other("service datagram queue full"));
             }

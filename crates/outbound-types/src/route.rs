@@ -28,7 +28,7 @@ impl OutboundRoute {
     /// Accepts an import alias or stored ID; the caller must resolve it within its owner.
     pub fn validate(&self) -> anyhow::Result<()> {
         if let Self::Proxy { proxy } = self {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 !proxy.is_empty()
                     && proxy.len() <= 128
                     && proxy.trim() == proxy

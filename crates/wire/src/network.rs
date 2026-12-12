@@ -5,9 +5,7 @@ use ipnet::{Ipv4Net, Ipv6Net};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 #[cfg(test)]
-#[path = "network/tests.rs"]
 mod tests;
-#[path = "network/validation.rs"]
 mod validation;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,6 +26,9 @@ pub struct NetworkSpec {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Network {
     pub id: String,
+    /// VMs the caller may see that attach this network; list and get fill it in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vm_count: Option<u64>,
     #[serde(flatten)]
     pub spec: NetworkSpec,
 }
@@ -97,7 +98,7 @@ impl NetworkAttachment {
         }
     }
     pub fn ensure_service_family(&self, family: crate::GuestFamily) -> anyhow::Result<()> {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             match family {
                 crate::GuestFamily::Auto => self.address.is_some() || self.address6.is_some(),
                 crate::GuestFamily::Ipv4 => self.address.is_some(),
@@ -119,7 +120,7 @@ impl NetworkAttachment {
     pub fn mac(&self) -> anyhow::Result<&str> {
         self.mac
             .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("network attachment has no MAC address"))
+            .ok_or_else(|| firemage_errors::invalid!("network attachment has no MAC address"))
     }
     /// Checks only the fields present; the server assigns omitted addresses and MAC.
     pub fn ensure_input_valid(&self) -> anyhow::Result<()> {

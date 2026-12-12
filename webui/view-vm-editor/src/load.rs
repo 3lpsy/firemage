@@ -2,8 +2,8 @@ use crate::fields::Fields;
 use crate::registry;
 use crate::state::{kind_of, monitoring_of, optional_json};
 use dioxus::prelude::*;
+use firemage_webui_component_web_shell::TerminalForm;
 use firemage_webui_provider_api::text;
-use firemage_webui_view_web_shell::TerminalForm;
 use serde_json::Value;
 
 impl Fields {
@@ -13,13 +13,14 @@ impl Fields {
         self.memory_reclaim
             .set(value["memory_management"]["reclaim"] == true);
         self.services
-            .set(firemage_webui_view_services::from_spec(value));
+            .set(firemage_webui_component_services::from_spec(value));
         self.mounts
-            .set(firemage_webui_view_mounts::from_spec(value));
+            .set(firemage_webui_component_mounts::from_spec(value));
         self.mount_init.set(value["mount_init"] == "managed-v1");
         self.volumes
-            .set(firemage_webui_view_volumes::from_spec(value));
+            .set(firemage_webui_component_volumes::from_spec(value));
         self.name.set(text(value, "name"));
+        self.description.set(text(value, "description"));
         self.userdata.set(text(value, "userdata"));
         self.userdata_asset.set(text(value, "userdata_asset"));
         self.userdata_asset_refresh.set(
@@ -88,6 +89,6 @@ impl Fields {
             .set(value["network"]["mac"].as_str().unwrap_or_default().into());
         self.monitoring.set(monitoring_of(value));
         self.attachments
-            .set(firemage_webui_view_asset_attachments::from_spec(value));
+            .set(firemage_webui_component_asset_attachments::from_spec(value));
     }
 }

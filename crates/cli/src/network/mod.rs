@@ -1,4 +1,3 @@
-mod backend;
 mod command;
 
 #[cfg(test)]

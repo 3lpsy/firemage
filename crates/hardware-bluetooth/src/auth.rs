@@ -70,7 +70,7 @@ async fn handshake(
             }
             _ if !authenticated && line.starts_with(b"AUTH ") => {
                 let mut offer = line[5..line.len() - 2].splitn(2, |byte| *byte == b' ');
-                let mechanism = offer.next().unwrap();
+                let mechanism = offer.next().unwrap_or_default();
                 let trace = offer.next().unwrap_or_default();
                 ensure!(
                     !mechanism.is_empty()

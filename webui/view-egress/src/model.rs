@@ -62,39 +62,44 @@ impl Draft {
         if !original["network"].is_object() {
             return Err("Attach a Firemage-only network before configuring egress.".into());
         }
-        let mut egress = if self.original.is_object() {
-            self.original.clone()
-        } else {
-            json!({})
-        };
+        let mut egress = self.original.as_object().cloned().unwrap_or_default();
         if self.http {
-            let mut http = if egress["http"].is_object() {
-                egress["http"].clone()
-            } else {
-                json!({})
-            };
-            http["port"] = json!(port(&self.port, "Proxy port")?);
-            http["rules"] = json!(self.rules.iter().map(rule).collect::<Result<Vec<_>, _>>()?);
-            egress["http"] = http;
+            let mut http = egress
+                .get("http")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            http.insert("port".into(), json!(port(&self.port, "Proxy port")?));
+            http.insert(
+                "rules".into(),
+                json!(self.rules.iter().map(rule).collect::<Result<Vec<_>, _>>()?),
+            );
+            egress.insert("http".into(), Value::Object(http));
         } else {
-            egress.as_object_mut().unwrap().remove("http");
+            egress.remove("http");
         }
-        egress["tunnels"] = json!(
-            self.tunnels
-                .iter()
-                .map(tunnel::serialize)
-                .collect::<Result<Vec<_>, _>>()?
+        egress.insert(
+            "tunnels".into(),
+            json!(
+                self.tunnels
+                    .iter()
+                    .map(tunnel::serialize)
+                    .collect::<Result<Vec<_>, _>>()?
+            ),
         );
         if !self.socks.is_empty() || self.original.get("socks").is_some() {
-            egress["socks"] = json!(
-                self.socks
-                    .iter()
-                    .filter(|_| self.socks_enabled)
-                    .map(crate::socks_rules::serialize)
-                    .collect::<Result<Vec<_>, _>>()?
+            egress.insert(
+                "socks".into(),
+                json!(
+                    self.socks
+                        .iter()
+                        .filter(|_| self.socks_enabled)
+                        .map(crate::socks_rules::serialize)
+                        .collect::<Result<Vec<_>, _>>()?
+                ),
             );
         }
-        spec["egress"] = egress;
+        spec["egress"] = Value::Object(egress);
         Ok(spec)
     }
 }
@@ -139,7 +144,9 @@ fn rule(value: &Value) -> Result<Value, String> {
     rule["host"] = json!(string(value, "host").trim());
     // An empty port means the scheme default; the policy stores no port at all.
     if string(value, "port").trim().is_empty() {
-        rule.as_object_mut().unwrap().remove("port");
+        rule.as_object_mut()
+            .ok_or("HTTP rule must be an object")?
+            .remove("port");
     } else {
         rule["port"] = json!(port(&string(value, "port"), "Destination port")?);
     }
@@ -157,7 +164,7 @@ fn rule(value: &Value) -> Result<Value, String> {
     }
     if is_deny(value) {
         // Deny rules carry no injection, rewrite or timeout; the draft keeps them in case the action flips back.
-        let object = rule.as_object_mut().unwrap();
+        let object = rule.as_object_mut().ok_or("HTTP rule must be an object")?;
         for key in [
             "_headers",
             "headers",
@@ -179,7 +186,9 @@ fn rule(value: &Value) -> Result<Value, String> {
     match timeout(&string(value, "timeout_secs"))? {
         Some(secs) => rule["timeout_secs"] = json!(secs),
         None => {
-            rule.as_object_mut().unwrap().remove("timeout_secs");
+            rule.as_object_mut()
+                .ok_or("HTTP rule must be an object")?
+                .remove("timeout_secs");
         }
     }
     if let Some(headers) = value["_headers"].as_array() {
@@ -195,10 +204,14 @@ fn rule(value: &Value) -> Result<Value, String> {
             }
         }
         rule["headers"] = Value::Object(values);
-        rule.as_object_mut().unwrap().remove("_headers");
+        rule.as_object_mut()
+            .ok_or("HTTP rule must be an object")?
+            .remove("_headers");
     }
     if rule["signing"].is_null() {
-        rule.as_object_mut().unwrap().remove("signing");
+        rule.as_object_mut()
+            .ok_or("HTTP rule must be an object")?
+            .remove("signing");
     } else {
         for (name, label) in [
             ("key", "HMAC key"),
@@ -208,7 +221,7 @@ fn rule(value: &Value) -> Result<Value, String> {
         ] {
             ensure_secret(&rule["signing"][name], label)?;
         }
-        rule["signing"] = clean_optional_sources(&rule["signing"]);
+        rule["signing"] = clean_optional_sources(&rule["signing"])?;
     }
     Ok(rule)
 }
@@ -219,14 +232,17 @@ pub fn new_tunnel() -> Value {
     json!({"name":"", "listen_port":15432, "target_host":"", "target_port":5432, "allowed_ips":[], "connection":{"route":{"mode":"direct"}}})
 }
 
-fn clean_optional_sources(value: &Value) -> Value {
-    let mut value = value.clone();
+fn clean_optional_sources(value: &Value) -> Result<Value, String> {
+    let mut fields = value
+        .as_object()
+        .cloned()
+        .ok_or("Signing must be an object")?;
     for name in ["username", "password", "session_token"] {
         if value[name].is_null() || value[name].as_str() == Some("") {
-            value.as_object_mut().unwrap().remove(name);
+            fields.remove(name);
         }
     }
-    value
+    Ok(Value::Object(fields))
 }
 
 fn ensure_secret(value: &Value, label: &str) -> Result<(), String> {

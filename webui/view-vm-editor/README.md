@@ -13,4 +13,4 @@ Shared Create and Edit VM view hosted at `#vms/new` and `#vms/{id}/edit`.
 - Volumes (`view-volumes`) sit below Mounts and require a restart. For an existing VM, rows whose disk exists keep their name and size and cannot be removed until the disk is deleted from Storage → Volumes.
 - Jobs show Keep latest runs (1-1000, blank keeps every run); merging drops it for Persistent VMs.
 - New VMs default to managed OCI. Runtime and isolation become fixed after creation; raw serial input and optional shell access have separate controls.
-- Shell access also edits the default user and configured sessions (`firemage_webui_view_web_shell::TerminalForm`); guided saves own both and keep session limits set elsewhere.
+- Shell access also edits the default user and configured sessions (`firemage_webui_component_web_shell::TerminalForm`); guided saves own both and keep session limits set elsewhere.

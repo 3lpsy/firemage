@@ -57,13 +57,18 @@ pub struct MountAttachmentState {
 }
 
 pub fn validate_mount_attachments(mounts: &[AttachmentDefinition]) -> anyhow::Result<()> {
-    anyhow::ensure!(mounts.len() <= 32, "at most 32 mounts per VM");
-    firemage_mount_types::ensure_guest_destinations(mounts).map_err(anyhow::Error::msg)?;
+    firemage_errors::ensure_valid!(mounts.len() <= 32, "at most 32 mounts per VM");
+    firemage_mount_types::ensure_guest_destinations(mounts)
+        .map_err(|error| firemage_errors::invalid!("{error}"))?;
     for attachment in mounts {
         crate::ensure_asset_id(&attachment.mount_id)?;
     }
-    firemage_mount_types::ensure_mount_progress_capacity(mounts).map_err(anyhow::Error::msg)?;
+    firemage_mount_types::ensure_mount_progress_capacity(mounts)
+        .map_err(|error| firemage_errors::invalid!("{error}"))?;
     Ok(())
 }
 
 pub use firemage_mount_types::Limits as MountLimits;
+pub use firemage_mount_types::{
+    DEFAULT_AUDIT_INTERVAL as DEFAULT_MOUNT_AUDIT_INTERVAL, audit_interval as mount_audit_interval,
+};

@@ -49,7 +49,7 @@ impl MigrationTrait for Migration {
             .to_owned();
         let connection = manager.get_connection();
         connection
-            .execute(connection.get_database_backend().build(&insert))
+            .execute_raw(connection.get_database_backend().build(&insert))
             .await?;
         Ok(())
     }

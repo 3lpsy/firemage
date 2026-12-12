@@ -22,7 +22,7 @@ pub async fn vm_page_with_stops(
     stopping: &[String],
 ) -> anyhow::Result<(Page<vms::Model>, VmInventorySummary)> {
     page.validate()?;
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         [
             "", "defined", "ready", "starting", "running", "stopping", "paused", "stopped",
             "failed", "unknown"
@@ -30,7 +30,7 @@ pub async fn vm_page_with_stops(
         .contains(&state),
         "invalid VM state filter"
     );
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         ["", "persistent", "job"].contains(&kind),
         "invalid VM kind filter"
     );
@@ -100,6 +100,8 @@ pub async fn vm_page_with_stops(
 }
 
 fn vm_state(state: &str, stopping: &[String]) -> sea_orm::sea_query::SimpleExpr {
+    use sea_orm::sea_query::ExprTrait;
+
     let stored = vms::Column::State.eq(state);
     if stopping.is_empty() {
         return stored;
@@ -176,5 +178,4 @@ pub async fn activity_page(
 }
 
 #[cfg(test)]
-#[path = "tests/pagination_tests.rs"]
 mod tests;

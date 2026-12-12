@@ -1,0 +1,16 @@
+[package]
+name = "firemage-webui-view-tokens"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dioxus = { workspace = true }
+serde_json = { workspace = true }
+firemage-webui-provider-api = { workspace = true }
+firemage-webui-provider-auth = { workspace = true }
+firemage-webui-component-controls = { workspace = true }
+js-sys = { workspace = true }
+
+[lints]
+workspace = true

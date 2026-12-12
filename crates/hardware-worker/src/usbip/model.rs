@@ -46,20 +46,29 @@ impl RawUsbCounters {
     }
 
     // Called only after a complete response validates; late and cancelled completions are excluded.
-    pub(super) fn complete(&mut self, frame: &[u8]) {
-        if frame[..4] != 3u32.to_be_bytes() {
-            return;
+    pub(super) fn complete(&mut self, frame: &[u8]) -> anyhow::Result<()> {
+        let header = frame
+            .first_chunk::<48>()
+            .ok_or_else(|| anyhow::anyhow!("truncated USB completion header"))?;
+        let words = header.as_chunks::<4>().0;
+        if words[0] != 3u32.to_be_bytes() {
+            return Ok(());
         }
+        let packets = u32::from_be_bytes(words[8]) as usize;
+        anyhow::ensure!(
+            packets <= (frame.len() - header.len()) / 16,
+            "truncated USB completion descriptors"
+        );
         self.completed_transfers = self.completed_transfers.saturating_add(1);
-        let packets = u32::from_be_bytes(frame[32..36].try_into().unwrap()) as usize;
         let packet_errors = frame[frame.len() - packets * 16..]
             .as_chunks::<16>()
             .0
             .iter()
             .any(|packet| packet[12..16] != 0i32.to_be_bytes());
-        if frame[20..24] != 0i32.to_be_bytes() || packet_errors {
+        if words[5] != 0i32.to_be_bytes() || packet_errors {
             self.transfer_errors = self.transfer_errors.saturating_add(1);
         }
+        Ok(())
     }
 }
 

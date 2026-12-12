@@ -1,12 +1,13 @@
-Server/client TOML configuration, CLI/environment precedence, and managed edits.
+Server and client TOML settings, validation and managed edits.
 
-- Explicit CLI values override environment, then file settings and defaults.
+- [cli-config](../cli-config) parses flags and environment values. The caller merges those overrides with file settings before applying defaults.
 - Server edits use revision checks, redact private values, and report restart requirements.
-- Session TTL applies live. Other editable fields save for restart; `ConfigView.fields` classifies every field as Editable or Locked, with units, sensitivity and restart state. Stored values are validated even when environment or CLI overrides mask them.
+- Session TTL applies live; it is a CLI session's lifetime and a browser session's idle timeout. `session_max_lifetime` (30 days default, 60 s to 365 days) caps a browser session however active; it requires a restart. Other editable fields save for restart; `ConfigView.fields` classifies every field as Editable or Locked, with units, sensitivity and restart state. Stored values are validated even when environment or CLI overrides mask them.
 - Executables, host paths, identity ranges and privilege permissions are deployment-owned; API edits cannot change them.
 - Unix listeners default to `0600`; shared access requires explicit `0660` and a numeric group ID.
 - `network_max_rows`, `network_pcap_max_bytes` and `network_pcap_full` bound network monitoring; all three require a restart and `direct init` accepts them.
 - `serial_max_bytes` (32 MiB default, 1 MiB to 64 GiB) is the size at which a VM's `serial.log` rotates into a numbered segment; it requires a restart.
+- `serial_max_segments` (8 default, 1 to 1024) is how many rotated segments a run or Persistent VM keeps; it requires a restart.
 - `oci_cache_max_bytes` (32 GiB default, 0 to 16 TiB) caps the shared OCI layer cache in `data_dir/oci-cache`; 0 keeps nothing between pulls. It requires a restart.
 - `extraction_isolation` (`full`, `namespaces`, `none`) selects the sandbox around guest disk reads; it is a host setting the API refuses to edit. `[client]` settings live in `client.rs`.
 - `write_private` writes a uniquely named `<name>.*.tmp` (0600) next to the target and renames it into place, so a crash mid-write never blocks a later write.

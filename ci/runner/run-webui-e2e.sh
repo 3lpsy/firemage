@@ -9,7 +9,7 @@ if [[ -n "${FIREMAGE_E2E_BINARY:-}" ]]; then
 else
     bash ci/webui/build.sh
     export FIREMAGE_WEBUI_EMBED_DIR="$PWD/dist/webui"
-    bash ci/build/cargo.sh build -p firemage
+    bash ci/build/cargo.sh build -p firemage-cli
     export FIREMAGE_E2E_BINARY="${CARGO_TARGET_DIR:-$PWD/target}/debug/firemage"
 fi
 results="${FIREMAGE_CI_RESULTS_DIR:-}"

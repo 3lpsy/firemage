@@ -28,7 +28,7 @@ impl Runtime {
                 || !row
                     .pid
                     .zip(row.process_start.as_deref())
-                    .is_some_and(|(pid, start)| crate::process::is_alive(pid, start))
+                    .is_some_and(|(pid, start)| firemage_runtime_process::is_alive(pid, start))
             {
                 continue;
             }

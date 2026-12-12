@@ -1,7 +1,10 @@
 use super::journal::{durable_remove, durable_write};
 use crate::Runtime;
+use crate::state_lock::StateLock;
+use firemage_vm_log_layer::vm_span;
 use firemage_wire::VmSpec;
 use serde::{Deserialize, Serialize};
+use tracing::Instrument;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -25,7 +28,7 @@ impl Runtime {
             .data_dir()
             .join("mount-revocations")
             .join(format!("{mount}-{user}.json"));
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !path.try_exists()?,
             "mount grant revocation is incomplete; access remains blocked"
         );
@@ -60,7 +63,7 @@ impl Runtime {
     ) -> anyhow::Result<()> {
         firemage_queries::mount_owned(&self.db, owner, mount).await?;
         firemage_wire::ensure_asset_id(user)?;
-        anyhow::ensure!(owner != user, "the mount owner already has full access");
+        firemage_errors::ensure_valid!(owner != user, "the mount owner already has full access");
         let _revocation = self.lock(&format!("mount-revoke:{mount}:{user}")).await;
         let mut intent = Revocation {
             version: 1,
@@ -80,9 +83,15 @@ impl Runtime {
         intent.vms = self.revocation_vms(&intent).await?;
         durable_write(&path, &serde_json::to_vec(&intent)?)?;
         for id in &intent.vms {
-            self.cancel_live_update(id);
-            self.cancel_mount_attachment(id, mount);
-            self.fence_mount_transfers(id, Some(mount)).await?
+            let span = vm_span!(id, Config, mount = %mount);
+            async {
+                tracing::info!(user = %intent.user, write, "mount grant revoked; fencing transfers");
+                self.cancel_live_update(id);
+                self.cancel_mount_attachment(id, mount);
+                self.fence_mount_transfers(id, Some(mount)).await
+            }
+            .instrument(span)
+            .await?
         }
         let _catalog = self.lock("egress-catalog").await;
         let _mounts = self.lock("mount-catalog").await;
@@ -97,10 +106,11 @@ impl Runtime {
             let _mounts = runtime.lock("mount-catalog").await;
             for id in ids {
                 let _vm = runtime.lock(&id).await;
+                let span = vm_span!(id, Config, mount = %intent.mount);
                 if let Ok(row) = firemage_queries::vm(&runtime.db, &intent.user, &id).await
-                    && let Err(error) = runtime.recover_live_update(&row).await
+                    && let Err(error) = runtime.recover_live_update(&row).instrument(span).await
                 {
-                    tracing::warn!(vm = %id, %error, "revoked mount guest cleanup remains incomplete");
+                    tracing::warn!(vm = %id, mount = %intent.mount, %error, "revoked mount guest cleanup remains incomplete");
                 }
             }
         });
@@ -108,7 +118,7 @@ impl Runtime {
     }
 
     async fn revocation_vms(&self, intent: &Revocation) -> anyhow::Result<Vec<String>> {
-        let pending = self.live_mounts.lock().expect("live mount updates").clone();
+        let pending = self.live_mounts.lock_checked("live mount updates")?.clone();
         let mut ids: std::collections::BTreeSet<String> = intent.vms.iter().cloned().collect();
         for row in firemage_queries::vms(&self.db, Some(&intent.user)).await? {
             let spec: VmSpec = serde_json::from_str(&row.spec)?;
@@ -216,6 +226,7 @@ impl Runtime {
                         .into(),
                 );
                 self.save_update_journal(&journal)?;
+                tracing::info!(vm = %id, log_source = "config", mount = %intent.mount, journal = %journal.id, "mount detach journaled after grant revocation");
             }
             self.untrack_mount_stream(id, &intent.mount);
             if let Some(streams) = self.mount_streams.lock().await.get_mut(id) {

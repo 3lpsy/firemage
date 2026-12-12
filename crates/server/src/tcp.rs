@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use std::{io, net::SocketAddr, os::fd::AsRawFd};
 use tokio::net::{TcpListener, TcpSocket};
 

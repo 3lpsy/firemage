@@ -52,7 +52,7 @@ impl BluetoothAuthority {
             );
             inventory
                 .read()
-                .unwrap()
+                .map_err(|_| anyhow::anyhow!("Bluetooth inventory unavailable"))?
                 .ensure_current(&grant.observation)?;
         }
         Ok(Self {
@@ -75,7 +75,10 @@ impl BluetoothAuthority {
         self.fence.clone()
     }
     pub fn events(&self) -> Result<mpsc::Receiver<BluetoothEvent>> {
-        let mut slot = self.events.lock().unwrap();
+        let mut slot = self
+            .events
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Bluetooth event stream unavailable"))?;
         ensure!(slot.is_none(), "Bluetooth events already subscribed");
         let (send, receive) = mpsc::channel(128);
         *slot = Some(send);
@@ -83,7 +86,14 @@ impl BluetoothAuthority {
     }
     pub fn ensure_current(&self) -> Result<()> {
         self.fence.ensure_open()?;
-        let inventory = self.inventory.read().unwrap();
+        let inventory = match self.inventory.read() {
+            Ok(inventory) => inventory,
+            Err(error) => {
+                drop(error);
+                self.revoke();
+                anyhow::bail!("hardware authorization inventory unavailable");
+            }
+        };
         if self
             .grants
             .iter()
@@ -97,7 +107,10 @@ impl BluetoothAuthority {
     }
     pub fn revoke(&self) {
         self.fence.revoke();
-        self.events.lock().unwrap().take();
+        self.events
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
     }
     pub async fn shutdown(&self) {
         self.revoke();
@@ -109,7 +122,13 @@ impl BluetoothAuthority {
     }
     pub(super) async fn execute(&self, request: BluetoothRequest) -> Result<BluetoothReply> {
         self.ensure_current()?;
-        let (_, handles) = graph::graph(&self.inventory.read().unwrap(), &self.grants)?;
+        let (_, handles) = graph::graph(
+            &*self
+                .inventory
+                .read()
+                .map_err(|_| anyhow::anyhow!("Bluetooth inventory unavailable"))?,
+            &self.grants,
+        )?;
         let handle = match &request {
             BluetoothRequest::Objects => return Ok(BluetoothReply::Objects(self.visible()?)),
             BluetoothRequest::Discover { adapter, .. }
@@ -149,7 +168,7 @@ impl BluetoothAuthority {
                 target.kind == Kind::Characteristic && target.access == HardwareAccess::Device,
                 "Bluetooth notifications denied"
             ),
-            BluetoothRequest::Objects => unreachable!(),
+            BluetoothRequest::Objects => return Ok(BluetoothReply::Objects(self.visible()?)),
         }
         if let BluetoothRequest::Write { value, .. } = &request {
             ensure!(value.len() <= 65536, "GATT value exceeds limit");
@@ -166,7 +185,7 @@ impl BluetoothAuthority {
         if let Some(filter) = filter {
             self.filters
                 .lock()
-                .unwrap()
+                .map_err(|_| anyhow::anyhow!("Bluetooth discovery filters unavailable"))?
                 .insert(target.host.clone(), filter);
             self.changed()?;
         }

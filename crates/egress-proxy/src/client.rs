@@ -42,5 +42,4 @@ pub(crate) fn label(headers: &HeaderMap) -> Result<Option<String>, Denied> {
 }
 
 #[cfg(test)]
-#[path = "tests/client_tests.rs"]
 mod tests;

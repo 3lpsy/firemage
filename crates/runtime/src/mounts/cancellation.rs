@@ -1,5 +1,6 @@
 use super::manager::call;
 use crate::Runtime;
+use crate::state_lock::StateLock;
 use std::{
     collections::{BTreeSet, HashMap},
     net::Shutdown,
@@ -22,27 +23,25 @@ pub(crate) type Leases = Arc<Mutex<HashMap<(String, String), Lease>>>;
 
 impl Runtime {
     pub(crate) fn begin_live_mount_phase(&self, vm: &str) {
-        self.live_mount_deadlines
-            .lock()
-            .expect("mount phase deadlines")
-            .insert(
+        if let Ok(mut deadlines) = self.live_mount_deadlines.lock() {
+            deadlines.insert(
                 vm.into(),
                 tokio::time::Instant::now() + Duration::from_secs(60),
             );
+        }
     }
     pub(crate) fn end_live_mount_phase(&self, vm: &str) {
-        self.live_mount_deadlines
-            .lock()
-            .expect("mount phase deadlines")
-            .remove(vm);
+        self.live_mount_deadlines.lock_for_cleanup().remove(vm);
     }
     pub(crate) fn live_mount_deadline(&self, vm: &str) -> tokio::time::Instant {
-        self.live_mount_deadlines
-            .lock()
-            .expect("mount phase deadlines")
-            .get(vm)
-            .copied()
-            .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_secs(60))
+        let now = tokio::time::Instant::now();
+        match self.live_mount_deadlines.lock() {
+            Ok(deadlines) => deadlines
+                .get(vm)
+                .copied()
+                .unwrap_or_else(|| now + Duration::from_secs(60)),
+            Err(_) => now,
+        }
     }
     // Cancellation and lease insertion serialize against the fence's snapshot of live streams.
     pub(crate) fn track_cancelled_mount_stream(
@@ -52,7 +51,7 @@ impl Runtime {
         stream: &UnixStream,
         cancelled: &tokio_util::sync::CancellationToken,
     ) -> anyhow::Result<()> {
-        let mut leases = self.mount_leases.lock().expect("mount leases");
+        let mut leases = self.mount_leases.lock_checked("mount leases")?;
         anyhow::ensure!(
             !cancelled.is_cancelled(),
             "mount stream admission cancelled"
@@ -68,8 +67,7 @@ impl Runtime {
     pub(crate) fn untrack_mount_stream(&self, vm: &str, mount: &str) {
         if let Some(lease) = self
             .mount_leases
-            .lock()
-            .expect("mount leases")
+            .lock_for_cleanup()
             .remove(&(vm.into(), mount.into()))
         {
             let _ = lease.stream.shutdown(Shutdown::Both);
@@ -83,15 +81,14 @@ impl Runtime {
     ) -> anyhow::Result<()> {
         let mut ids = self
             .live_mounts
-            .lock()
-            .expect("live mount updates")
+            .lock_checked("live mount updates")?
             .get(vm)
             .cloned()
             .unwrap_or_default()
             .into_iter()
             .collect::<BTreeSet<_>>();
         {
-            let leases = self.mount_leases.lock().expect("mount leases");
+            let leases = self.mount_leases.lock_checked("mount leases")?;
             for ((owner, id), lease) in leases
                 .iter()
                 .filter(|((owner, id), _)| owner == vm && mount.is_none_or(|mount| mount == id))
@@ -107,8 +104,7 @@ impl Runtime {
         }
         let mut pending = self
             .mount_worker_cancellations
-            .lock()
-            .expect("mount worker cancellations")
+            .lock_checked("mount worker cancellations")?
             .iter()
             .filter(|(id, _)| ids.contains(*id))
             .map(|(id, control)| (id.clone(), control.clone()))
@@ -154,8 +150,7 @@ impl Runtime {
 
     pub(super) async fn disconnect_mount_worker_streams(&self, mount: &str) {
         self.mount_leases
-            .lock()
-            .expect("mount leases")
+            .lock_for_cleanup()
             .retain(|(_, id), lease| {
                 if id != mount {
                     return true;
@@ -187,5 +182,4 @@ async fn acknowledged(
 }
 
 #[cfg(test)]
-#[path = "tests/cancellation_tests.rs"]
 mod tests;

@@ -1,16 +1,21 @@
 [package]
 name = "firemage-identity-worker"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow.workspace = true
-tokio.workspace = true
-tokio-util = { version = "0.7", features = ["rt"] }
-zeroize = "1"
-firemage-worker-sandbox = { path = "../worker-sandbox" }
-firemage-logging = { path = "../logging" }
+anyhow = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true, features = ["rt"] }
+zeroize = { workspace = true }
+firemage-worker-sandbox = { workspace = true }
+firemage-logging = { workspace = true }
+firemage-trace-context = { workspace = true }
 
-serde.workspace = true
-serde_json.workspace = true
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

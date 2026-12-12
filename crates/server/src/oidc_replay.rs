@@ -6,10 +6,10 @@ pub(crate) async fn ensure_first_use(
     // ECDSA permits alternate valid signatures for the same signed header and claims.
     let (signed, _) = token
         .rsplit_once('.')
-        .ok_or_else(|| anyhow::anyhow!("invalid OIDC identity token"))?;
+        .ok_or_else(|| firemage_errors::invalid!("invalid OIDC identity token"))?;
     // Freshness accepts the entire iat+300 second, including tokens issued ahead of our clock.
     let expires_at = i64::try_from(issued_at)?
         .checked_add(301)
-        .ok_or_else(|| anyhow::anyhow!("invalid OIDC issue time"))?;
+        .ok_or_else(|| firemage_errors::invalid!("invalid OIDC issue time"))?;
     firemage_queries::consume_oidc_token(db, &firemage_auth::token_hash(signed), expires_at).await
 }

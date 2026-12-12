@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{
     MAX_DEPTH,
     directory::{Directory, cstring},

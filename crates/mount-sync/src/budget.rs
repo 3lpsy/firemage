@@ -17,14 +17,9 @@ pub struct ObservedWork {
     pub bytes: u64,
 }
 
-#[path = "budget/credit.rs"]
 mod credit;
 
 #[cfg(test)]
-#[path = "tests/budget_file_tests.rs"]
-mod file_tests;
-#[cfg(test)]
-#[path = "tests/budget_tests.rs"]
 mod tests;
 
 struct Budget {

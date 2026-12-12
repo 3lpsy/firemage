@@ -45,6 +45,7 @@ fn attach_round_trips_and_exit_signal_is_optional() {
         session: None,
         command: vec!["sh".into()],
         user: Some("app-user".into()),
+        cwd: Some("/work".into()),
         rows: 24,
         cols: 80,
     };
@@ -89,6 +90,22 @@ fn attach_requires_session_version_and_a_command() {
     assert!(validate_attach(SESSION_VERSION, &command, Some("Root"), 24, 80).is_err());
     assert!(validate_attach(SESSION_VERSION, &command, None, 0, 80).is_err());
     assert!(validate_command(&[]).is_err());
+}
+
+#[test]
+fn working_directories_are_absolute_and_bounded() {
+    assert!(validate_cwd("/").is_ok());
+    assert!(validate_cwd("/work/repo with space").is_ok());
+    for cwd in ["", "work", "/a\0b", &format!("/{}", "a".repeat(4096))] {
+        assert!(validate_cwd(cwd).is_err(), "{cwd:?}");
+    }
+    // Hosts without working directories send no field, which every helper accepts.
+    let legacy =
+        r#"{"type":"attach","version":2,"session":"a","command":["/bin/sh"],"rows":24,"cols":80}"#;
+    assert!(matches!(
+        serde_json::from_str::<ClientMessage>(legacy).unwrap(),
+        ClientMessage::Attach { cwd: None, .. }
+    ));
 }
 
 #[test]
@@ -398,6 +415,7 @@ fn terminal_payloads_and_argv_never_print() {
                 session: None,
                 command: vec![SENTINEL.into()],
                 user: None,
+                cwd: None,
                 rows: 24,
                 cols: 80,
             }

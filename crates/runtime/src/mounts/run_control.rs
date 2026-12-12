@@ -4,6 +4,7 @@ use crate::{
     guest_control::{InvalidControlReply, MountRunIdentity},
 };
 use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_guest_control_protocol::{Command, MOUNT_CONTROL_VERSION, Request, Response};
 use firemage_mount_types::MountRunPhase;
 use firemage_orm::vms;
@@ -22,7 +23,10 @@ impl Runtime {
             self.mounts_prepare_run_inner(row, spec, mode),
         )
         .await
-        .context("guest mount control admission timed out")?
+        .expected(
+            firemage_errors::Kind::Upstream,
+            "guest mount control admission timed out",
+        )?
     }
 
     async fn mounts_prepare_run_inner(
@@ -32,7 +36,7 @@ impl Runtime {
         mode: StartMode,
     ) -> anyhow::Result<Option<MountRunIdentity>> {
         if !self.is_managed_control_boot(row) {
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 spec.mounts.is_empty(),
                 "compatible managed mount control is required"
             );
@@ -40,7 +44,7 @@ impl Runtime {
         }
         let saved = self.guest_mount_run_identity(row)?;
         if mode != StartMode::Initial && saved.is_none() {
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 spec.mounts.is_empty(),
                 "legacy mounted guests require a fresh compatible boot"
             );
@@ -70,10 +74,11 @@ impl Runtime {
                         return Err(error);
                     }
                     ensure_admission_alive(row)?;
-                    anyhow::ensure!(
-                        tokio::time::Instant::now() < deadline,
-                        "guest mount control admission timed out: {error:#}"
-                    );
+                    if tokio::time::Instant::now() >= deadline {
+                        return Err(firemage_errors::upstream!(
+                            "guest mount control admission timed out: {error:#}"
+                        ));
+                    }
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
             }
@@ -185,7 +190,7 @@ fn ensure_admission_alive(row: &vms::Model) -> anyhow::Result<()> {
     anyhow::ensure!(
         row.pid
             .zip(row.process_start.as_deref())
-            .is_some_and(|(pid, start)| crate::process::is_alive(pid, start)),
+            .is_some_and(|(pid, start)| firemage_runtime_process::is_alive(pid, start)),
         "guest process exited before mount control became ready"
     );
     Ok(())
@@ -216,5 +221,4 @@ fn is_startup_transport_error(error: &anyhow::Error) -> bool {
 }
 
 #[cfg(test)]
-#[path = "tests/transport_error_tests.rs"]
 mod tests;

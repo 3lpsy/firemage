@@ -12,6 +12,7 @@ impl Runtime {
         let _guard = self.lock(id).await;
         let row = firemage_queries::vm(&self.db, owner, id).await?;
         if input.method != "GET" {
+            self.ensure_maintenance_available(id, None)?;
             self.ensure_no_pending_restore(id)?;
             self.ensure_shutdown_not_pending(&row)?;
         }
@@ -28,5 +29,4 @@ impl Runtime {
 }
 
 #[cfg(test)]
-#[path = "tests/firecracker_request_tests.rs"]
 mod tests;

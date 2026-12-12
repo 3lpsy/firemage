@@ -48,7 +48,7 @@ pub async fn insert_snapshot(db: &DatabaseConnection, row: snapshots::Model) -> 
     if let Some(id) = &row.source_vm_id {
         firemage_wire::ensure_asset_id(id)?;
     }
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         row.size_bytes > 0
             && row.expanded_bytes > 0
             && row.sha256.len() == 64

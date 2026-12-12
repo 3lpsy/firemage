@@ -37,5 +37,4 @@ impl Runtime {
 }
 
 #[cfg(test)]
-#[path = "tests/metadata_tests.rs"]
 mod tests;

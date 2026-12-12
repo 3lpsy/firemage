@@ -1,10 +1,7 @@
-VM mount selection, guest permissions, and live attachment editing.
+Mounts catalog page at `#mounts`, with full-page create/edit forms.
 
-- `Mounts` is the VM page's Storage → Mounts sub tab; `MountFields` is the VM form section.
-- Uses the authenticated mount catalog and atomic VM mount-assignment API.
-- Shares typed attachment validation between guided VM creation and detail editing.
-- Preserves direction, numeric ownership, modes, allowed xattrs, and the custom init contract through JSON/TOML editing.
-- Displays source and shared conflict policy without exposing credentials. Detaching preserves source and guest files.
-- Update capabilities control availability; synchronization progress and its workload pause stay visible while saving.
-- Polls owner-scoped current-run status every three seconds, discards responses from another VM/spec/lifecycle view, and separates initial completion from live health and next-boot startup choices.
-- Shows automatic sync and retry messages, actionable failures, and the last completed sync time without internal revision counters.
+- Expanded inventory shows source, attachment paths and polled worker status.
+- `#mounts/new` and `#mounts/{id}/edit` use `component-layout`'s `FormPage`: collapsible source, synchronization, host permissions and resource limits sections with summaries, beside a section index. Members see an administrator notice instead.
+- Edits retain their original revision and draft on errors; definitions, permissions and quotas are validated before submission.
+- Synchronization status distinguishes automatic retries from failures and keeps technical diagnostics in expandable details. Sharing grants remain server-authorized.
+- WASM-safe models depend on mount types, never native worker or filesystem crates.

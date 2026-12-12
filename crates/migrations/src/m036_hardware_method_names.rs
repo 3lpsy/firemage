@@ -100,7 +100,7 @@ where
         if let Some(key) = last.clone() {
             select.and_where(Expr::col(Alias::new(primary)).gt(key));
         }
-        let rows = db.query_all(backend.build(&select)).await?;
+        let rows = db.query_all_raw(backend.build(&select)).await?;
         for row in &rows {
             let key: K = row.try_get("", primary)?;
             let document: String = row.try_get("", source)?;
@@ -112,7 +112,7 @@ where
                     .value(Alias::new(target), next)
                     .and_where(Expr::col(Alias::new(primary)).eq(key.clone()))
                     .to_owned();
-                db.execute(backend.build(&update)).await?;
+                db.execute_raw(backend.build(&update)).await?;
             }
             last = Some(key);
         }

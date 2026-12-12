@@ -15,31 +15,42 @@ impl ConnectionAuthorizer for Permit {
 
 #[tokio::test]
 async fn update_fetch_enforces_bounds_redirect_grants_and_optional_notes() {
-    let (ca, tls) = crate::oidc_tls_tests::certificate(901);
+    let (ca, tls) = crate::tests::oidc_tls::certificate(901);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
         loop {
-            let (stream, _) = listener.accept().await.unwrap();
+            let Ok((stream, _)) = listener.accept().await else {
+                break;
+            };
             let tls = tls.clone();
             tokio::spawn(async move {
-                let mut stream = tls.accept(stream).await.unwrap();
+                let Ok(mut stream) = tls.accept(stream).await else {
+                    return;
+                };
                 let mut headers = Vec::new();
                 while !headers.ends_with(b"\r\n\r\n") {
-                    headers.push(stream.read_u8().await.unwrap());
+                    let Ok(byte) = stream.read_u8().await else {
+                        return;
+                    };
+                    headers.push(byte);
                     assert!(headers.len() < 8192);
                 }
-                let request = String::from_utf8(headers).unwrap();
+                let Ok(request) = String::from_utf8(headers) else {
+                    return;
+                };
+                // Each task answers once; announce close so reqwest never reuses a closing socket.
                 let response = if request.starts_with("GET /private ") {
-                    "HTTP/1.1 302 Found\r\nLocation: https://127.0.0.2/private\r\nContent-Length: 0\r\n\r\n"
+                    "HTTP/1.1 302 Found\r\nLocation: https://127.0.0.2/private\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                 } else if request.starts_with("GET /http ") {
-                    "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1/plain\r\nContent-Length: 0\r\n\r\n"
+                    "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1/plain\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                 } else if request.starts_with("GET /CHANGELOG.md ") {
-                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                 } else {
-                    "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc"
+                    "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc"
                 };
                 let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.flush().await;
                 let _ = stream.shutdown().await;
             });
         }
@@ -67,7 +78,9 @@ async fn update_fetch_enforces_bounds_redirect_grants_and_optional_notes() {
     assert!(
         transfer::bytes(&client, &format!("{url}/small"), 2)
             .await
-            .is_err()
+            .unwrap_err()
+            .to_string()
+            .contains("too large")
     );
     assert!(
         transfer::bytes(&client, &format!("{url}/private"), 100)
@@ -114,4 +127,56 @@ async fn update_fetch_enforces_bounds_redirect_grants_and_optional_notes() {
             .contains("SHA-256")
     );
     server.abort();
+}
+
+// A running check holds only its own guard: status answers at once and a second check is
+// refused instead of queueing behind the first.
+#[tokio::test]
+async fn status_answers_while_a_check_is_running() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+    let directory = tempfile::tempdir().unwrap();
+    let db = firemage_queries::connect("sqlite::memory:").await.unwrap();
+    let admin = firemage_queries::add_user(&db, "admin".into(), None, true, None)
+        .await
+        .unwrap();
+    let token = firemage_auth::new_token("session");
+    let expires_at = firemage_queries::now() + 600;
+    let hash = firemage_auth::token_hash(&token);
+    firemage_queries::insert_credential(&db, &admin.id, hash, "session", "test", expires_at)
+        .await
+        .unwrap();
+    let config = firemage_config::Server {
+        data_dir: Some(directory.path().into()),
+        ..Default::default()
+    };
+    let app = crate::App::new(firemage_runtime::Runtime::new(db, config)).unwrap();
+    let running = app.update_checks.running.lock().await;
+    let router = crate::router(app.clone());
+    let send = |method: &str, path: &str| {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from("{}"))
+            .unwrap();
+        router.clone().oneshot(request)
+    };
+    let status = tokio::time::timeout(
+        Duration::from_secs(5),
+        send("GET", "/v1/host/updates/status"),
+    )
+    .await
+    .expect("status waited for the running check")
+    .unwrap();
+    assert_eq!(status.status(), StatusCode::OK);
+    let check = send("POST", "/v1/host/updates/check").await.unwrap();
+    assert_eq!(check.status(), StatusCode::CONFLICT);
+    let body = to_bytes(check.into_body(), 4096).await.unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("already running"));
+    drop(running);
 }

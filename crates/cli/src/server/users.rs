@@ -62,6 +62,7 @@ pub async fn run(command: User, client: &Client) -> anyhow::Result<Value> {
             admin,
             disabled,
             password,
+            clear_password,
             oidc_subject,
             clear_oidc,
         } => {
@@ -80,6 +81,7 @@ pub async fn run(command: User, client: &Client) -> anyhow::Result<Value> {
                         admin,
                         disabled,
                         password,
+                        clear_password,
                         oidc_subject,
                         clear_oidc,
                     }),

@@ -1,9 +1,9 @@
-#[path = "refresh/process_state.rs"]
+mod probe;
 mod process_state;
-#[path = "refresh/shutdown.rs"]
 mod shutdown;
 use crate::Runtime;
 use firemage_wire::VmSpec;
+pub(crate) use process_state::SettledStops;
 
 impl Runtime {
     pub async fn refresh(
@@ -50,13 +50,14 @@ impl Runtime {
             && self.ensure_stopped_process(&row).await.is_ok()
         {
             self.forget_network_receipt(&row.id).await;
-            if row.state == "defined" {
+            self.vmm_tolerance.forget(&row.id);
+            if row.state == "defined" || (periodic && self.settled_stops.is_settled(&row)) {
                 return Ok(row);
             }
             if row.state == "failed" {
                 let spec: VmSpec = serde_json::from_str(&row.spec)?;
                 if spec.network.is_some()
-                    && let Err(error) = self.teardown_network(&row.id).await
+                    && let Err(error) = self.netmon().teardown_network(&row.id).await
                 {
                     let message = format!(
                         "{}; network cleanup incomplete: {error:#}",
@@ -64,6 +65,7 @@ impl Runtime {
                     );
                     return self.set_state(row, "failed", Some(message), None).await;
                 }
+                self.settled_stops.settle(&row);
                 return Ok(row);
             }
             return self.record_stopped(row).await;
@@ -75,6 +77,7 @@ impl Runtime {
             .await
         {
             Ok(state) => {
+                self.probe_answered(&row.id);
                 let spec: VmSpec = serde_json::from_str(&row.spec)?;
                 if spec.security.mode == firemage_wire::IsolationMode::Jailed
                     && let Err(error) = self.ensure_jail_process(&row, state != "Not started").await
@@ -96,7 +99,8 @@ impl Runtime {
                 }
                 if row.pid.is_none()
                     && spec.socket.is_none()
-                    && let Ok((pid, start)) = crate::process::from_socket(&row.socket).await
+                    && let Ok((pid, start)) =
+                        firemage_runtime_process::from_socket(&row.socket).await
                 {
                     firemage_queries::set_process(&self.db, &row.id, pid, start.clone()).await?;
                     tracing::info!(vm = %row.id, pid, "vmm adopted");
@@ -110,9 +114,12 @@ impl Runtime {
                     _ => "unknown",
                 }
             }
-            Err(_) => {
+            Err(error) => {
                 if self.is_process_stopped(&row).await? {
                     "stopped"
+                } else if self.is_probe_miss_tolerated(&row, &error) {
+                    // The last proven state stands, so shells, workers and the network stay.
+                    return Ok(row);
                 } else {
                     "unknown"
                 }
@@ -133,9 +140,17 @@ impl Runtime {
                 self.ensure_recovered_network_identity(&observed).await
             };
             if let Err(error) = admission {
+                // An unanswered NIC query changes nothing while its bounded grace lasts.
+                if periodic && self.is_admission_grace_open(&observed, &error) {
+                    return Ok(row);
+                }
                 self.quarantine_network(&observed, &error).await?;
                 return firemage_queries::vm(&self.db, &row.owner_id, &row.id).await;
             }
+            self.network_admission_proved(&observed, periodic);
+        }
+        if state == "unknown" && periodic && self.is_unreadable_vmm_fenced(&row).await? {
+            row = firemage_queries::vm(&self.db, &row.owner_id, &row.id).await?;
         }
         if self.update_journal(&row.id)?.is_some()
             && let Err(error) = self.recover_live_update(&row).await
@@ -198,9 +213,4 @@ impl Runtime {
 }
 
 #[cfg(test)]
-#[path = "tests/refresh_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "tests/interrupted_start_tests.rs"]
-mod interrupted_start_tests;

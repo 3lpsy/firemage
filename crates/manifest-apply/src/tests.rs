@@ -1,7 +1,8 @@
-use crate::{apply, preflight};
+use crate::{apply, preflight, preflight_pending};
 use firemage_runtime::Runtime;
 use firemage_wire::{
-    AppliedAction, FileAssetUpload, KernelAlias, ManifestDocument, UpstreamProxyInput,
+    AppliedAction, FileAssetUpload, KernelAlias, ManifestDocument, ManifestPending,
+    UpstreamProxyInput,
 };
 use serde_json::{Value, json};
 
@@ -32,6 +33,7 @@ async fn fixture() -> (tempfile::TempDir, Runtime, String, String) {
     std::fs::write(runtime.config.kernel_dir().join("vmlinux-test"), b"kernel").unwrap();
     let owner = owners.remove(0);
     runtime
+        .assets()
         .upload_file_asset(
             &owner,
             FileAssetUpload {
@@ -133,6 +135,38 @@ async fn preflight_reports_missing_references_as_not_found() {
 }
 
 #[tokio::test]
+async fn preflight_counts_pending_uploads_as_present_and_checks_the_rest() {
+    let (_dir, runtime, owner, _) = fixture().await;
+    let pending = ManifestPending {
+        secrets: ["fresh".to_string()].into(),
+        assets: ["upload".to_string()].into(),
+        kernels: ["vmlinux-upload".to_string()].into(),
+    };
+    let fresh = document(|v| {
+        v["secrets"] = json!(["token", "fresh"]);
+        v["assets"][0]["alias"] = "upload".into();
+        v["kernels"][0] = json!({"name": "vmlinux-upload", "alias": "linux"});
+    });
+    preflight_pending(&runtime, &owner, &fresh, &pending)
+        .await
+        .unwrap();
+    let error = preflight(&runtime, &owner, &fresh).await.unwrap_err();
+    assert!(error.is::<firemage_queries::NotFound>(), "{error}");
+    let typo = document(|v| {
+        v["secrets"] = json!(["token", "fresh"]);
+        v["egress"][0]["policy"]["http"]["rules"][0]["connection"]["route"]["proxy"] =
+            "nope".into();
+    });
+    let error = preflight_pending(&runtime, &owner, &typo, &pending)
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("upstream proxy \"nope\""),
+        "{error}"
+    );
+}
+
+#[tokio::test]
 async fn preflight_refuses_a_kernel_alias_held_by_another_kernel() {
     let (_dir, runtime, owner, _) = fixture().await;
     runtime
@@ -200,7 +234,7 @@ async fn preflight_refuses_a_network_name_held_by_another_account() {
 #[tokio::test]
 async fn an_unknown_start_name_fails_in_the_start_section_after_the_vms_landed() {
     let (_dir, runtime, owner, _) = fixture().await;
-    let error = apply(&runtime, &owner, &document(|_| {}), &["nope".into()])
+    let error = apply(&runtime, &owner, &document(|_| {}), &["nope".into()], false)
         .await
         .unwrap_err();
     let failed = error.failed.as_ref().unwrap();
@@ -217,7 +251,7 @@ async fn applying_twice_converges_and_keeps_vm_identity_and_runs() {
     let (_dir, runtime, owner, _) = fixture().await;
     let doc = document(|_| {});
     preflight(&runtime, &owner, &doc).await.unwrap();
-    let first = apply(&runtime, &owner, &doc, &[]).await.unwrap();
+    let first = apply(&runtime, &owner, &doc, &[], false).await.unwrap();
     // The catalog kernel carried an automatic alias, so the first pass aligns it.
     assert_eq!(actions(&first.kernels), [AppliedAction::Updated]);
     assert_eq!(actions(&first.assets), [AppliedAction::Unchanged]);
@@ -255,7 +289,7 @@ async fn applying_twice_converges_and_keeps_vm_identity_and_runs() {
         .await
         .unwrap();
     preflight(&runtime, &owner, &doc).await.unwrap();
-    let second = apply(&runtime, &owner, &doc, &[]).await.unwrap();
+    let second = apply(&runtime, &owner, &doc, &[], false).await.unwrap();
     for section in [
         &second.kernels,
         &second.assets,
@@ -321,7 +355,7 @@ async fn inline_egress_reapplies_unchanged_and_imports_only_a_changed_policy() {
     ] {
         let doc = inline(host);
         preflight(&runtime, &owner, &doc).await.unwrap();
-        let applied = apply(&runtime, &owner, &doc, &[]).await.unwrap();
+        let applied = apply(&runtime, &owner, &doc, &[], false).await.unwrap();
         assert_eq!(actions(&applied.vms), [action], "{host}");
         if action == AppliedAction::Updated {
             assert_eq!(applied.vms[0].fields, ["egress_policies"]);
@@ -336,7 +370,7 @@ async fn omitted_address_and_mac_are_assigned_once_and_kept_on_reapply() {
     let doc = document(|v| v["vms"][0]["config"]["vm"]["network"] = json!({"network": "ci"}));
     let mut attachments = Vec::new();
     for _ in 0..2 {
-        let applied = apply(&runtime, &owner, &doc, &[]).await.unwrap();
+        let applied = apply(&runtime, &owner, &doc, &[], false).await.unwrap();
         let id = applied.vms[0].id.clone().unwrap();
         let row = firemage_queries::vm(&runtime.db, &owner, &id)
             .await
@@ -353,6 +387,7 @@ async fn omitted_address_and_mac_are_assigned_once_and_kept_on_reapply() {
 async fn references_resolve_in_the_callers_library_only() {
     let (_dir, runtime, owner, other) = fixture().await;
     runtime
+        .assets()
         .upload_file_asset(
             &other,
             FileAssetUpload {
@@ -393,7 +428,7 @@ async fn references_resolve_in_the_callers_library_only() {
     assert!(error.is::<firemage_queries::NotFound>(), "{error}");
     let doc = catalog_only("mine");
     preflight(&runtime, &owner, &doc).await.unwrap();
-    let applied = apply(&runtime, &owner, &doc, &[]).await.unwrap();
+    let applied = apply(&runtime, &owner, &doc, &[], false).await.unwrap();
     assert!(applied.upstream_proxies.is_empty());
     let policy = firemage_queries::egress_policy(
         &runtime.db,
@@ -427,7 +462,7 @@ async fn legacy_names_apply_in_place_and_new_ones_are_listed() {
         v["vms"][0]["config"]["vm"]["network"]["network"] = "ci_net".into();
     });
     preflight(&runtime, &owner, &legacy).await.unwrap();
-    let applied = apply(&runtime, &owner, &legacy, &[]).await.unwrap();
+    let applied = apply(&runtime, &owner, &legacy, &[], false).await.unwrap();
     assert_eq!(actions(&applied.networks), [AppliedAction::Unchanged]);
     let fresh = document(|v| {
         v["upstream_proxies"][0]["alias"] = "corp proxy".into();
@@ -447,13 +482,15 @@ async fn legacy_names_apply_in_place_and_new_ones_are_listed() {
 #[tokio::test]
 async fn a_failure_reports_the_section_and_what_landed_before_it() {
     let (_dir, runtime, owner, _) = fixture().await;
-    apply(&runtime, &owner, &document(|_| {}), &[])
+    apply(&runtime, &owner, &document(|_| {}), &[], false)
         .await
         .unwrap();
     // A referenced network cannot change definition, so the second apply stops there.
     let changed = document(|v| v["networks"][0]["gateway"] = "10.77.1.3".into());
     preflight(&runtime, &owner, &changed).await.unwrap();
-    let error = apply(&runtime, &owner, &changed, &[]).await.unwrap_err();
+    let error = apply(&runtime, &owner, &changed, &[], false)
+        .await
+        .unwrap_err();
     let failed = error.failed.as_ref().unwrap();
     assert_eq!(
         (failed.section.as_str(), failed.key.as_str()),
@@ -468,7 +505,12 @@ async fn a_failure_reports_the_section_and_what_landed_before_it() {
 #[tokio::test]
 async fn scp_git_assets_match_the_normalized_cached_source() {
     let (_dir, runtime, owner, _) = fixture().await;
-    let stored = runtime.file_assets(&owner).await.unwrap().remove(0);
+    let stored = runtime
+        .assets()
+        .file_assets(&owner)
+        .await
+        .unwrap()
+        .remove(0);
     let source: firemage_wire::RemoteResourceSource = serde_json::from_value(json!({
         "url": "ssh://git@127.0.0.1/~/team/repo.git",
         "connection": {"route": {"mode": "direct"}, "dns": "server"},
@@ -501,7 +543,9 @@ async fn scp_git_assets_match_the_normalized_cached_source() {
         document.validate(false).unwrap();
         preflight(&runtime, &owner, &document).await.unwrap();
         // The private address cannot be fetched; unchanged settings must use the cache.
-        let applied = apply(&runtime, &owner, &document, &[]).await.unwrap();
+        let applied = apply(&runtime, &owner, &document, &[], false)
+            .await
+            .unwrap();
         assert_eq!(actions(&applied.assets), [AppliedAction::Unchanged]);
         assert_eq!(applied.assets[0].id.as_deref(), Some(stored.id.as_str()));
     }
@@ -521,7 +565,12 @@ async fn scp_git_assets_match_the_normalized_cached_source() {
 #[tokio::test]
 async fn a_url_asset_converges_on_its_pin() {
     let (_dir, runtime, owner, _) = fixture().await;
-    let stored = runtime.file_assets(&owner).await.unwrap().remove(0);
+    let stored = runtime
+        .assets()
+        .file_assets(&owner)
+        .await
+        .unwrap()
+        .remove(0);
     firemage_queries::set_resource_source(
         &runtime.db,
         firemage_wire::ResourceSourceKind::FileAsset,
@@ -555,13 +604,13 @@ async fn a_url_asset_converges_on_its_pin() {
     // A pin matching the stored digest needs no download and reports unchanged.
     let doc = pinned(&stored.sha256);
     preflight(&runtime, &owner, &doc).await.unwrap();
-    let applied = apply(&runtime, &owner, &doc, &[]).await.unwrap();
+    let applied = apply(&runtime, &owner, &doc, &[], false).await.unwrap();
     assert_eq!(actions(&applied.assets), [AppliedAction::Unchanged]);
     assert_eq!(applied.assets[0].id.as_deref(), Some(stored.id.as_str()));
     // A changed pin takes the replace path: the private test URL fails there, the bytes stay.
     let doc = pinned(&"0".repeat(64));
     preflight(&runtime, &owner, &doc).await.unwrap();
-    let error = apply(&runtime, &owner, &doc, &[]).await.unwrap_err();
+    let error = apply(&runtime, &owner, &doc, &[], false).await.unwrap_err();
     let failed = error.failed.as_ref().unwrap();
     assert_eq!(
         (failed.section.as_str(), failed.key.as_str()),
@@ -570,6 +619,7 @@ async fn a_url_asset_converges_on_its_pin() {
     assert!(error.to_string().contains("public destination"), "{error}");
     assert_eq!(
         runtime
+            .assets()
             .file_asset_content(&owner, &stored.id)
             .await
             .unwrap(),
@@ -577,6 +627,7 @@ async fn a_url_asset_converges_on_its_pin() {
     );
     // Local replacement clears provenance, so a matching digest cannot skip a new source fetch.
     let replaced = runtime
+        .assets()
         .replace_file_asset(
             &owner,
             &stored.id,
@@ -586,7 +637,7 @@ async fn a_url_asset_converges_on_its_pin() {
         .await
         .unwrap();
     assert_ne!(replaced.sha256, stored.sha256);
-    let error = apply(&runtime, &owner, &pinned(&replaced.sha256), &[])
+    let error = apply(&runtime, &owner, &pinned(&replaced.sha256), &[], false)
         .await
         .unwrap_err();
     assert!(error.to_string().contains("public destination"), "{error}");
@@ -602,6 +653,7 @@ async fn a_url_asset_converges_on_its_pin() {
     );
     assert_eq!(
         runtime
+            .assets()
             .file_asset_content(&owner, &stored.id)
             .await
             .unwrap(),
@@ -612,7 +664,12 @@ async fn a_url_asset_converges_on_its_pin() {
 #[tokio::test]
 async fn pinned_manifest_filename_change_requires_successful_replacement() {
     let (_dir, runtime, owner, _) = fixture().await;
-    let stored = runtime.file_assets(&owner).await.unwrap().remove(0);
+    let stored = runtime
+        .assets()
+        .file_assets(&owner)
+        .await
+        .unwrap()
+        .remove(0);
     let source = firemage_wire::RemoteResourceSource {
         auth: Default::default(),
         git: None,
@@ -643,7 +700,9 @@ async fn pinned_manifest_filename_change_requires_successful_replacement() {
     document.validate(false).unwrap();
     preflight(&runtime, &owner, &document).await.unwrap();
     // A changed filename must exercise replacement even when the cached digest matches.
-    let error = apply(&runtime, &owner, &document, &[]).await.unwrap_err();
+    let error = apply(&runtime, &owner, &document, &[], false)
+        .await
+        .unwrap_err();
     assert!(error.to_string().contains("public destination"), "{error}");
     let failed = error.failed.unwrap();
     assert_eq!(
@@ -651,11 +710,16 @@ async fn pinned_manifest_filename_change_requires_successful_replacement() {
         ("assets", "source")
     );
     assert!(error.applied.assets.is_empty());
-    let retained = runtime.file_asset(&owner, &stored.id).await.unwrap();
+    let retained = runtime
+        .assets()
+        .file_asset(&owner, &stored.id)
+        .await
+        .unwrap();
     assert_eq!(retained.filename, stored.filename);
     assert_eq!(retained.sha256, stored.sha256);
     assert_eq!(
         runtime
+            .assets()
             .file_asset_content(&owner, &stored.id)
             .await
             .unwrap(),
@@ -714,11 +778,11 @@ async fn a_changed_mount_ignore_applies_while_its_vm_is_stopped() {
     };
     let doc = with_ignore(json!([]));
     preflight(&runtime, &owner, &doc).await.unwrap();
-    let first = apply(&runtime, &owner, &doc, &[]).await.unwrap();
+    let first = apply(&runtime, &owner, &doc, &[], false).await.unwrap();
     let vm_id = first.vms[0].id.clone().unwrap();
     let doc = with_ignore(json!(["tmp"]));
     preflight(&runtime, &owner, &doc).await.unwrap();
-    let second = apply(&runtime, &owner, &doc, &[]).await.unwrap();
+    let second = apply(&runtime, &owner, &doc, &[], false).await.unwrap();
     assert_eq!(actions(&second.mounts), [AppliedAction::Updated]);
     assert_eq!(actions(&second.vms), [AppliedAction::Unchanged]);
     assert_eq!(second.vms[0].id.as_deref(), Some(vm_id.as_str()));
@@ -739,7 +803,7 @@ async fn service_map_apply_keeps_route_ids_on_repeated_portable_import() {
     let first: ManifestDocument = serde_json::from_value(value.clone()).unwrap();
     first.validate(false).unwrap();
     preflight(&runtime, &owner, &first).await.unwrap();
-    let created = apply(&runtime, &owner, &first, &[]).await.unwrap();
+    let created = apply(&runtime, &owner, &first, &[], false).await.unwrap();
     assert_eq!(created.service_maps[0].action, AppliedAction::Created);
     let original = runtime.service_maps(&owner).await.unwrap().remove(0);
     let second: ManifestDocument = serde_json::from_value(value).unwrap();
@@ -747,7 +811,7 @@ async fn service_map_apply_keeps_route_ids_on_repeated_portable_import() {
         first.service_maps[0].routes[0].id,
         second.service_maps[0].routes[0].id
     );
-    let unchanged = apply(&runtime, &owner, &second, &[]).await.unwrap();
+    let unchanged = apply(&runtime, &owner, &second, &[], false).await.unwrap();
     assert_eq!(unchanged.service_maps[0].action, AppliedAction::Unchanged);
     let current = runtime.service_maps(&owner).await.unwrap().remove(0);
     assert_eq!(
@@ -782,12 +846,12 @@ async fn service_manifest_moves_then_removes_bound_route_without_vm_order_depend
     })).unwrap());
     let mut doc = service_document();
     preflight(&runtime, &owner, &doc).await.unwrap();
-    apply(&runtime, &owner, &doc, &[]).await.unwrap();
+    apply(&runtime, &owner, &doc, &[], false).await.unwrap();
     let attachment = doc.vms[0].config.services.remove(0);
     doc.vms[1].config.services.push(attachment);
     doc.vms.swap(0, 1);
     preflight(&runtime, &owner, &doc).await.unwrap();
-    let moved = apply(&runtime, &owner, &doc, &[]).await.unwrap();
+    let moved = apply(&runtime, &owner, &doc, &[], false).await.unwrap();
     assert_eq!(moved.vms.len(), 2);
     let map = runtime.service_maps(&owner).await.unwrap().remove(0);
     let second = firemage_queries::vms_by_name(&runtime.db, &owner, "second")
@@ -800,7 +864,7 @@ async fn service_manifest_moves_then_removes_bound_route_without_vm_order_depend
         .routes
         .retain(|route| route.name == "spare");
     preflight(&runtime, &owner, &doc).await.unwrap();
-    apply(&runtime, &owner, &doc, &[]).await.unwrap();
+    apply(&runtime, &owner, &doc, &[], false).await.unwrap();
     let map = runtime.service_maps(&owner).await.unwrap().remove(0);
     assert!(map.attachments.is_empty());
     assert_eq!(map.definition.routes[0].name, "spare");
@@ -819,13 +883,13 @@ async fn a_superseded_route_lands_with_its_vm_change_in_one_edit() {
         runtime.config.service_map_policy = Some(serde_json::from_value(json!({
             "enabled":true,"grants":[{"addresses":["127.0.0.1/32"],"ports":[{"first":8080,"last":8080}],"modes":["http"]}]
         })).unwrap());
-        apply(&runtime, &owner, &service_document(), &[])
+        apply(&runtime, &owner, &service_document(), &[], false)
             .await
             .unwrap();
         let doc = superseded();
         let mut applied = firemage_wire::ManifestApplied::default();
         if full {
-            applied = apply(&runtime, &owner, &doc, &[]).await.unwrap();
+            applied = apply(&runtime, &owner, &doc, &[], false).await.unwrap();
         } else {
             crate::service_bindings::prepare(
                 &runtime,
@@ -833,6 +897,7 @@ async fn a_superseded_route_lands_with_its_vm_change_in_one_edit() {
                 &doc,
                 &mut applied,
                 crate::vms::SERVER_IMPORT,
+                crate::Mode::Apply,
             )
             .await
             .map_err(|failure| failure.source)
@@ -863,7 +928,7 @@ async fn direct_mode_drops_a_route_from_a_vm_with_a_local_disk() {
         "enabled":true,"grants":[{"addresses":["127.0.0.1/32"],"ports":[{"first":8080,"last":8080}],"modes":["http"]}]
     })).unwrap());
     let mut doc = service_document();
-    apply(&runtime, &owner, &doc, &[]).await.unwrap();
+    apply(&runtime, &owner, &doc, &[], false).await.unwrap();
     let disk = dir.path().join("build.ext4");
     std::fs::write(&disk, b"disk").unwrap();
     runtime.config.local_asset_roots = Some(vec![dir.path().into()]);
@@ -871,6 +936,7 @@ async fn direct_mode_drops_a_route_from_a_vm_with_a_local_disk() {
     let direct = firemage_runtime::ImportOptions {
         allow_local: true,
         keep_address: true,
+        rebuild: false,
     };
     let build = firemage_queries::vms_by_name(&runtime.db, &owner, "build")
         .await
@@ -905,7 +971,7 @@ async fn service_manifest_cannot_reassign_binding_from_vm_outside_document() {
         "enabled":true,"grants":[{"addresses":["127.0.0.1/32"],"ports":[{"first":8080,"last":8080}],"modes":["http"]}]
     })).unwrap());
     let mut doc = service_document();
-    apply(&runtime, &owner, &doc, &[]).await.unwrap();
+    apply(&runtime, &owner, &doc, &[], false).await.unwrap();
     let first = doc.vms.remove(0);
     doc.vms[0].config.services = first.config.services;
     let before = runtime.service_maps(&owner).await.unwrap().remove(0);

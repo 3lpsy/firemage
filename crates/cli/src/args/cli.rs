@@ -1,4 +1,4 @@
-use super::{ApiToken, ConfigCommand, Direct, Login, User};
+use super::{ApiToken, ConfigCommand, Direct, HostUpdate, Login, User};
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -18,7 +18,7 @@ pub struct Doctor {
     #[command(flatten)]
     pub flags: DoctorFlags,
     #[command(flatten)]
-    pub server: firemage_config::Server,
+    pub server: firemage_cli_config::ServerArgs,
 }
 
 #[derive(Parser)]
@@ -30,8 +30,11 @@ pub struct Doctor {
 pub struct Cli {
     #[arg(short, long, env = "FIREMAGE_CONFIG", global = true)]
     pub config: Option<PathBuf>,
+    /// Server profile from [client.profiles.NAME]; otherwise use the default.
+    #[arg(short = 's', long = "server", env = "FIREMAGE_SERVER", global = true)]
+    pub server_profile: Option<String>,
     #[command(flatten)]
-    pub client: firemage_config::Client,
+    pub client: firemage_cli_config::ClientArgs,
     #[command(subcommand)]
     pub command: Command,
 }
@@ -39,16 +42,16 @@ pub struct Cli {
 #[derive(Subcommand)]
 #[allow(clippy::large_enum_variant)]
 pub enum Command {
-    Serve(Box<firemage_config::Server>),
+    Serve(Box<firemage_cli_config::ServerArgs>),
     /// Convert legacy outbound routes while the daemon is stopped.
     MigrateOutbound {
         #[command(flatten)]
-        legacy: firemage_config::LegacyOutbound,
+        legacy: firemage_cli_config::LegacyOutbound,
         /// Plan against a disposable database copy without changing live definitions.
         #[arg(long)]
         dry_run: bool,
         #[command(flatten)]
-        server: Box<firemage_config::Server>,
+        server: Box<firemage_cli_config::ServerArgs>,
     },
     /// Check this host for `serve` with the same flags, environment and config file.
     Doctor(Box<Doctor>),
@@ -56,12 +59,18 @@ pub enum Command {
     Direct(Box<Direct>),
     /// Build and validate manifests offline, or `apply` one through the server.
     #[command(subcommand)]
-    Manifest(crate::manifest::Command),
+    Manifest(firemage_cli_manifest::Command),
     Login(Login),
+    /// Manage local server profiles without displaying credentials.
+    #[command(subcommand)]
+    Profile(firemage_cli_profile::Command),
     /// Print only a new session token. Does not save credentials or config.
     Authtoken(Login),
     Logout,
     Whoami,
+    /// Inspect or install one exact signed host release.
+    #[command(subcommand)]
+    Update(HostUpdate),
     #[command(subcommand)]
     Apitoken(ApiToken),
     #[command(subcommand)]
@@ -71,6 +80,20 @@ pub enum Command {
     Config(ConfigCommand),
     #[command(flatten)]
     Resource(Resource),
+}
+
+impl Command {
+    pub fn is_local(&self) -> bool {
+        matches!(
+            self,
+            Self::Serve(_)
+                | Self::MigrateOutbound { .. }
+                | Self::Doctor(_)
+                | Self::Direct(_)
+                | Self::User(User::Bootstrap { .. })
+                | Self::Manifest(firemage_cli_manifest::Command::Offline(_))
+        ) || matches!(self, Self::Profile(command) if !matches!(command, firemage_cli_profile::Command::Show))
+    }
 }
 
 /// Resources that exist under both a server and `direct`.
@@ -85,7 +108,7 @@ pub enum Resource {
     ServerTrust(crate::managed_identity::TrustCommand),
     /// Enrolled host devices, exact VM access grants and optional activity recording.
     #[command(subcommand)]
-    Hardware(crate::hardware::Command),
+    Hardware(firemage_cli_vm::hardware::Command),
     /// Shared synchronized directories and object storage.
     #[command(subcommand)]
     Mount(crate::mount::Command),
@@ -118,7 +141,7 @@ pub enum Resource {
     Snapshot(crate::snapshot::Command),
     /// VM definitions, lifecycle and per-VM relations.
     #[command(subcommand)]
-    Vm(crate::vm::Command),
+    Vm(firemage_cli_vm::Command),
     /// Recent management actions.
     Activity,
     /// Host summary; `host ca` downloads the egress interception CA, `host image-cache`

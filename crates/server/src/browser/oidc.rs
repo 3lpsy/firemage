@@ -1,5 +1,5 @@
 use super::{
-    cookies::{OIDC_COOKIE, cookie, origin, set_cookie},
+    cookies::{Cookie, cookie, origin, set_cookie},
     handlers,
 };
 use crate::{
@@ -13,11 +13,13 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
 };
 use base64::Engine;
+use firemage_errors::{ExpectedContext, Kind};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-pub(super) async fn start(State(app): State<App>) -> Result<Response> {
-    crate::login::budget(&app).await?;
+pub(super) async fn start(State(app): State<App>, peer: crate::login::Peer) -> Result<Response> {
+    crate::oidc::ensure_configured(&app)?;
+    crate::login::budget(&app, &peer).await?;
     let (_, document) = crate::oidc::discovery(&app).await?;
     let mut url = reqwest::Url::parse(crate::oidc::endpoint(&document, "authorization_endpoint")?)
         .map_err(anyhow::Error::from)?;
@@ -51,7 +53,7 @@ pub(super) async fn start(State(app): State<App>) -> Result<Response> {
     Ok((
         [(
             header::SET_COOKIE,
-            set_cookie(&app, OIDC_COOKIE, &state, 300)?,
+            set_cookie(&app, Cookie::Oidc, &state, 300)?,
         )],
         Redirect::to(url.as_str()),
     )
@@ -76,7 +78,7 @@ pub(super) async fn callback(
             *response.status_mut() = StatusCode::SEE_OTHER;
             response
                 .headers_mut()
-                .insert(header::LOCATION, "/".parse().expect("static location"));
+                .insert(header::LOCATION, axum::http::HeaderValue::from_static("/"));
             response
         }
         Err(error) => {
@@ -86,7 +88,7 @@ pub(super) async fn callback(
     };
     response.headers_mut().append(
         header::SET_COOKIE,
-        set_cookie(&app, OIDC_COOKIE, "", 0)?
+        set_cookie(&app, Cookie::Oidc, "", 0)?
             .parse()
             .map_err(anyhow::Error::from)?,
     );
@@ -100,18 +102,18 @@ async fn finish(app: &App, headers: &HeaderMap, input: Callback) -> Result<Respo
         .filter(|state| state.len() <= 128 && !state.is_empty())
         .ok_or_else(|| Error(StatusCode::UNAUTHORIZED, "OIDC state missing".into()))?;
     crate::ensure!(
-        cookie(headers, OIDC_COOKIE) == Some(state),
+        cookie(headers, Cookie::Oidc.name(app)) == Some(state),
         "OIDC browser binding mismatch"
     );
     let pending = app
         .browser
         .take(state)
-        .context("OIDC login expired or already used")?;
+        .context_invalid("OIDC login expired or already used")?;
     crate::ensure!(input.error.is_none(), "OIDC provider refused login");
     let code = input
         .code
         .filter(|code| !code.is_empty() && code.len() <= 8192)
-        .context("OIDC code missing")?;
+        .context_invalid("OIDC code missing")?;
     let (client, document) = crate::oidc::discovery(app).await?;
     let client_id = app
         .runtime
@@ -136,19 +138,23 @@ async fn finish(app: &App, headers: &HeaderMap, input: Callback) -> Result<Respo
     } else {
         form.push(("client_id", client_id));
     }
-    let response = client.send(request.form(&form)).await?;
-    let tokens: serde_json::Value = crate::oidc::bounded_json(response).await?;
+    let tokens: serde_json::Value = client
+        .fetch(
+            firemage_trace_context::Operation::OidcToken,
+            request.form(&form),
+        )
+        .await?;
     let token = tokens["id_token"]
         .as_str()
-        .context("OIDC provider omitted identity token")?;
+        .expected(Kind::Upstream, "OIDC provider omitted identity token")?;
     let user = crate::oidc::verify(app, &client, &document, token, Some(&pending.nonce)).await?;
     handlers::issued(app, &user).await
 }
 
 fn callback_url(app: &App) -> Result<String> {
-    crate::ensure!(
-        app.runtime.config.public_url.is_some(),
-        "OIDC browser login requires public-url"
-    );
+    // A host configuration gap, not the caller's: an unplanned 500.
+    if app.runtime.config.public_url.is_none() {
+        return Err(anyhow::anyhow!("OIDC browser login requires public-url").into());
+    }
     Ok(format!("{}/v1/browser/oidc/callback", origin(app)?))
 }

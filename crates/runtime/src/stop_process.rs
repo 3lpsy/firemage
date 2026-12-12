@@ -1,5 +1,6 @@
 use crate::Runtime;
 use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_wire::VmSpec;
 
 impl Runtime {
@@ -21,14 +22,19 @@ impl Runtime {
                 child.start_kill()?;
                 tokio::time::timeout(std::time::Duration::from_secs(5), child.wait())
                     .await
-                    .context("VMM did not exit within five seconds")??;
+                    .expected(
+                        firemage_errors::Kind::Upstream,
+                        "VMM did not exit within five seconds",
+                    )??;
                 Ok::<_, anyhow::Error>(())
             }
             .await;
             if let Err(error) = stopped {
+                tracing::warn!(vm = %row.id, pid = child.id(), error = %format_args!("{error:#}"), "vmm did not stop");
                 self.children.lock().await.insert(row.id.clone(), child);
                 return Err(error);
             }
+            tracing::info!(vm = %row.id, "vmm stopped");
         } else {
             if row.pid.is_none() && spec.socket.is_none() {
                 match tokio::net::UnixStream::connect(&row.socket).await {
@@ -47,23 +53,28 @@ impl Runtime {
                     }
                     Err(error) => return Err(error.into()),
                     Ok(_) => {
-                        let (pid, start) = crate::process::from_socket(&row.socket).await?;
+                        let (pid, start) =
+                            firemage_runtime_process::from_socket(&row.socket).await?;
                         if spec.security.mode == firemage_wire::IsolationMode::Jailed {
                             self.ensure_jail_process(row, false).await?;
                         }
-                        return crate::process::stop(pid, start).await;
+                        firemage_runtime_process::stop(pid, start).await?;
+                        tracing::info!(vm = %row.id, pid, "vmm stopped through its socket peer");
+                        return Ok(());
                     }
                 }
             }
-            let pid = row
-                .pid
-                .context("attached VM process cannot be force-stopped; use shutdown")?;
+            let pid = row.pid.expected(
+                firemage_errors::Kind::Conflict,
+                "attached VM process cannot be force-stopped; use shutdown",
+            )?;
             let start = row
                 .process_start
                 .clone()
                 .context("missing process identity")?;
-            if crate::process::is_alive(pid, &start) {
-                crate::process::stop(pid, start).await?;
+            if firemage_runtime_process::is_alive(pid, &start) {
+                firemage_runtime_process::stop(pid, start).await?;
+                tracing::info!(vm = %row.id, pid, "vmm stopped");
             }
         }
         Ok(())
@@ -85,9 +96,11 @@ impl Runtime {
             while let Some(result) = tasks.join_next().await {
                 match result {
                     Ok((mount, Err(error))) => {
-                        tracing::warn!(%mount,%error,"stopped mount worker cleanup failed")
+                        tracing::warn!(vm=%row.id,%mount,%error,"stopped mount worker cleanup failed")
                     }
-                    Err(error) => tracing::warn!(%error,"stopped mount worker cleanup task failed"),
+                    Err(error) => {
+                        tracing::warn!(vm=%row.id,%error,"stopped mount worker cleanup task failed")
+                    }
                     _ => {}
                 }
             }
@@ -97,10 +110,11 @@ impl Runtime {
             .is_err()
         {
             tracing::warn!(vm=%row.id,"idle mount cleanup continues after verified VMM termination");
+            let vm = row.id.clone();
             crate::spawn_operation(async move {
                 while let Some(result) = tasks.join_next().await {
                     if let Ok((mount, Err(error))) = result {
-                        tracing::warn!(%mount,%error,"deferred mount cleanup failed");
+                        tracing::warn!(%vm,%mount,%error,"deferred mount cleanup failed");
                     }
                 }
             });
@@ -109,5 +123,4 @@ impl Runtime {
 }
 
 #[cfg(test)]
-#[path = "tests/stop_process_tests.rs"]
 mod tests;

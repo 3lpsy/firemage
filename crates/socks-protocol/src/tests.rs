@@ -70,7 +70,9 @@ fn malformed_addresses_never_read_beyond_the_frame() {
     ] {
         assert!(decode_address(&bytes).is_err());
     }
-    for host in ["", "a b", "a\0b", "a/b", ".", "a..b", "[::1]"] {
+    // Decoding shares this check, so a guest cannot send a trailing dot past host rules either.
+    assert!(decode_address(b"\x03\x0devil.example.\x00\x50").is_err());
+    for host in ["", "a b", "a\0b", "a/b", ".", "a..b", "[::1]", "a."] {
         assert!(
             Address::Domain {
                 host: host.into(),

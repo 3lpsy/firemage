@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{FilesystemEndpoint, sys};
 use firemage_mount_types::{Entry, EntryKind};
 use sha2::{Digest, Sha256};

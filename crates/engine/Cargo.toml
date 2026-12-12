@@ -1,24 +1,33 @@
 [package]
 name = "firemage-engine"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-serde.workspace = true
-serde_json.workspace = true
-libc.workspace = true
-tempfile.workspace = true
-anyhow.workspace = true
-tokio.workspace = true
-rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
-firemage-config = { path = "../config" }
-firemage-doctor = { path = "../doctor" }
-firemage-queries = { path = "../queries" }
-firemage-runtime = { path = "../runtime" }
-firemage-wire = { path = "../wire" }
-tracing.workspace = true
-firemage-logging = { path = "../logging" }
+firemage-trace-context = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+libc = { workspace = true }
+tempfile = { workspace = true }
+anyhow = { workspace = true }
+tokio = { workspace = true }
+rustls = { workspace = true }
+firemage-config = { workspace = true }
+firemage-doctor = { workspace = true }
+firemage-queries = { workspace = true }
+firemage-runtime = { workspace = true }
+firemage-runtime-catalog = { workspace = true }
+firemage-runtime-hardware = { workspace = true }
+firemage-runtime-host = { workspace = true }
+firemage-wire = { workspace = true }
+tracing = { workspace = true }
+firemage-logging = { workspace = true }
 
 [dev-dependencies]
-tempfile.workspace = true
+firemage-test-support = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

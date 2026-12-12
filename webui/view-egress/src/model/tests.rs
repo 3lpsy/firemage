@@ -376,3 +376,14 @@ fn explicit_dns_survives_unrelated_edits_and_legacy_default_stays_unresolved() {
     assert!(crate::upstream::connection(&json!({"upstream":{"mode":"default"}})).is_none());
     assert!(crate::upstream::connection(&json!({})).is_none());
 }
+
+#[test]
+fn malformed_signing_settings_return_a_validation_error() {
+    let mut input = new_rule();
+    input["host"] = json!("example.com");
+    input["signing"] = json!("invalid");
+    assert_eq!(
+        super::rule(&input).unwrap_err(),
+        "Signing must be an object"
+    );
+}

@@ -4,6 +4,7 @@ use axum::{
     middleware::Next,
     response::Response,
 };
+use firemage_trace_context::{count_statements, note_statements};
 use std::{
     sync::{
         Arc, OnceLock,
@@ -13,40 +14,21 @@ use std::{
 };
 use tracing::{Instrument, Level};
 
-/// Longest error text a request line carries.
-const TEXT_MAX: usize = 256;
-
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-
-/// The client-visible error message, attached to error responses for the request log.
-#[derive(Clone)]
-pub(crate) struct ErrorText(String);
-
-impl ErrorText {
-    /// At most 256 characters of `message`.
-    pub(crate) fn new(message: &str) -> Self {
-        Self(message.chars().take(TEXT_MAX).collect())
-    }
-
-    /// For extractor rejections, which quote the rejected input: quoted spans masked.
-    pub(crate) fn masked(message: &str) -> Self {
-        Self::new(&firemage_redact::mask_values(message))
-    }
-}
 
 /// Set by the `Identity` extractor so the completion line knows the caller authenticated.
 #[derive(Clone, Default)]
 struct Caller(Arc<OnceLock<()>>);
 
-/// Records the authenticated user on the request span and for the completion line.
+/// Records the authenticated user on the request's spans and for the completion line.
 pub(crate) fn record_user(parts: &Parts, user: &str) {
-    tracing::Span::current().record("user", user);
+    firemage_trace_context::note_actor(user);
     if let Some(caller) = parts.extensions.get::<Caller>() {
         let _ = caller.0.set(());
     }
 }
 
-/// Outermost middleware: one `http` span per request (id, method, matched route, user) and one
+/// One `http` span per request (id, method, matched route, user, trace) and one
 /// completion line. Never logs the query string, path parameters, headers or bodies.
 pub(crate) async fn log_requests(mut request: Request, next: Next) -> Response {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
@@ -64,41 +46,72 @@ pub(crate) async fn log_requests(mut request: Request, next: Next) -> Response {
         id,
         method = %method,
         route = %route,
-        user = tracing::field::Empty
+        user = tracing::field::Empty,
+        vm = tracing::field::Empty,
+        trace_id = tracing::field::Empty,
     );
+    // With trace export on, a line names its trace so the two can be found from each other.
+    if let Some(identity) = firemage_trace_context::current_identity() {
+        span.record("trace_id", identity.trace_id.as_str());
+    }
     let started = Instant::now();
-    let mut response = next.run(request).instrument(span.clone()).await;
+    // Counts and time only: enough to tell a slow handler from a slow database.
+    let (mut response, db) = count_statements(next.run(request))
+        .instrument(span.clone())
+        .await;
+    note_statements(db);
+    let (db_statements, db_ms) = (db.count, db.elapsed_ms());
     mark_sensitive(response.headers_mut(), &[header::SET_COOKIE]);
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let status = response.status().as_u16();
     let error = response
         .extensions()
-        .get::<ErrorText>()
-        .map(|text| firemage_redact::scrub(&text.0).into_owned());
+        .get::<firemage_server_extractors::ErrorText>()
+        .map(|text| firemage_redact::scrub(text.as_str()).into_owned());
     let error = error.as_deref().unwrap_or("");
     let _entered = span.enter();
     match level(&method, response.status(), caller.0.get().is_some()) {
-        Level::ERROR => tracing::error!(status, elapsed_ms, error, "request failed"),
-        Level::WARN => tracing::warn!(status, elapsed_ms, error, "request failed"),
-        Level::INFO => tracing::info!(status, elapsed_ms, "request"),
-        _ => tracing::debug!(status, elapsed_ms, error, "request"),
+        Level::ERROR => tracing::error!(
+            status,
+            elapsed_ms,
+            db_statements,
+            db_ms,
+            error,
+            "request failed"
+        ),
+        Level::INFO => tracing::info!(status, elapsed_ms, db_statements, db_ms, "request"),
+        // Polling reads would crowd out a VM's history; only their failures reach its log.
+        _ if is_read(&method) && response.status().is_success() => {
+            tracing::debug!(
+                status,
+                elapsed_ms,
+                db_statements,
+                db_ms,
+                vm_log = false,
+                "request"
+            )
+        }
+        _ => tracing::debug!(status, elapsed_ms, db_statements, db_ms, error, "request"),
     }
     response
 }
 
-/// Server faults at error. A rejected change by an authenticated user at warn: unclassified
-/// errors are 400s, so real failures show there. Anything an anonymous client can repeat
-/// (401, 404, 429, malformed bodies) and every read stays at debug.
+/// Server faults, unplanned errors included, at error. A change an authenticated user sent and
+/// the server refused at info. Anything an anonymous client can repeat (401, 404, 429,
+/// malformed bodies) and every read stays at debug.
 fn level(method: &Method, status: StatusCode, is_authenticated: bool) -> Level {
-    let is_mutation = !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
+    let is_mutation = !is_read(method);
     match status.as_u16() {
         500.. => Level::ERROR,
         401 | 403 | 404 | 405 | 429 => Level::DEBUG,
-        400 | 422 if is_authenticated => Level::WARN,
         400..=499 if is_authenticated && is_mutation => Level::INFO,
         200..=399 if status != StatusCode::SWITCHING_PROTOCOLS && is_mutation => Level::INFO,
         _ => Level::DEBUG,
     }
+}
+
+fn is_read(method: &Method) -> bool {
+    matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
 }
 
 /// Request headers that carry credentials: bearer tokens, the session cookie, the CSRF token

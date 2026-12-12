@@ -116,10 +116,9 @@ pub(super) fn joined(
                 .is_none()
                 .then_some(MountErrorCode::BindingUnavailable)
         });
-        let mut progress = if code.is_none() {
-            progress.expect("validated progress").clone()
-        } else {
-            pending(attachment, code)
+        let mut progress = match (progress, code) {
+            (Some(progress), None) => progress.clone(),
+            (_, code) => pending(attachment, code),
         };
         progress.startup = attachment.startup;
         progress.boot_startup = boot.map(|boot| boot.startup);

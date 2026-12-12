@@ -41,11 +41,13 @@ impl Runtime {
         if let Some(policy) = &after {
             policy.validate()?;
         }
-        self.ensure_hardware_ports(&row.id, after.as_ref()).await?;
+        self.hardware()
+            .ensure_hardware_ports(&row.id, after.as_ref())
+            .await?;
         if matches!(row.state.as_str(), "defined" | "stopped" | "failed") {
             return Ok(None);
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             matches!(row.state.as_str(), "running" | "paused" | "ready"),
             "VM {} has unknown runtime state; repair it before changing shared egress",
             row.name
@@ -56,7 +58,7 @@ impl Runtime {
                 .await?
                 .spec,
         )?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             matches!(network.policy, firemage_wire::NetworkPolicy::FiremageOnly),
             "egress requires a Firemage-only network"
         );
@@ -67,7 +69,7 @@ impl Runtime {
         let stored_before = self.configured_egress(&row.owner_id, &spec).await?;
         let adding_http = after.as_ref().is_some_and(|p| p.http.is_some())
             && stored_before.as_ref().is_none_or(|p| p.http.is_none());
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !adding_http || self.directory(&row.id).join("egress-bootstrap").exists(),
             "VM {} needs stop and prepare once before enabling HTTP egress; its current guest has no proxy bootstrap",
             row.name
@@ -80,25 +82,6 @@ impl Runtime {
             before_valid,
             after,
         }))
-    }
-    pub(crate) fn egress_pending(&self, id: &str) -> std::path::PathBuf {
-        self.config.data_dir().join("egress-pending").join(id)
-    }
-    pub(crate) fn mark_egress_pending(&self, id: &str) -> anyhow::Result<()> {
-        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-        firemage_wire::ensure_asset_id(id)?;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(self.config.data_dir().join("egress-pending"))?;
-        let file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(self.egress_pending(id))?;
-        file.sync_all()?;
-        Ok(())
     }
     pub(super) async fn replace_egress_engine(
         &self,
@@ -129,7 +112,7 @@ impl Runtime {
             let ports = policy.as_ref().map(EgressPolicy::ports).unwrap_or_default();
             listeners.push((
                 change.row.id.clone(),
-                crate::network::listeners(&change.network, &ports),
+                firemage_runtime_netmon::listeners(&change.network, &ports),
             ));
             rules.push(firemage_network::RulesReplacement {
                 routing: self.network_routing()?,
@@ -137,14 +120,17 @@ impl Runtime {
                 network: change.network.clone(),
                 attachment: attachment.clone(),
                 ports,
-                monitor: self.monitor_rules_for_replace(&change.row.id).await,
+                monitor: self
+                    .netmon()
+                    .monitor_rules_for_replace(&change.row.id)
+                    .await,
             });
         }
         self.egress().await?.replace_many(replacements).await?;
         firemage_network::replace_rules(&rules).await?;
         // A running capture keeps classifying flows; its listener list follows the policy.
         for (id, listeners) in listeners {
-            if let Some(capture) = self.capture(&id) {
+            if let Some(capture) = self.netmon().capture(&id) {
                 capture.set_listeners(listeners);
             }
         }
@@ -181,7 +167,7 @@ impl Runtime {
     }
     async fn block_failed_egress(&self, changes: &[Change], error: &anyhow::Error) {
         for change in changes {
-            tracing::error!(vm = %change.row.id, error = %format_args!("{error:#}"), "egress live update failed; vm isolated");
+            tracing::error!(vm = %change.row.id, log_source = "egress", error = %format_args!("{error:#}"), "egress live update failed; vm isolated");
             let _ = self.mark_egress_pending(&change.row.id);
             if let Ok(routing) = self.network_routing() {
                 let _ = firemage_network::suspend(&routing, &change.row.id).await;
@@ -203,7 +189,8 @@ impl Runtime {
         }
         for change in &changes {
             self.mark_egress_pending(&change.row.id)?;
-            self.fence_vm_tls_credentials(&change.row.id, &change.after)
+            self.credentials()
+                .fence_vm_tls_credentials(&change.row.id, &change.after)
                 .await;
         }
         let staged = async {
@@ -217,11 +204,15 @@ impl Runtime {
         match staged {
             Ok(result) => {
                 for change in &changes {
-                    self.schedule_credentials_refresh(&change.row);
+                    self.credentials().schedule_credentials_refresh(&change.row);
                 }
                 if let Err(error) = self.resume_egress_changes(&changes).await {
                     self.block_failed_egress(&changes, &error).await;
                     anyhow::bail!("policy saved, but live network activation failed: {error}");
+                }
+                for change in &changes {
+                    let ports = change.after.as_ref().map(EgressPolicy::ports);
+                    tracing::info!(vm = %change.row.id, log_source = "egress", ports = ?ports.unwrap_or_default(), "egress policy applied live");
                 }
                 Ok(result)
             }
@@ -232,13 +223,18 @@ impl Runtime {
                     }
                     self.replace_egress_engine(&changes, false).await?;
                     for change in &changes {
-                        self.schedule_credentials_refresh(&change.row);
+                        self.credentials().schedule_credentials_refresh(&change.row);
                     }
                     self.resume_egress_changes(&changes).await
                 }
                 .await;
-                if let Err(rollback) = restored {
-                    self.block_failed_egress(&changes, &rollback).await;
+                match restored {
+                    Ok(()) => {
+                        for change in &changes {
+                            tracing::warn!(vm = %change.row.id, log_source = "egress", error = %format_args!("{error:#}"), "egress live update failed; previous policy restored");
+                        }
+                    }
+                    Err(rollback) => self.block_failed_egress(&changes, &rollback).await,
                 }
                 Err(error)
             }

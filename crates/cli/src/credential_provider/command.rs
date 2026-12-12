@@ -1,4 +1,5 @@
-use crate::backend::Backend;
+use firemage_cli_support::backend::Backend;
+use firemage_cli_support::{print, toml_file};
 use std::path::PathBuf;
 #[derive(clap::Subcommand)]
 pub enum Command {
@@ -23,26 +24,26 @@ pub enum Command {
 }
 pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
     match command {
-        Command::List => crate::print(&backend.catalog_credential_providers().await?),
-        Command::Get { id } => crate::print(
+        Command::List => print(&backend.catalog_credential_providers().await?),
+        Command::Get { id } => print(
             &backend
                 .catalog_credential_provider(&resolve(backend, &id).await?)
                 .await?,
         ),
-        Command::Create { file } => crate::print(
+        Command::Create { file } => print(
             &backend
-                .create_credential_provider(crate::toml_file(&file)?)
+                .create_credential_provider(toml_file(&file)?)
                 .await?,
         ),
         Command::Update { id, file, revision } => {
             let id = resolve(backend, &id).await?;
-            crate::print(
+            print(
                 &backend
                     .update_credential_provider(
                         &id,
                         firemage_wire::CredentialProviderUpdate {
                             revision,
-                            input: crate::toml_file(&file)?,
+                            input: toml_file(&file)?,
                         },
                     )
                     .await?,

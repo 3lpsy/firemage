@@ -1,7 +1,7 @@
 # firemage-netmon
 
 Kernel-facing half of per-VM network monitoring. It turns what crosses a VM's TAP into
-`firemage_wire::NetworkEvent` rows and hands them to a `Sink`; it has no database or
+`firemage_wire_network::NetworkEvent` rows and hands them to a `Sink`; it has no database or
 runtime types.
 
 ## Capture points

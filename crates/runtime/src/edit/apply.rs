@@ -12,6 +12,7 @@ impl Runtime {
         journal: &mut Journal,
     ) -> anyhow::Result<Vm> {
         self.save_update_journal(journal)?;
+        tracing::debug!(vm = %row.id, journal = %journal.id, fields = ?journal.fields, "live config update journaled");
         let mut committed = false;
         let result = async {
             self.ensure_live_update_active(&row.id)?;
@@ -40,6 +41,7 @@ impl Runtime {
                 .await?
             };
             committed = true;
+            tracing::debug!(vm = %row.id, journal = %journal.id, "live config committed; reconciling");
             self.reconcile_live_edit(&saved, spec, journal).await?;
             self.clear_update_journal(&row.id)?;
             crate::view(saved)
@@ -62,6 +64,7 @@ impl Runtime {
                     }
                 }
             }
+            tracing::warn!(vm = %row.id, journal = %journal.id, committed, frozen = journal.frozen, error = %format_args!("{error:#}"), "live config update incomplete");
             if !committed && !journal.frozen {
                 self.clear_update_journal(&row.id)?;
             } else {
@@ -116,7 +119,7 @@ impl Runtime {
             self.apply_live_cpu(row, spec).await?;
         }
         if journal.fields.iter().any(|f| f == "monitoring") {
-            self.apply_monitoring_live(row, spec).await?;
+            self.netmon().apply_monitoring_live(row, spec).await?;
         }
         if journal.fields.iter().any(|f| f == "services") {
             self.services
@@ -141,6 +144,7 @@ impl Runtime {
         if journal.frozen {
             self.clear_mounts_frozen(&row.id)?;
             self.thaw_live_workload(row, spec).await?;
+            tracing::debug!(vm = %row.id, journal = %journal.id, "workload thawed after live update");
             journal.frozen = false;
             self.save_update_journal(journal)?;
         }

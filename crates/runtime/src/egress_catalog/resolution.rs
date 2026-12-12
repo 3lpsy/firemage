@@ -70,9 +70,11 @@ impl Runtime {
                 });
             }
             let mut resolved = match route.take() {
-                None | Some(UpstreamRoute::Default) => anyhow::bail!(
-                    "policy connection must explicitly select Direct or an owned proxy; migrate legacy defaults before use"
-                ),
+                None | Some(UpstreamRoute::Default) => {
+                    return Err(firemage_errors::invalid!(
+                        "policy connection must explicitly select Direct or an owned proxy; migrate legacy defaults before use"
+                    ));
+                }
                 Some(UpstreamRoute::Proxy { proxy }) => UpstreamRoute::Inline {
                     proxy: proxies
                         .get(&proxy)
@@ -87,7 +89,7 @@ impl Runtime {
                 } else if !allowed_ips.is_empty() {
                     proxy.dns = firemage_wire::DestinationDns::Server;
                 }
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     allowed_ips.is_empty() || proxy.dns == firemage_wire::DestinationDns::Server,
                     "CIDR-filtered rules require server DNS"
                 );
@@ -99,10 +101,9 @@ impl Runtime {
             .iter_mut()
             .filter(|rule| rule.action == RuleAction::Allow)
         {
-            let connection = rule
-                .connection
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("SOCKS rule requires an explicit connection"))?;
+            let connection = rule.connection.as_ref().ok_or_else(|| {
+                firemage_errors::invalid!("SOCKS rule requires an explicit connection")
+            })?;
             rule.upstream = Some(match &connection.route {
                 firemage_wire::OutboundRoute::Direct => UpstreamRoute::Direct,
                 firemage_wire::OutboundRoute::Proxy { proxy: id } => {
@@ -111,13 +112,13 @@ impl Runtime {
                         .ok_or_else(|| anyhow::anyhow!("unresolved SOCKS proxy"))?
                         .clone();
                     proxy.dns = connection.effective_dns(Some(proxy.dns))?;
-                    anyhow::ensure!(
+                    firemage_errors::ensure_valid!(
                         rule.allowed_ips.is_empty()
                             || proxy.dns == firemage_wire::DestinationDns::Server,
                         "SOCKS destination CIDRs require server DNS"
                     );
                     if rule.transport == firemage_wire::SocksTransport::Udp {
-                        anyhow::ensure!(
+                        firemage_errors::ensure_valid!(
                             proxy.url.starts_with("socks5://") && proxy.udp.is_some(),
                             "SOCKS UDP route requires an enabled SOCKS5 UDP upstream"
                         );
@@ -198,7 +199,9 @@ impl Runtime {
         owner: &str,
         input: &EgressPolicy,
     ) -> anyhow::Result<()> {
-        self.ensure_egress_credentials(owner, input).await?;
+        self.credentials()
+            .ensure_egress_credentials(owner, input)
+            .await?;
         let mut policy = input.clone();
         self.prepare_policy_routes(owner, &mut policy, None, false)
             .await?;

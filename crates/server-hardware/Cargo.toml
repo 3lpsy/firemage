@@ -1,0 +1,18 @@
+[package]
+name = "firemage-server-hardware"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+firemage-errors = { workspace = true }
+anyhow = { workspace = true }
+axum = { workspace = true }
+firemage-runtime = { workspace = true }
+firemage-server-extractors = { workspace = true }
+firemage-wire = { workspace = true }
+serde = { workspace = true }
+
+[lints]
+workspace = true

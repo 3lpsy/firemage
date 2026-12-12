@@ -1,16 +1,11 @@
-#[path = "services/socks.rs"]
 mod socks;
 pub use socks::set_socks_udp_connection;
-#[path = "services/grants.rs"]
 mod grants;
 pub use grants::{
     grant_service_connection, revoke_service_connection, revoke_socks_udp_connection,
 };
-#[path = "services/brokers.rs"]
 mod brokers;
-#[path = "services/guard_replacement.rs"]
 mod guard_replacement;
-#[path = "services/refresh.rs"]
 mod refresh;
 pub use brokers::replace_broker_ports;
 #[cfg(test)]
@@ -18,9 +13,7 @@ pub(crate) use brokers::replace_broker_ports_locked;
 pub(crate) use guard_replacement::replacement_guard_rules;
 use refresh::refresh_locked;
 pub use refresh::refresh_service_connections;
-#[path = "services/counters.rs"]
 mod counters;
-#[path = "services/render.rs"]
 mod rendering;
 use crate::RulesReplacement;
 pub(crate) use counters::{bank_counters, counter_offset, is_monitored};
@@ -64,27 +57,32 @@ fn states() -> &'static Mutex<BTreeMap<String, State>> {
     static STATES: OnceLock<Mutex<BTreeMap<String, State>>> = OnceLock::new();
     STATES.get_or_init(Default::default)
 }
+fn lock_states() -> anyhow::Result<std::sync::MutexGuard<'static, BTreeMap<String, State>>> {
+    states()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("service network state is unavailable"))
+}
 pub(crate) fn network_lock() -> &'static tokio::sync::Mutex<()> {
     static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     &LOCK
 }
-pub(crate) fn remember(update: &RulesReplacement) {
-    let mut states = states().lock().expect("service network state");
+pub(crate) fn remember(update: &RulesReplacement) -> anyhow::Result<()> {
+    let mut states = lock_states()?;
     states
         .entry(update.id.clone())
         .and_modify(|state| state.context = update.clone())
         .or_insert_with(|| State::new(update));
+    Ok(())
 }
 // Verified readmission restores cold state without replacing the live filter configuration.
-pub(crate) fn restore_context(update: &RulesReplacement) {
-    states()
-        .lock()
-        .expect("service network state")
+pub(crate) fn restore_context(update: &RulesReplacement) -> anyhow::Result<()> {
+    lock_states()?
         .entry(update.id.clone())
         .or_insert_with(|| State::new(update));
+    Ok(())
 }
 pub(crate) fn ensure_context(update: &RulesReplacement) -> anyhow::Result<()> {
-    let states = states().lock().expect("service network state");
+    let states = lock_states()?;
     if let Some(state) = states
         .get(&update.id)
         .filter(|state| !state.grants.is_empty() || !state.broker_ports.is_empty())
@@ -105,8 +103,9 @@ pub(crate) fn ensure_context(update: &RulesReplacement) -> anyhow::Result<()> {
     }
     Ok(())
 }
-pub(crate) fn forget(id: &str) {
-    states().lock().expect("service network state").remove(id);
+pub(crate) fn forget(id: &str) -> anyhow::Result<()> {
+    lock_states()?.remove(id);
+    Ok(())
 }
 
 fn elements(state: &State, reverse: bool, ipv6: bool) -> String {
@@ -150,9 +149,7 @@ fn udp_active(state: &State, ipv6: bool) -> String {
 }
 
 pub(crate) fn guard(update: &RulesReplacement) -> anyhow::Result<String> {
-    let (grants, ports) = states()
-        .lock()
-        .expect("service network state")
+    let (grants, ports) = lock_states()?
         .get(&update.id)
         .map(|state| {
             (
@@ -166,13 +163,10 @@ pub(crate) fn guard(update: &RulesReplacement) -> anyhow::Result<String> {
 }
 
 #[cfg(test)]
-#[path = "services/tests.rs"]
 mod tests;
 
-pub(crate) fn marks(id: &str) -> Vec<u32> {
-    states()
-        .lock()
-        .expect("service network state")
+pub(crate) fn marks(id: &str) -> anyhow::Result<Vec<u32>> {
+    Ok(lock_states()?
         .get(id)
         .map(|state| {
             state
@@ -181,5 +175,5 @@ pub(crate) fn marks(id: &str) -> Vec<u32> {
                 .filter_map(|grant| (grant.socket_mark != 0).then_some(grant.socket_mark))
                 .collect()
         })
-        .unwrap_or_default()
+        .unwrap_or_default())
 }

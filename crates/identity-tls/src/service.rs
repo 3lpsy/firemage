@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{Target, identity::Identity};
 use firemage_identity_worker::Channel;
 use std::{
@@ -60,9 +61,8 @@ async fn serve(
     loop {
         tokio::select! {
             result=channel.receive_fds()=>{
-                let (id,mut descriptors)=result?;
-                anyhow::ensure!(descriptors.len()==2,"TLS connection requires two descriptors");
-                let plain=descriptors.pop().unwrap();let encrypted=descriptors.pop().unwrap();
+                let (id, descriptors) = result?;
+                let [encrypted, plain] = descriptors.try_into().map_err(|_| anyhow::anyhow!("TLS connection requires two descriptors"))?;
                 let id=std::str::from_utf8(&id).map_err(|_|anyhow::anyhow!("invalid TLS target"))?;
                 let Some(target)=targets.get(id).cloned() else {continue;};
                 let encrypted=UnixStream::from(encrypted);

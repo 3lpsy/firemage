@@ -58,7 +58,7 @@ impl TrustInput {
             ensure_identity_endpoint(host, *port)?;
             if let Some(connection) = connection {
                 connection.validate()?;
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     upstream_proxy_id.is_none(),
                     "choose connection or legacy upstream_proxy_id"
                 );
@@ -67,7 +67,7 @@ impl TrustInput {
                 crate::ensure_identity_id(id)?;
             }
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.public_material_base64
                 .as_ref()
                 .is_none_or(|value| value.len() <= crate::MAX_INTERNAL_MATERIAL_BYTES),

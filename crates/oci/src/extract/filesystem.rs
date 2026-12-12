@@ -1,6 +1,8 @@
 use super::metadata::ExtractionBudget;
 use super::paths::link_components;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::Context;
+use anyhow::Result;
+use firemage_errors::ExpectedContext;
 use rustix::{
     fd::OwnedFd,
     fs::{self, AtFlags, FileType, Mode, OFlags, ResolveFlags},
@@ -34,14 +36,14 @@ impl Root {
             Mode::empty(),
         )?;
         let stat = fs::fstat(&fd)?;
-        ensure!(
-            stat.st_mode & 0o077 == 0,
-            "OCI staging root must be private (0700)"
-        );
-        ensure!(
-            stat.st_uid == rustix::process::geteuid().as_raw(),
-            "OCI staging root must be owned by the importer"
-        );
+        if !(stat.st_mode & 0o077 == 0) {
+            return Err(anyhow::anyhow!("OCI staging root must be private (0700)"));
+        };
+        if !(stat.st_uid == rustix::process::geteuid().as_raw()) {
+            return Err(anyhow::anyhow!(
+                "OCI staging root must be owned by the importer"
+            ));
+        };
         Ok(Self {
             fd,
             nodes: Cell::new(0),
@@ -57,12 +59,15 @@ impl Root {
     }
 
     pub fn reserve_node(&self) -> Result<()> {
-        let nodes = self
-            .nodes
-            .get()
-            .checked_add(1)
-            .context("OCI staging node accounting overflow")?;
-        ensure!(nodes <= self.max_nodes, "OCI staging node limit exceeded");
+        let nodes = self.nodes.get().checked_add(1).expected(
+            firemage_errors::Kind::Upstream,
+            "OCI staging node accounting overflow",
+        )?;
+        if !(nodes <= self.max_nodes) {
+            return Err(firemage_errors::upstream!(
+                "OCI staging node limit exceeded"
+            ));
+        };
         self.nodes.set(nodes);
         Ok(())
     }
@@ -88,7 +93,11 @@ impl Root {
         let mut followed = 0;
         while let Some(name) = pending.pop_front() {
             if name == ".." {
-                ensure!(physical.pop(), "OCI symlink traverses outside guest root");
+                if !(physical.pop()) {
+                    return Err(firemage_errors::upstream!(
+                        "OCI symlink traverses outside guest root"
+                    ));
+                };
                 fd = fs::openat2(
                     &self.fd,
                     if physical.as_os_str().is_empty() {
@@ -123,7 +132,11 @@ impl Root {
                 }
                 FileType::Symlink => {
                     followed += 1;
-                    ensure!(followed <= 40, "OCI symlink chain exceeds 40 links");
+                    if !(followed <= 40) {
+                        return Err(firemage_errors::upstream!(
+                            "OCI symlink chain exceeds 40 links"
+                        ));
+                    };
                     let target = fs::readlinkat(&fd, &name, Vec::new())?;
                     let target = Path::new(OsStr::from_bytes(target.to_bytes()));
                     let components = link_components(target)?;
@@ -134,12 +147,15 @@ impl Root {
                     for part in components.into_iter().rev() {
                         pending.push_front(part);
                     }
-                    ensure!(
-                        pending.len() + physical.components().count() <= 256,
-                        "OCI resolved path is too deep"
-                    );
+                    if !(pending.len() + physical.components().count() <= 256) {
+                        return Err(firemage_errors::upstream!("OCI resolved path is too deep"));
+                    };
                 }
-                _ => bail!("OCI path ancestor is not a directory"),
+                _ => {
+                    return Err(firemage_errors::upstream!(
+                        "OCI path ancestor is not a directory"
+                    ));
+                }
             }
         }
         Ok((fd, physical))
@@ -148,7 +164,10 @@ impl Root {
     pub fn location(&self, path: &Path, create: bool) -> Result<Location> {
         let name = path
             .file_name()
-            .context("OCI entry cannot replace guest root")?
+            .expected(
+                firemage_errors::Kind::Upstream,
+                "OCI entry cannot replace guest root",
+            )?
             .to_owned();
         let (parent, mut physical) =
             self.directory(path.parent().unwrap_or(Path::new("")), create)?;
@@ -166,7 +185,11 @@ pub(super) fn remove(location: &Location) -> Result<()> {
 }
 
 fn remove_at(parent: &OwnedFd, name: &OsStr, depth: usize) -> Result<()> {
-    ensure!(depth <= 256, "OCI deletion tree exceeds depth limit");
+    if !(depth <= 256) {
+        return Err(firemage_errors::upstream!(
+            "OCI deletion tree exceeds depth limit"
+        ));
+    };
     let stat = match fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(stat) => stat,
         Err(Errno::NOENT) => return Ok(()),

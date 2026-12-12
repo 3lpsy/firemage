@@ -16,7 +16,7 @@ impl Drop for Server {
 impl Server {
     pub async fn start(router: Router) -> Self {
         let names = vec!["127.0.0.1".into(), "localhost".into()];
-        let certified = rcgen::generate_simple_self_signed(names).unwrap();
+        let certified = rcgen14::generate_simple_self_signed(names).unwrap();
         let config = rustls::ServerConfig::builder_with_provider(Arc::new(
             rustls::crypto::ring::default_provider(),
         ))

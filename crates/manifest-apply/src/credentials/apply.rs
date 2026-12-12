@@ -1,6 +1,6 @@
 use super::catalog::{ensure_existing_trust, key_ids, proxy_ids, trust_differs, trust_input};
 use crate::error::{Failure, at};
-use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_runtime::Runtime;
 use firemage_wire::*;
 
@@ -11,7 +11,7 @@ pub async fn apply_credential_trust(
     document: &ManifestDocument,
 ) -> anyhow::Result<Vec<AppliedResource>> {
     let mut applied = ManifestApplied::default();
-    if let Err(error) = trust(runtime, owner, document, &mut applied).await {
+    if let Err(error) = trust(runtime, owner, document, &mut applied, crate::Mode::Apply).await {
         return Err(error.into_error("server_trust", applied).into());
     }
     Ok(applied.server_trust)
@@ -22,6 +22,7 @@ pub(crate) async fn trust(
     owner: &str,
     document: &ManifestDocument,
     applied: &mut ManifestApplied,
+    mode: crate::Mode<'_>,
 ) -> Result<(), Failure> {
     key_ids(runtime, owner, document).await?;
     let proxies = proxy_ids(runtime, owner).await?;
@@ -31,7 +32,10 @@ pub(crate) async fn trust(
         let existing = runtime.server_trusts(owner).await.map_err(at(alias))?;
         let (id, action) = match existing.iter().find(|row| row.alias == input.alias) {
             Some(row) => {
-                if ensure_existing_trust(reference, &input, row).map_err(at(alias))? {
+                let differs = ensure_existing_trust(reference, &input, row).map_err(at(alias))?;
+                if differs && mode.is_plan() {
+                    (row.id.clone(), AppliedAction::Updated)
+                } else if differs {
                     // Only the route changes, so the stored key and description stay.
                     let update = TrustUpdate {
                         generation: row.generation,
@@ -50,6 +54,14 @@ pub(crate) async fn trust(
                 } else {
                     (row.id.clone(), AppliedAction::Unchanged)
                 }
+            }
+            None if mode.is_plan() => {
+                applied.server_trust.push(AppliedResource::new(
+                    alias,
+                    None,
+                    AppliedAction::Created,
+                ));
+                continue;
             }
             None => (
                 runtime
@@ -84,8 +96,8 @@ pub async fn resolve_policy_credentials(
         let provider = providers
             .iter()
             .find(|row| row.input.name == *reference)
-            .context("unknown signing credential provider")?;
-        anyhow::ensure!(
+            .context_invalid("unknown signing credential provider")?;
+        firemage_errors::ensure_valid!(
             provider.input.source.is_aws_provider(),
             "signing requires an AWS credential provider"
         );
@@ -102,9 +114,9 @@ pub async fn resolve_policy_credentials(
     {
         selected.identity_id = keys
             .get(&selected.identity_id)
-            .context("unknown HTTPS client credential")?
+            .context_invalid("unknown HTTPS client credential")?
             .clone();
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             pins.identities.contains_key(&selected.identity_id),
             "credential changed during manifest resolution; retry apply"
         );
@@ -112,10 +124,10 @@ pub async fn resolve_policy_credentials(
             *reference = trusts
                 .iter()
                 .find(|row| row.alias == *reference)
-                .context("unknown TLS server trust")?
+                .context_invalid("unknown TLS server trust")?
                 .id
                 .clone();
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 pins.trusts.contains_key(reference),
                 "server trust changed during manifest resolution; retry apply"
             );
@@ -151,7 +163,10 @@ pub async fn credential_pins(
         let row = trusts
             .iter()
             .find(|row| row.alias == input.alias)
-            .context("server trust disappeared after preflight")?;
+            .expected(
+                firemage_errors::Kind::Conflict,
+                "server trust disappeared after preflight",
+            )?;
         // The trust section converged this record; a route changed since then fails closed.
         if ensure_existing_trust(reference, &input, row)? {
             return Err(trust_differs(&input.alias));

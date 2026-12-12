@@ -1,0 +1,21 @@
+[package]
+name = "firemage-cli-config"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+clap = { workspace = true }
+firemage-config = { workspace = true }
+firemage-egress-policy = { workspace = true }
+firemage-unix-tunnel = { workspace = true }
+firemage-wire = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

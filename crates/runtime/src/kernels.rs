@@ -1,5 +1,6 @@
 use crate::Runtime;
 use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_wire::{Asset, Kernel, KernelAlias, VmSpec};
 
 impl Runtime {
@@ -7,18 +8,20 @@ impl Runtime {
         let name = match asset {
             Asset::Kernel { name } => name.clone(),
             Asset::Local { path } => {
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     path.parent() == Some(self.config.kernel_dir().as_path()),
                     "kernels must be selected from the configured kernel directory; import the kernel first"
                 );
                 path.file_name()
                     .and_then(|name| name.to_str())
-                    .context("invalid kernel filename")?
+                    .expected(firemage_errors::Kind::Invalid, "invalid kernel filename")?
                     .to_owned()
             }
-            _ => anyhow::bail!(
-                "import the kernel into the kernel catalog before selecting it for a VM"
-            ),
+            _ => {
+                return Err(firemage_errors::invalid!(
+                    "import the kernel into the kernel catalog before selecting it for a VM"
+                ));
+            }
         };
         firemage_wire::ensure_kernel_name(&name)?;
         Ok(name)
@@ -48,7 +51,7 @@ impl Runtime {
         let mut used = aliases.iter().map(|row| row.alias.clone()).collect();
         for kernel in &kernels {
             if !aliases.iter().any(|row| row.name == kernel.name) {
-                let alias = crate::catalog_alias::available_alias(&kernel.name, &used);
+                let alias = firemage_runtime_catalog::available_alias(&kernel.name, &used);
                 firemage_queries::set_kernel_alias(&self.db, &kernel.name, Some(&alias)).await?;
                 used.insert(alias.clone());
                 aliases.push(firemage_orm::kernel_aliases::Model {
@@ -90,19 +93,31 @@ impl Runtime {
             .find(|kernel| kernel.name == name)
             .ok_or_else(|| firemage_queries::NotFound("kernel").into())
     }
+    /// Checks name and alias, streams `body` into the catalog without the `kernels` lock, then
+    /// takes the lock to recheck the alias and publish under a name that must still be free.
     pub async fn upload_kernel(
         &self,
         name: &str,
         alias: &str,
-        body: Vec<u8>,
+        body: impl Into<crate::Upload>,
     ) -> anyhow::Result<Kernel> {
         firemage_wire::ensure_kernel_name(name)?;
+        let catalog = firemage_kernels::Catalog::open(&self.config.kernel_dir())?;
+        {
+            let _guard = self.lock("kernels").await;
+            self.ensure_kernel_alias_available_locked(name, alias)
+                .await?;
+            firemage_errors::ensure_state!(
+                !catalog.list()?.iter().any(|kernel| kernel.name == name),
+                "kernel already exists"
+            );
+        }
+        let staged = catalog.stage(body.into()).await?;
         let _guard = self.lock("kernels").await;
         self.ensure_kernel_alias_available_locked(name, alias)
             .await?;
-        let catalog = firemage_kernels::Catalog::open(&self.config.kernel_dir())?;
         let filename = name.to_owned();
-        crate::spawn_blocking_operation(move || catalog.upload(&filename, &body)).await??;
+        crate::spawn_blocking_operation(move || catalog.publish(&filename, staged.file)).await??;
         self.finish_kernel_locked(name, alias).await
     }
     pub(crate) async fn ensure_kernel_alias_available_locked(
@@ -122,7 +137,7 @@ impl Runtime {
             alias,
             previous.map(|row| row.alias.as_str()),
         )?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !aliases
                 .iter()
                 .any(|row| row.alias == alias && row.name != name),
@@ -143,7 +158,10 @@ impl Runtime {
         let _guard = self.lock("kernels").await;
         alias.validate()?;
         self.kernel_locked(name).await?;
-        let value = alias.alias.as_deref().context("kernel alias is required")?;
+        let value = alias
+            .alias
+            .as_deref()
+            .expected(firemage_errors::Kind::Invalid, "kernel alias is required")?;
         self.ensure_kernel_alias_available_locked(name, value)
             .await?;
         firemage_queries::set_kernel_alias(&self.db, name, Some(value)).await?;
@@ -152,7 +170,7 @@ impl Runtime {
     pub async fn delete_kernel(&self, name: &str) -> anyhow::Result<()> {
         let _guard = self.lock("kernels").await;
         let kernel = self.kernel_locked(name).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             kernel.vm_count == 0,
             "kernel is referenced by {} VM(s); change or delete those VM definitions first",
             kernel.vm_count

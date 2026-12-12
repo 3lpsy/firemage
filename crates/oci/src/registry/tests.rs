@@ -8,3 +8,4 @@ mod redirects;
 mod routed;
 mod routed_fixture;
 mod tags;
+mod traced;

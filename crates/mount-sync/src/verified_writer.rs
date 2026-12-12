@@ -48,5 +48,4 @@ impl<W: Write> Write for VerifiedWriter<W> {
 }
 
 #[cfg(test)]
-#[path = "tests/verified_writer_tests.rs"]
 mod tests;

@@ -25,16 +25,40 @@ impl Runtime {
         spec: &VmSpec,
         disks: &RunDisks,
     ) -> anyhow::Result<()> {
+        let unit =
+            firemage_trace_context::Unit::new(firemage_trace_context::Operation::VmConfigure);
+        let prepared = self.prepare_vmm(row, fc, spec, disks);
+        unit.with_vm(&row.id).run_result(prepared).await
+    }
+    async fn prepare_vmm(
+        &self,
+        row: &firemage_orm::vms::Model,
+        fc: &Firecracker,
+        spec: &VmSpec,
+        disks: &RunDisks,
+    ) -> anyhow::Result<()> {
         spec.validate()?;
         self.validate_dependencies(&row.owner_id, spec).await?;
-        self.ensure_hardware_spec(&row.id, &row.owner_id, spec)
+        self.hardware()
+            .ensure_hardware_spec(&row.id, &row.owner_id, spec)
             .await?;
+        let started = std::time::Instant::now();
         let inputs = self.stage_inputs(row, spec, disks).await?;
-        for call in firecracker_calls(spec, &inputs) {
-            fc.call(&call.method, &call.path, call.body).await?;
+        tracing::debug!(vm = %row.id, drives = inputs.drives.len(), network = inputs.network.is_some(), "vm inputs staged");
+        let calls = firecracker_calls(spec, &inputs);
+        let count = calls.len();
+        for call in calls {
+            if let Err(error) = fc.call(&call.method, &call.path, call.body).await {
+                tracing::warn!(vm = %row.id, method = %call.method, path = %call.path, error = %format_args!("{error:#}"), "firecracker configuration call failed");
+                return Err(error);
+            }
         }
         self.record_guest_boot(row, spec).await?;
-        self.adopt_guest_environment(&row.owner_id, &row.id).await;
+        self.hardware()
+            .adopt_guest_environment(&row.owner_id, &row.id)
+            .await;
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        tracing::info!(vm = %row.id, calls = count, elapsed_ms, "vm prepared");
         Ok(())
     }
     // Side effects live here: jail hard links, TAP creation and egress registration.

@@ -1,5 +1,6 @@
 use super::{attributes, filesystem::Root};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
+use firemage_errors::ExpectedContext;
 use rustix::{
     fs::{self, AtFlags, FileType, Mode, OFlags, Timestamps, XattrFlags},
     process::{Gid, Uid},
@@ -54,14 +55,15 @@ impl ExtractionBudget {
                 .iter()
                 .map(|(name, value)| name.len() + value.len() + 64)
                 .sum::<usize>();
-        self.metadata_bytes = self
-            .metadata_bytes
-            .checked_add(size)
-            .context("OCI metadata accounting overflow")?;
-        ensure!(
-            self.metadata_bytes <= 128 * 1024 * 1024,
-            "OCI metadata exceeds 128 MiB budget"
-        );
+        self.metadata_bytes = self.metadata_bytes.checked_add(size).expected(
+            firemage_errors::Kind::Upstream,
+            "OCI metadata accounting overflow",
+        )?;
+        if !(self.metadata_bytes <= 128 * 1024 * 1024) {
+            return Err(firemage_errors::upstream!(
+                "OCI metadata exceeds 128 MiB budget"
+            ));
+        };
         self.metadata.insert(path, metadata);
         Ok(())
     }
@@ -79,12 +81,13 @@ pub(super) struct Metadata {
 impl Metadata {
     pub fn entry<R: std::io::Read>(entry: &mut tar::Entry<'_, R>) -> Result<Self> {
         let header = entry.header();
-        let uid = u32::try_from(header.uid()?).context("OCI UID exceeds u32")?;
-        let gid = u32::try_from(header.gid()?).context("OCI GID exceeds u32")?;
-        ensure!(
-            uid != u32::MAX && gid != u32::MAX,
-            "OCI ownership uses reserved ID"
-        );
+        let uid = u32::try_from(header.uid()?)
+            .expected(firemage_errors::Kind::Upstream, "OCI UID exceeds u32")?;
+        let gid = u32::try_from(header.gid()?)
+            .expected(firemage_errors::Kind::Upstream, "OCI GID exceeds u32")?;
+        if !(uid != u32::MAX && gid != u32::MAX) {
+            return Err(firemage_errors::upstream!("OCI ownership uses reserved ID"));
+        };
         let mut metadata = Self {
             uid,
             gid,
@@ -102,26 +105,40 @@ impl Metadata {
                 match extension.key_bytes() {
                     b"uid" | b"gid" => {
                         let id = u32::try_from(attributes::decimal(extension.value_bytes())?)
-                            .context("OCI PAX ownership exceeds u32")?;
-                        ensure!(id != u32::MAX, "OCI PAX ownership uses reserved ID");
+                            .expected(
+                                firemage_errors::Kind::Upstream,
+                                "OCI PAX ownership exceeds u32",
+                            )?;
+                        if !(id != u32::MAX) {
+                            return Err(firemage_errors::upstream!(
+                                "OCI PAX ownership uses reserved ID"
+                            ));
+                        };
                         if extension.key_bytes() == b"uid" {
                             metadata.uid = id;
                         } else {
                             metadata.gid = id;
                         }
                     }
-                    b"size" => ensure!(
-                        attributes::decimal(extension.value_bytes())? == size,
-                        "OCI PAX size disagrees with tar entry"
-                    ),
+                    b"size" if !(attributes::decimal(extension.value_bytes())? == size) => {
+                        return Err(firemage_errors::upstream!(
+                            "OCI PAX size disagrees with tar entry"
+                        ));
+                    }
                     _ => {}
                 }
                 if extension.key_bytes() == b"mtime" {
                     metadata.mtime = Some(attributes::timestamp(extension.value_bytes())?);
                 }
                 if let Some(name) = attributes::xattr_name(extension.key_bytes())? {
-                    ensure!(!is_symlink, "OCI symlink xattrs are not supported");
-                    ensure!(metadata.xattrs.len() < 64, "OCI entry exceeds 64 xattrs");
+                    if !(!is_symlink) {
+                        return Err(firemage_errors::upstream!(
+                            "OCI symlink xattrs are not supported"
+                        ));
+                    };
+                    if !(metadata.xattrs.len() < 64) {
+                        return Err(firemage_errors::upstream!("OCI entry exceeds 64 xattrs"));
+                    };
                     metadata
                         .xattrs
                         .push((name.to_owned(), extension.value_bytes().to_owned()));
@@ -157,7 +174,7 @@ impl Metadata {
         }
         for (name, value) in &self.xattrs {
             fs::fsetxattr(fd, name.as_str(), value, XattrFlags::empty())
-                .with_context(|| format!("preserve OCI xattr {name}"))?;
+                .context(format!("preserve OCI xattr {name}"))?;
         }
         Ok(())
     }
@@ -176,7 +193,11 @@ fn visit(
     depth: usize,
     seen: &mut BTreeSet<(u64, u64)>,
 ) -> Result<()> {
-    ensure!(depth <= 256, "OCI metadata tree exceeds depth limit");
+    if !(depth <= 256) {
+        return Err(firemage_errors::upstream!(
+            "OCI metadata tree exceeds depth limit"
+        ));
+    };
     for item in fs::Dir::read_from(fd)? {
         let item = item?;
         let name = OsStr::from_bytes(item.file_name().to_bytes());
@@ -206,10 +227,11 @@ fn visit(
                 fs::utimensat(fd, name, times, AtFlags::SYMLINK_NOFOLLOW)?;
             }
         } else {
-            ensure!(
-                kind == FileType::RegularFile || kind == FileType::Directory,
-                "unexpected special file in OCI staging tree"
-            );
+            if !(kind == FileType::RegularFile || kind == FileType::Directory) {
+                return Err(anyhow::anyhow!(
+                    "unexpected special file in OCI staging tree"
+                ));
+            };
             let child_fd = fs::openat(
                 fd,
                 name,

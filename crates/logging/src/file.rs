@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{
     Format,
     render::{EventWriter, Sink, render, render_json},
@@ -186,5 +187,4 @@ impl<'a> MakeWriter<'a> for FileWriter {
 }
 
 #[cfg(test)]
-#[path = "tests/file_tests.rs"]
 mod tests;

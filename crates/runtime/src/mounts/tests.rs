@@ -1,10 +1,8 @@
 use crate::Runtime;
 use firemage_wire::VmSpec;
 
-#[path = "tests/run_admission_tests.rs"]
-mod run_admission_tests;
+mod run_admission;
 
-#[path = "tests/source_revision.rs"]
 mod source_revision;
 
 #[tokio::test]
@@ -220,7 +218,6 @@ fn run_managed_workload(
     kind: firemage_wire::VmKind,
     userdata: &str,
 ) -> (tempfile::TempDir, std::process::Output) {
-    use std::os::unix::fs::PermissionsExt;
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     let input = root.join("input");
@@ -232,12 +229,8 @@ fn run_managed_workload(
         (bin.join("reboot"), "reboot"),
         (input.join("firemage/firemage-guest"), "flush"),
     ] {
-        std::fs::write(
-            &path,
-            format!("#!/bin/sh\nprintf '{event}\\n' >> \"$EVENTS\"\n"),
-        )
-        .unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let stub = format!("#!/bin/sh\nprintf '{event}\\n' >> \"$EVENTS\"\n");
+        firemage_test_support::write_executable(&path, &stub, 0o700);
     }
     std::fs::write(input.join("user-data"), userdata).unwrap();
     std::fs::write(
@@ -354,4 +347,35 @@ fn guest_ordered_ignore_rules_must_match_before_reusing_a_binding() {
     }
     assert!(ensure_ordered_ignores_current(&filter(&[]), &filter(&[r"\!literal"])).is_err());
     assert!(ensure_ordered_ignores_current(&filter(&[]), &filter(&["target"])).is_ok());
+}
+
+#[tokio::test]
+async fn mount_phases_reach_the_vm_log_under_mount() {
+    const VM: &str = "0a1b2c3d-0000-4000-8000-00000000000a";
+    let (_guard, recorded) = firemage_vm_log_layer::testing::record();
+    super::logged::logged(VM, "pause", async { anyhow::Ok(()) })
+        .await
+        .unwrap();
+    let failed = super::logged::logged(VM, "live apply", async {
+        anyhow::Result::<()>::Err(anyhow::anyhow!("guest did not answer"))
+    })
+    .await;
+    assert!(failed.is_err());
+    let records = recorded.records();
+    let summary: Vec<_> = records
+        .iter()
+        .map(|(_, record)| (record.source, record.level, record.message.as_str()))
+        .collect();
+    use firemage_vm_log_layer::VmLogSource::Mount;
+    use firemage_wire_vm_log::VmLogLevel::{Debug, Error, Info};
+    assert_eq!(
+        summary,
+        [
+            (Mount, Debug, "mount phase started"),
+            (Mount, Info, "mount phase finished"),
+            (Mount, Debug, "mount phase started"),
+            (Mount, Error, "mount phase failed"),
+        ]
+    );
+    assert_eq!(records[3].1.fields["phase"], "live apply");
 }

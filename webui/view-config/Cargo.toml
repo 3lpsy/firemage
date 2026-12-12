@@ -1,0 +1,22 @@
+[package]
+name = "firemage-webui-view-config"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dioxus = { workspace = true }
+serde_json = { workspace = true }
+firemage-webui-provider-api = { workspace = true }
+firemage-webui-provider-auth = { workspace = true }
+firemage-webui-component-controls = { workspace = true }
+firemage-webui-component-code = { workspace = true }
+toml = { workspace = true }
+toml_edit = { workspace = true }
+firemage-wire = { workspace = true }
+firemage-svcmap = { workspace = true }
+
+firemage-webui-component-layout = { workspace = true }
+
+[lints]
+workspace = true

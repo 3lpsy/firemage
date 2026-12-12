@@ -8,7 +8,7 @@ pub(crate) async fn oci(
     registry: &crate::RegistryOptions,
     command_override: Option<&[String]>,
 ) -> anyhow::Result<()> {
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         (16..=firemage_wire::MAX_OCI_DISK_MIB).contains(&size_mib),
         "OCI disk size must be 16-65536 MiB"
     );
@@ -40,7 +40,7 @@ pub(crate) async fn oci(
 }
 
 fn prepare_image(image: &firemage_oci::Image) -> anyhow::Result<()> {
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         image.has_file("/bin/sh")?,
         "OCI simple path requires /bin/sh, mount and reboot; supply a bootable rootfs for minimal images"
     );

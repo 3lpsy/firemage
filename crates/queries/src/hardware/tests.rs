@@ -1,7 +1,7 @@
 use super::*;
 use firemage_wire::*;
 
-mod method_migration_tests;
+mod method_migration;
 
 async fn fixture() -> (crate::DatabaseConnection, String, String, String) {
     let db = crate::connect("sqlite::memory:").await.unwrap();

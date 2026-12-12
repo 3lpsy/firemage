@@ -20,16 +20,21 @@ pub(crate) fn files(
             addresses: identity
                 .pairs()
                 .iter()
-                .map(|pair| SetupAddress {
-                    guest: pair.guest(),
-                    gateway: pair.gateway(),
-                    prefix: if pair.is_ipv6() {
-                        128
-                    } else {
-                        network.subnet.expect("validated IPv4 pair").prefix_len()
-                    },
+                .map(|pair| {
+                    Ok(SetupAddress {
+                        guest: pair.guest(),
+                        gateway: pair.gateway(),
+                        prefix: if pair.is_ipv6() {
+                            128
+                        } else {
+                            network
+                                .subnet
+                                .context("IPv4 pair requires an IPv4 subnet")?
+                                .prefix_len()
+                        },
+                    })
                 })
-                .collect(),
+                .collect::<anyhow::Result<Vec<_>>>()?,
         };
         setup.ensure_valid()?;
         (
@@ -70,5 +75,4 @@ fn file(path: &str, content: String) -> BootFile {
 }
 
 #[cfg(test)]
-#[path = "tests/seed_network_tests.rs"]
 mod tests;

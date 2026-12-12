@@ -12,7 +12,6 @@ use tokio_rustls::{
 };
 
 #[cfg(test)]
-#[path = "tests/ca_tests.rs"]
 mod tests;
 
 pub(crate) struct Authority {
@@ -65,7 +64,7 @@ impl Authority {
             certificates.len() == 1,
             "egress CA must contain exactly one certificate"
         );
-        let (_, parsed) = x509_parser::parse_x509_certificate(certificates[0].as_ref())
+        let (_, parsed) = x509_parser16::parse_x509_certificate(certificates[0].as_ref())
             .map_err(|_| anyhow::anyhow!("invalid egress CA certificate"))?;
         ensure!(
             parsed.public_key().raw == key.public_key_der(),

@@ -16,6 +16,7 @@ pub(crate) async fn proxies(
     owner: &str,
     document: &ManifestDocument,
     applied: &mut ManifestApplied,
+    mode: crate::Mode<'_>,
 ) -> Result<BTreeMap<String, String>, Failure> {
     let existing = firemage_queries::upstream_proxies(&runtime.db, Some(owner)).await?;
     let mut ids: BTreeMap<String, String> = existing
@@ -29,6 +30,15 @@ pub(crate) async fn proxies(
                 if is_same(&current.spec, &input.proxy) && current.ca_secret == input.ca_secret =>
             {
                 (current.id.clone(), AppliedAction::Unchanged)
+            }
+            Some(current) if mode.is_plan() => (current.id.clone(), AppliedAction::Updated),
+            None if mode.is_plan() => {
+                applied.upstream_proxies.push(AppliedResource::new(
+                    key,
+                    None,
+                    AppliedAction::Created,
+                ));
+                continue;
             }
             Some(current) => {
                 let update = UpstreamProxyUpdate {
@@ -64,6 +74,7 @@ pub(crate) async fn policies(
     document: &ManifestDocument,
     proxies: &BTreeMap<String, String>,
     applied: &mut ManifestApplied,
+    mode: crate::Mode<'_>,
 ) -> Result<(), Failure> {
     let existing = firemage_queries::egress_policies(&runtime.db, Some(owner)).await?;
     for policy in &document.egress {
@@ -87,6 +98,13 @@ pub(crate) async fn policies(
         let (id, action) = match existing.iter().find(|p| p.alias == policy.alias) {
             Some(current) if is_same(&current.spec, &input.policy) => {
                 (current.id.clone(), AppliedAction::Unchanged)
+            }
+            Some(current) if mode.is_plan() => (current.id.clone(), AppliedAction::Updated),
+            None if mode.is_plan() => {
+                applied
+                    .egress
+                    .push(AppliedResource::new(key, None, AppliedAction::Created));
+                continue;
             }
             Some(current) => {
                 let update = EgressPolicyUpdate {
@@ -126,7 +144,14 @@ pub async fn apply_credential_policies(
         .map(|row| (row.input.alias, row.id))
         .collect();
     let mut applied = ManifestApplied::default();
-    policies(runtime, owner, document, &proxies, &mut applied)
-        .await
-        .map_err(|failure| failure.source)
+    policies(
+        runtime,
+        owner,
+        document,
+        &proxies,
+        &mut applied,
+        crate::Mode::Apply,
+    )
+    .await
+    .map_err(|failure| failure.source)
 }

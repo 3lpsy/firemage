@@ -1,8 +1,11 @@
 use crate::Runtime;
+use crate::state_lock::StateLock;
 use firemage_mount_types::MountStartup;
+use firemage_trace_context::{Operation, Unit};
 use firemage_wire::VmSpec;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum StartMode {
@@ -12,16 +15,24 @@ pub(crate) enum StartMode {
     Recovery,
 }
 
+impl StartMode {
+    fn phase(self) -> &'static str {
+        match self {
+            Self::Initial => "start",
+            Self::Restore => "restore",
+            Self::Reconnect => "reconnect",
+            Self::Recovery => "recovery",
+        }
+    }
+}
+
 struct Starting {
     tokens: super::supervisor::StartTokens,
     id: String,
 }
 impl Drop for Starting {
     fn drop(&mut self) {
-        self.tokens
-            .lock()
-            .expect("mount start tokens")
-            .remove(&self.id);
+        self.tokens.lock_for_cleanup().remove(&self.id);
     }
 }
 
@@ -35,11 +46,30 @@ impl Runtime {
         if mode == StartMode::Reconnect {
             return self.queue_vm_mount_recovery(row, spec).await;
         }
+        let start = Box::pin(self.mounts_start_once(row, spec, mode));
+        if spec.mounts.is_empty() {
+            return start
+                .instrument(firemage_vm_log_layer::vm_span!(row.id, Mount))
+                .await;
+        }
+        let unit = Unit::new(Operation::MountSync)
+            .with_vm(&row.id)
+            .with_items(spec.mounts.len());
+        unit.run_result(super::logged::logged(&row.id, mode.phase(), start))
+            .await
+    }
+
+    async fn mounts_start_once(
+        &self,
+        row: &firemage_orm::vms::Model,
+        spec: &VmSpec,
+        mode: StartMode,
+    ) -> anyhow::Result<()> {
         let token = CancellationToken::new();
         {
-            let mut tokens = self.mount_start_tokens.lock().expect("mount start tokens");
+            let mut tokens = self.mount_start_tokens.lock_checked("mount start tokens")?;
             self.ensure_live_update_active(&row.id)?;
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 !tokens.contains_key(&row.id),
                 "mount start already in progress"
             );

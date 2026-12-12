@@ -17,7 +17,7 @@ pub(crate) fn special(
     observed: &LayoutObservation,
     frame: &[u8],
 ) -> Result<Option<i32>> {
-    if crate::framing::number(frame, 16) != 0 {
+    if crate::framing::number(frame, 16)? != 0 {
         return Ok(None);
     }
     let setup = &frame[40..48];

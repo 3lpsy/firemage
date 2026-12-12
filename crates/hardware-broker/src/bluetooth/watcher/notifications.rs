@@ -44,8 +44,13 @@ impl BluetoothWatcher {
         };
         // Start/StopNotify publish their lease under this lock; queued samples use that same boundary.
         let _operation = backend.operations.lock().await;
-        let Ok(target) = BluetoothTarget::resolve(&self.inventory.read().unwrap(), path.as_str())
-        else {
+        let Ok(target) = BluetoothTarget::resolve(
+            &*self
+                .inventory
+                .read()
+                .map_err(|_| anyhow::anyhow!("Bluetooth inventory unavailable"))?,
+            path.as_str(),
+        ) else {
             return Ok(only_value);
         };
         if target.kind != Kind::Characteristic {

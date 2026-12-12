@@ -1,24 +1,32 @@
 [package]
 name = "firemage-catalog-files"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-firemage-asset-http = { path = "../asset-http" }
-firemage-outbound = { path = "../outbound" }
-firemage-request-signing = { path = "../request-signing" }
-anyhow.workspace = true
-libc.workspace = true
-tempfile.workspace = true
-reqwest.workspace = true
-sha2.workspace = true
-hex.workspace = true
-tokio.workspace = true
+firemage-trace-context = { workspace = true }
+firemage-errors = { workspace = true }
+firemage-asset-http = { workspace = true }
+bytes = { workspace = true }
+futures-util = { workspace = true }
+firemage-outbound = { workspace = true }
+firemage-request-signing = { workspace = true, features = ["runtime"] }
+anyhow = { workspace = true }
+libc = { workspace = true }
+tempfile = { workspace = true }
+reqwest = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+tokio = { workspace = true }
 
 [dev-dependencies]
-async-trait = "0.1"
-firemage-wire = { path = "../wire" }
-hmac = "0.12"
-rcgen = "0.13"
-tokio-rustls.workspace = true
+async-trait = { workspace = true }
+firemage-wire = { workspace = true }
+hmac = { workspace = true }
+rcgen = { workspace = true }
+tokio-rustls = { workspace = true }
+
+[lints]
+workspace = true

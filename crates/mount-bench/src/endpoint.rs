@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{config::Config, progress::Channel};
 use firemage_mount_fs::FilesystemEndpoint;
 use firemage_mount_protocol::RemoteEndpoint;

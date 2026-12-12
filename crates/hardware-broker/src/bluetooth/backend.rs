@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use super::{BluetoothInventory, BluetoothTarget, leases::Leases};
 use crate::HardwareFence;
 use anyhow::{Result, ensure};
@@ -66,7 +67,16 @@ impl HostBluetoothBackend {
         unsafe {
             libc::shutdown(self.shutdown.0.as_raw_fd(), libc::SHUT_RDWR);
         }
-        *self.leases.lock().unwrap() = Leases::default();
+        if let Ok(mut leases) = self.leases.lock() {
+            *leases = Leases::default();
+        }
+    }
+    pub(super) fn leases(&self) -> Result<std::sync::MutexGuard<'_, Leases>> {
+        self.leases.lock().map_err(|error| {
+            drop(error);
+            self.revoke();
+            anyhow::anyhow!("Bluetooth leases unavailable")
+        })
     }
     pub async fn ensure_epoch(&self) -> Result<()> {
         ensure!(!self.cancel.is_cancelled(), "Bluetooth backend unavailable");
@@ -89,7 +99,13 @@ impl HostBluetoothBackend {
     }
     pub(super) fn ensure_current(&self, target: &BluetoothTarget) -> Result<()> {
         ensure!(
-            !self.cancel.is_cancelled() && target.is_current(&self.inventory.read().unwrap()),
+            !self.cancel.is_cancelled()
+                && target.is_current(
+                    &*self
+                        .inventory
+                        .read()
+                        .map_err(|_| anyhow::anyhow!("Bluetooth inventory unavailable"))?
+                ),
             "Bluetooth object expired"
         );
         Ok(())
@@ -149,10 +165,18 @@ impl HostBluetoothBackend {
         Ok(bool::try_from(reply.body().deserialize::<OwnedValue>()?)?)
     }
     pub(crate) fn retire(&self) {
-        self.leases
-            .lock()
-            .unwrap()
-            .retire(&self.inventory.read().unwrap());
+        let retired = {
+            match (self.leases.lock(), self.inventory.read()) {
+                (Ok(mut leases), Ok(inventory)) => {
+                    leases.retire(&inventory);
+                    true
+                }
+                _ => false,
+            }
+        };
+        if !retired {
+            self.revoke();
+        }
     }
 }
 impl BluetoothBackend for HostBluetoothBackend {
@@ -172,7 +196,7 @@ impl BluetoothBackend for HostBluetoothBackend {
         Box::pin(async move {
             let _operation = self.operations.lock().await;
             self.retire();
-            for lease in self.leases.lock().unwrap().scans.values_mut() {
+            for lease in self.leases()?.scans.values_mut() {
                 if let Some(deadline) = lease.owners.get_mut(&authority) {
                     *deadline = tokio::time::Instant::now() + Duration::from_secs(30);
                 }
@@ -181,8 +205,12 @@ impl BluetoothBackend for HostBluetoothBackend {
         })
     }
     fn visibility(&self, authority: Uuid, target: &BluetoothTarget) -> BluetoothVisibility {
-        let leases = self.leases.lock().unwrap();
-        let inventory = self.inventory.read().unwrap();
+        let (Ok(leases), Ok(inventory)) = (self.leases.lock(), self.inventory.read()) else {
+            return BluetoothVisibility {
+                busy: true,
+                ..Default::default()
+            };
+        };
         if self.cancel.is_cancelled() || !target.is_current(&inventory) {
             return BluetoothVisibility::default();
         }

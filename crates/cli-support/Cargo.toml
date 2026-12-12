@@ -1,0 +1,41 @@
+[package]
+name = "firemage-cli-support"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+base64 = { workspace = true }
+clap = { workspace = true }
+firemage-client = { workspace = true }
+firemage-config = { workspace = true }
+firemage-doctor = { workspace = true }
+firemage-engine = { workspace = true }
+firemage-logging = { workspace = true }
+firemage-manifest = { workspace = true }
+firemage-mount-types = { workspace = true }
+firemage-outbound = { workspace = true }
+firemage-queries = { workspace = true }
+firemage-redact = { workspace = true }
+firemage-request-signing = { workspace = true, features = ["runtime"] }
+firemage-runtime = { workspace = true }
+firemage-wire = { workspace = true }
+hex = { workspace = true }
+ipnet = { workspace = true }
+libc = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }
+toml = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+firemage-test-support = { workspace = true }
+
+[lints]
+workspace = true

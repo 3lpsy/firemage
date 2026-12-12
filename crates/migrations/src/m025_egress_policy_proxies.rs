@@ -13,7 +13,7 @@ impl MigrationTrait for Migration {
         let tx = manager.get_connection().begin().await?;
         let backend = tx.get_database_backend();
         let rows = tx
-            .query_all(Statement::from_string(
+            .query_all_raw(Statement::from_string(
                 backend,
                 "SELECT id, owner_id, spec, upstream_proxy_id FROM egress_policies",
             ))
@@ -24,7 +24,7 @@ impl MigrationTrait for Migration {
             let proxy: Option<String> = row.try_get("", "upstream_proxy_id")?;
             if let Some(proxy) = &proxy {
                 let valid = tx
-                    .query_one(Statement::from_sql_and_values(
+                    .query_one_raw(Statement::from_sql_and_values(
                         backend,
                         "SELECT id FROM upstream_proxies WHERE id = ? AND owner_id = ?",
                         [proxy.clone().into(), owner.into()],
@@ -37,7 +37,7 @@ impl MigrationTrait for Migration {
             let mut policy: Value =
                 serde_json::from_str(&row.try_get::<String>("", "spec")?).map_err(invalid)?;
             convert(&mut policy, proxy.as_deref())?;
-            tx.execute(Statement::from_sql_and_values(
+            tx.execute_raw(Statement::from_sql_and_values(
                 backend,
                 "UPDATE egress_policies SET spec = ? WHERE id = ?",
                 [policy.to_string().into(), id.into()],
@@ -45,14 +45,14 @@ impl MigrationTrait for Migration {
             .await?;
         }
         let vms = tx
-            .query_all(Statement::from_string(backend, "SELECT id, spec FROM vms"))
+            .query_all_raw(Statement::from_string(backend, "SELECT id, spec FROM vms"))
             .await?;
         for row in vms {
             let mut spec: Value =
                 serde_json::from_str(&row.try_get::<String>("", "spec")?).map_err(invalid)?;
             if let Some(policy) = spec.get_mut("egress").filter(|v| !Value::is_null(v)) {
                 convert(policy, None)?;
-                tx.execute(Statement::from_sql_and_values(
+                tx.execute_raw(Statement::from_sql_and_values(
                     backend,
                     "UPDATE vms SET spec = ? WHERE id = ?",
                     [
@@ -80,10 +80,10 @@ impl MigrationTrait for Migration {
             "CREATE TABLE egress_policy_proxies (policy_id TEXT NOT NULL, owner_id TEXT NOT NULL, proxy_id TEXT NOT NULL, PRIMARY KEY(policy_id, proxy_id), FOREIGN KEY(policy_id, owner_id) REFERENCES egress_policies(id, owner_id) ON DELETE CASCADE, FOREIGN KEY(proxy_id, owner_id) REFERENCES upstream_proxies(id, owner_id) ON DELETE RESTRICT)",
             "CREATE INDEX egress_policy_proxies_proxy ON egress_policy_proxies(proxy_id, owner_id)",
         ] {
-            tx.execute(Statement::from_string(backend, sql)).await?;
+            tx.execute_raw(Statement::from_string(backend, sql)).await?;
         }
         let rows = tx
-            .query_all(Statement::from_string(
+            .query_all_raw(Statement::from_string(
                 backend,
                 "SELECT id, owner_id, spec FROM egress_policies",
             ))
@@ -100,13 +100,13 @@ impl MigrationTrait for Migration {
                 .filter_map(|rule| rule["upstream"]["proxy"].as_str())
                 .collect();
             for proxy in refs {
-                tx.execute(Statement::from_sql_and_values(backend,
+                tx.execute_raw(Statement::from_sql_and_values(backend,
                     "INSERT INTO egress_policy_proxies(policy_id, owner_id, proxy_id) VALUES (?, ?, ?)",
                     [row.try_get::<String>("", "id")?.into(), row.try_get::<String>("", "owner_id")?.into(), proxy.into()])).await?;
             }
         }
         if !tx
-            .query_all(Statement::from_string(backend, "PRAGMA foreign_key_check"))
+            .query_all_raw(Statement::from_string(backend, "PRAGMA foreign_key_check"))
             .await?
             .is_empty()
         {

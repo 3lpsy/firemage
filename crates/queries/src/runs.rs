@@ -4,7 +4,6 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
 };
 
-#[path = "runs/sequence.rs"]
 mod sequence;
 
 /// Every lookup filters by owner and VM, so a run of another VM never resolves by id alone.
@@ -171,5 +170,4 @@ pub fn run_view(row: vm_runs::Model) -> firemage_wire::Run {
 }
 
 #[cfg(test)]
-#[path = "tests/runs_tests.rs"]
 mod tests;

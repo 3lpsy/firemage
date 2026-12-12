@@ -27,7 +27,7 @@ pub(crate) fn ensure_configuration(actual: &Value, spec: &VmSpec) -> anyhow::Res
 }
 
 pub(crate) fn ensure_raw_request(spec: &VmSpec, input: &RawRequest) -> anyhow::Result<()> {
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         !spec.memory_management.reclaim
             || input.method == "GET"
             || !(input.path == "/balloon" || input.path.starts_with("/balloon/")),
@@ -37,5 +37,4 @@ pub(crate) fn ensure_raw_request(spec: &VmSpec, input: &RawRequest) -> anyhow::R
 }
 
 #[cfg(test)]
-#[path = "tests/memory_reclaim_tests.rs"]
 mod tests;

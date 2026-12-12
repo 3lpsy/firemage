@@ -56,7 +56,10 @@ impl FilesystemEndpoint {
             output.write_all(&buffer[..n])?;
         }
         let actual: [u8; 32] = hasher.finalize().into();
-        if total != size || actual != digest || !sys::same(&before, &sys::stat(file.as_raw_fd())?) {
+        if total != size
+            || actual != digest
+            || !sys::is_same(&before, &sys::stat(file.as_raw_fd())?)
+        {
             return Err(changed("file changed while reading"));
         }
         self.ensure_expected(path, Some(expected))

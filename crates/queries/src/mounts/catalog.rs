@@ -40,7 +40,9 @@ pub async fn insert_mount(
     source_identity: &str,
 ) -> anyhow::Result<mounts::Model> {
     firemage_wire::ensure_asset_id(owner)?;
-    definition.ensure_valid().map_err(anyhow::Error::msg)?;
+    definition
+        .ensure_valid()
+        .map_err(|error| firemage_errors::invalid!("{error}"))?;
     let tx = db.begin().await?;
     ensure_dependencies(&tx, owner, definition).await?;
     let row = mounts::ActiveModel {
@@ -69,9 +71,9 @@ pub async fn update_mount(
     input
         .definition
         .ensure_valid()
-        .map_err(anyhow::Error::msg)?;
+        .map_err(|error| firemage_errors::invalid!("{error}"))?;
     let revision = i64::try_from(input.revision)?;
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         revision > 0 && revision < i64::MAX,
         "invalid mount revision"
     );

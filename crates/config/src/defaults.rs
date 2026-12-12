@@ -29,6 +29,12 @@ impl Server {
     pub fn network_max_rows(&self) -> u64 {
         self.network_max_rows.unwrap_or(256_000)
     }
+    pub fn log_slow_query_ms(&self) -> u64 {
+        self.log_slow_query_ms.unwrap_or(200)
+    }
+    pub fn log_slow_outbound_ms(&self) -> u64 {
+        self.log_slow_outbound_ms.unwrap_or(30_000)
+    }
     pub fn network_pcap_max_bytes(&self) -> u64 {
         self.network_pcap_max_bytes.unwrap_or(256 * 1024 * 1024)
     }
@@ -37,6 +43,9 @@ impl Server {
     }
     pub fn serial_max_bytes(&self) -> u64 {
         self.serial_max_bytes.unwrap_or(32 * 1024 * 1024)
+    }
+    pub fn serial_max_segments(&self) -> u64 {
+        self.serial_max_segments.unwrap_or(8)
     }
     pub fn oci_cache_max_bytes(&self) -> u64 {
         self.oci_cache_max_bytes.unwrap_or(32 * 1024 * 1024 * 1024)
@@ -58,6 +67,9 @@ impl Server {
             .clone()
             .unwrap_or_else(|| "/var/lib/firemage/kernels".into())
     }
+    pub fn database_journal(&self) -> firemage_wire::DatabaseJournal {
+        self.database_journal.unwrap_or_default()
+    }
     pub fn data_dir(&self) -> PathBuf {
         self.data_dir.clone().unwrap_or_else(|| "data".into())
     }
@@ -71,7 +83,7 @@ impl Server {
     }
     pub fn session_ttl(&self) -> anyhow::Result<i64> {
         let ttl = self.session_ttl.unwrap_or(86400);
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             (60..=2_592_000).contains(&ttl),
             "session TTL must be 60-2592000 seconds"
         );

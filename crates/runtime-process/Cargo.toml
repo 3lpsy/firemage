@@ -1,0 +1,15 @@
+[package]
+name = "firemage-runtime-process"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+firemage-runtime-host = { workspace = true }
+libc = { workspace = true }
+tokio = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,56 @@
+[package]
+name = "firemage-runtime-credentials"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[features]
+ssh-fixture = []
+
+[dependencies]
+firemage-trace-context = { workspace = true }
+firemage-logging = { workspace = true }
+firemage-vm-log-layer = { workspace = true }
+firemage-errors = { workspace = true }
+firemage-config = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+base64 = { workspace = true }
+firemage-egress-policy = { workspace = true }
+firemage-egress-proxy = { workspace = true }
+firemage-guest-control-protocol = { workspace = true }
+firemage-identity-import = { workspace = true }
+firemage-identity-ssh = { workspace = true }
+firemage-identity-tls = { workspace = true }
+firemage-identity-trust = { workspace = true }
+firemage-identity-worker = { workspace = true }
+firemage-network = { workspace = true }
+firemage-network-types = { workspace = true }
+firemage-orm = { workspace = true }
+firemage-outbound = { workspace = true }
+firemage-queries = { workspace = true }
+firemage-runtime-file-assets = { workspace = true }
+firemage-runtime-hardware = { workspace = true }
+firemage-runtime-host = { workspace = true }
+firemage-runtime-process = { workspace = true }
+firemage-secrets = { workspace = true }
+firemage-wire = { workspace = true }
+libc = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+ssh-key = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true, features = ["rt"] }
+tracing = { workspace = true }
+uuid = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+firemage-vm-log-layer = { workspace = true, features = ["testing"] }
+firemage-runtime-test-support = { workspace = true }
+sea-orm = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

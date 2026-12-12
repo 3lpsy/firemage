@@ -160,5 +160,4 @@ impl Mutation {
 }
 
 #[cfg(test)]
-#[path = "tests/command_tests.rs"]
 mod tests;

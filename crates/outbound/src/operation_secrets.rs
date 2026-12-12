@@ -82,12 +82,16 @@ impl SecretResolver for OperationSecrets {
         self.ensure_authorized().await?;
         Ok(credentials)
     }
-    async fn resolve(&self, name: &str) -> anyhow::Result<String> {
-        Ok(self
-            .resolve_batch(&[name.to_owned()])
-            .await?
-            .value(name)?
-            .to_owned())
+    async fn resolve(
+        &self,
+        name: &str,
+    ) -> anyhow::Result<firemage_request_signing::Secret<String>> {
+        Ok(firemage_request_signing::Secret::new(
+            self.resolve_batch(&[name.to_owned()])
+                .await?
+                .value(name)?
+                .to_owned(),
+        ))
     }
     async fn resolve_batch(&self, names: &[String]) -> anyhow::Result<ResolvedSecrets> {
         self.ensure_authorized().await?;

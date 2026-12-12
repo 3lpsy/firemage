@@ -190,16 +190,19 @@ async fn the_save_refuses_a_vm_edited_or_started_during_the_pull() {
 }
 
 #[tokio::test]
-async fn rebuild_refuses_jobs_running_vms_and_rejected_images() {
+async fn rebuild_refuses_job_auto_start_running_vms_and_rejected_images() {
     let (_dir, runtime, owner) = fixture().await;
     let mut job = spec(oci("1"), "job");
     job.volumes.clear();
     let row = insert(&runtime, &owner, &job).await;
     let error = runtime
-        .rebuild_vm(&owner, &row.id, None, None)
+        .rebuild_vm_with_start(&owner, &row.id, None, None, true)
         .await
         .unwrap_err();
-    assert!(error.to_string().contains("Persistent"), "{error}");
+    assert!(
+        error.to_string().contains("does not start a run"),
+        "{error}"
+    );
 
     let mut persistent = spec(oci("1"), "persistent");
     persistent.name = "other".into();
@@ -226,4 +229,98 @@ async fn rebuild_refuses_jobs_running_vms_and_rejected_images() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("stop the VM"), "{error}");
+}
+
+#[tokio::test]
+async fn job_base_refresh_sets_the_stamp_and_keeps_finished_runs() {
+    let (_dir, runtime, owner) = fixture().await;
+    let mut stored = spec(oci("1"), "job");
+    stored.volumes.clear();
+    let row = insert(&runtime, &owner, &stored).await;
+    let directory = runtime.directory(&row.id);
+    std::fs::create_dir_all(directory.join("runs/finished")).unwrap();
+    std::fs::write(directory.join("runs/finished/rootfs.ext4"), b"run data").unwrap();
+    std::fs::write(directory.join("runs/finished/serial.log"), b"run log").unwrap();
+    std::fs::write(directory.join("drive-obsolete.img"), b"old base drive").unwrap();
+    let mut candidate = stored.clone();
+    candidate.rootfs = Some(serde_json::from_value(oci("2")).unwrap());
+    stage_next(&runtime, &row.id, &candidate, b"refreshed base");
+    let base = firemage_wire::vm_spec_revision(&stored).unwrap();
+    runtime
+        .commit_rebuild(&owner, &row.id, candidate.clone(), &base)
+        .await
+        .unwrap();
+    runtime
+        .ensure_fresh_base(&row.id, &candidate)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read(directory.join("rootfs.ext4")).unwrap(),
+        b"refreshed base"
+    );
+    assert_eq!(
+        std::fs::read(directory.join("runs/finished/rootfs.ext4")).unwrap(),
+        b"run data"
+    );
+    assert_eq!(
+        std::fs::read(directory.join("runs/finished/serial.log")).unwrap(),
+        b"run log"
+    );
+    assert!(!directory.join("drive-obsolete.img").exists());
+    assert_eq!(
+        std::fs::read_to_string(directory.join("base-stamp")).unwrap(),
+        crate::runs::base_stamp(&candidate).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn failed_job_pull_keeps_the_previous_base_and_stamp() {
+    let (_dir, runtime, owner) = fixture().await;
+    let mut stored = spec(oci("1"), "job");
+    stored.volumes.clear();
+    let row = insert(&runtime, &owner, &stored).await;
+    let directory = runtime.directory(&row.id);
+    runtime.ensure_base_stamp(&row.id, &stored).unwrap();
+    let before = std::fs::read(directory.join("base-stamp")).unwrap();
+    let rootfs = serde_json::from_value(serde_json::json!({"kind":"oci", "image":"127.0.0.1:9/unavailable:latest", "connection":{"route":{"mode":"direct"}}})).unwrap();
+    assert!(
+        runtime
+            .rebuild_vm(&owner, &row.id, Some(rootfs), None)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        std::fs::read(directory.join("rootfs.ext4")).unwrap(),
+        b"old"
+    );
+    assert_eq!(std::fs::read(directory.join("base-stamp")).unwrap(), before);
+    assert_eq!(
+        firemage_queries::vm(&runtime.db, &owner, &row.id)
+            .await
+            .unwrap()
+            .spec,
+        row.spec
+    );
+    assert!(!directory.join(NEXT_DISK).exists());
+}
+
+#[tokio::test]
+async fn disk_replacement_and_volume_deletion_reach_the_vm_log() {
+    let (_dir, runtime, owner) = fixture().await;
+    let definition = spec(oci("1"), "persistent");
+    let row = insert(&runtime, &owner, &definition).await;
+    let (_guard, recorded) = firemage_vm_log_layer::testing::record();
+    stage_next(&runtime, &row.id, &definition, b"replacement root");
+    runtime.settle_rebuild(&row, &definition).await.unwrap();
+    runtime
+        .delete_volume(&owner, &row.id, "cache")
+        .await
+        .unwrap();
+    let disk: Vec<_> = recorded
+        .for_vm(&row.id)
+        .into_iter()
+        .filter(|(source, _)| *source == firemage_vm_log_layer::VmLogSource::Disk)
+        .map(|(_, message)| message)
+        .collect();
+    assert_eq!(disk, ["rebuilt root disk swapped in", "volume deleted"]);
 }

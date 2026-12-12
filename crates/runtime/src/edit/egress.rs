@@ -36,11 +36,11 @@ impl Runtime {
                 network: network.clone(),
                 attachment: attachment.clone(),
                 ports: ports.clone(),
-                monitor: self.monitor_rules_for_replace(&row.id).await,
+                monitor: self.netmon().monitor_rules_for_replace(&row.id).await,
             }])
             .await?;
-            if let Some(capture) = self.capture(&row.id) {
-                capture.set_listeners(crate::network::listeners(&network, &ports));
+            if let Some(capture) = self.netmon().capture(&row.id) {
+                capture.set_listeners(firemage_runtime_netmon::listeners(&network, &ports));
             }
             firemage_network::resume(&self.network_routing()?, &row.id, &network, attachment)
                 .await?;
@@ -52,9 +52,15 @@ impl Runtime {
             anyhow::Ok(())
         }
         .await;
-        if apply.is_err() {
-            let _ = firemage_network::suspend(&self.network_routing()?, &row.id).await;
-            self.unregister_egress(&row.id).await;
+        match &apply {
+            Ok(()) => {
+                tracing::info!(vm = %row.id, log_source = "config", policies = spec.egress_policies.len(), recovered = was_pending, "live egress policy applied")
+            }
+            Err(error) => {
+                tracing::warn!(vm = %row.id, log_source = "config", error = %format_args!("{error:#}"), "live egress policy failed; network suspended");
+                let _ = firemage_network::suspend(&self.network_routing()?, &row.id).await;
+                self.unregister_egress(&row.id).await;
+            }
         }
         apply
     }

@@ -40,14 +40,19 @@ impl Default for Data {
 }
 
 impl State {
-    pub fn count(&self, device: usize, method: &str) {
-        *self
-            .0
+    pub fn lock(&self) -> zbus::fdo::Result<std::sync::MutexGuard<'_, Data>> {
+        self.0
             .lock()
-            .unwrap()
+            .map_err(|_| zbus::fdo::Error::Failed("fixture state is poisoned".into()))
+    }
+
+    pub fn count(&self, device: usize, method: &str) -> zbus::fdo::Result<()> {
+        *self
+            .lock()?
             .counters
             .entry(format!("{}.{}", device + 1, method))
             .or_default() += 1;
+        Ok(())
     }
 }
 
@@ -70,8 +75,9 @@ pub(super) fn characteristic_path(index: usize) -> String {
 pub(super) fn descriptor_path(index: usize) -> String {
     format!("{}/desc0001", characteristic_path(index))
 }
-pub(super) fn path(value: String) -> zbus::zvariant::OwnedObjectPath {
-    value.try_into().unwrap()
+pub(super) fn path(value: String) -> zbus::fdo::Result<zbus::zvariant::OwnedObjectPath> {
+    zbus::zvariant::OwnedObjectPath::try_from(value)
+        .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
 }
 
 pub(super) async fn changed(

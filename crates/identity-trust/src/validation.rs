@@ -10,7 +10,7 @@ pub fn validate_trust(
     configuration: &TrustConfiguration,
     bytes: &[u8],
 ) -> anyhow::Result<ValidatedTrust> {
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         bytes.len() <= 1024 * 1024,
         "server trust material exceeds 1 MiB"
     );

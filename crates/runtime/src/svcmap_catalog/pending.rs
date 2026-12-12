@@ -16,18 +16,18 @@ impl Runtime {
             .into_iter()
             .filter(|update| update.kind == "services" && update.resource == id);
         let update = pending.next();
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             pending.next().is_none(),
             "conflicting service catalog updates"
         );
         if let Some(update) = &update {
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 update.owner == owner
                     && (update.before == row.revision.to_string()
                         || update.after == row.revision.to_string()),
                 "service catalog changed outside its incomplete update"
             );
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 update.vms.is_empty()
                     && firemage_queries::service_map_references(&self.db, owner, id)
                         .await?

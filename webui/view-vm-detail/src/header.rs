@@ -4,8 +4,8 @@ use firemage_webui_provider_api::text;
 use firemage_webui_routes::{VmTab, vm_tab_path};
 use serde_json::Value;
 
-/// Title row plus, on the full page, one meta line (ID, run, summary); the side panel keeps
-/// its stacked layout. `actions` fills the title row's right side (a run page's controls).
+/// Title row plus, on the full page, one meta line (ID, run, summary, description); the side
+/// panel keeps its stacked layout. `actions` fills the title row's right side (run controls).
 #[component]
 pub fn Header(
     vm: Value,
@@ -46,7 +46,7 @@ pub fn Header(
             div { class: "actions",
                 {actions}
                 if !full_page {
-                    a { class: "icon-button", href: "#{full_page_path}", title: "Open full page", "aria-label": "Open full page", Icon { name: "external", size: 16 } }
+                    Link { class: "icon-button", to: format!("/{full_page_path}"), title: "Open full page", "aria-label": "Open full page", Icon { name: "external", size: 16 } }
                 }
                 button { class: "icon-button", "aria-label": "Close VM details", onclick: move |_| onclose.call(()), Icon { name: "close" } }
             }
@@ -64,6 +64,9 @@ pub fn Header(
                     }
                 }
                 span { strong { "{isolation_label(&vm)}" } " isolation" }
+                if let Some(description) = vm["spec"]["description"].as_str() {
+                    span { class: "vm-description", title: "{description}", "{description}" }
+                }
             }
         } else {
             Status { value: state }
@@ -88,8 +91,8 @@ fn run_line(
     scoped: Option<&Value>,
     latest: Option<&Value>,
 ) -> Element {
-    let history = format!("#{}", vm_tab_path(id, VmTab::History, None));
-    let unscoped = format!("#{}", vm_tab_path(id, active_tab, None));
+    let history = format!("/{}", vm_tab_path(id, VmTab::History, None));
+    let unscoped = format!("/{}", vm_tab_path(id, active_tab, None));
     rsx! {
         span { class: "run-line", "data-run-line": "",
             match (scoped, latest) {
@@ -97,7 +100,7 @@ fn run_line(
                     strong { "Run #{run[\"number\"]}" }
                     Status { value: text(run, "state") }
                     {exit(run)}
-                    a { href: "{unscoped}", "Latest" }
+                    Link { to: unscoped, "Latest" }
                 },
                 (None, Some(run)) => rsx! {
                     span { "Latest run " strong { "#{run[\"number\"]}" } }
@@ -106,7 +109,7 @@ fn run_line(
                 },
                 (None, None) => rsx! { span { "No runs yet" } },
             }
-            a { href: "{history}", "History" }
+            Link { to: history, "History" }
         }
     }
 }

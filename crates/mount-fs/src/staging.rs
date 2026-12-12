@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 mod layout;
 mod links;
 mod reclaim;
@@ -124,10 +125,13 @@ impl Staging {
         sys::sync(result.directory.as_raw_fd())?;
         Ok(result)
     }
-    pub fn entry(&self) -> CString {
-        self.layout.slot(0)
+    pub fn entry(&self) -> &'static CStr {
+        match self.layout {
+            Layout::Single => c"entry",
+            Layout::Batch(_) => c"slot-00",
+        }
     }
-    pub(crate) fn slot(&self, index: usize) -> CString {
+    pub(crate) fn slot(&self, index: usize) -> io::Result<CString> {
         self.layout.slot(index)
     }
     pub(crate) fn open_file(&self, slot: &CStr) -> io::Result<std::fs::File> {
@@ -146,19 +150,16 @@ impl Staging {
         sys::sync(self.parent.as_raw_fd())
     }
     pub(crate) fn publish(&self, name: &CString, flags: u32) -> io::Result<()> {
-        self.publish_slot(&self.entry(), name, flags)
+        self.publish_slot(self.entry(), name, flags)
     }
     pub(crate) fn publish_slot(&self, slot: &CStr, name: &CStr, flags: u32) -> io::Result<()> {
-        sys::cvt(unsafe {
-            libc::renameat2(
-                self.directory.as_raw_fd(),
-                slot.as_ptr(),
-                self.parent.as_raw_fd(),
-                name.as_ptr(),
-                flags,
-            )
-        })
-        .map(|_| ())
+        sys::rename_at(
+            self.directory.as_raw_fd(),
+            slot,
+            self.parent.as_raw_fd(),
+            name,
+            flags,
+        )
     }
     pub(crate) fn remove_empty(&mut self) -> io::Result<()> {
         if self.removed {
@@ -214,5 +215,4 @@ impl Drop for Staging {
 }
 
 #[cfg(test)]
-#[path = "tests/staging_tests.rs"]
 mod tests;

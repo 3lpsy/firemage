@@ -1,5 +1,5 @@
 use crate::Runtime;
-use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_orm::{vm_runs, vms};
 use firemage_wire::{Run, RunDelete, RunList, RunState, VmSpec};
 use std::path::PathBuf;
@@ -45,7 +45,7 @@ impl Runtime {
         let mut runs = Vec::new();
         for run_id in ids {
             let run = firemage_queries::run(&self.db, owner, id, run_id).await?;
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 RunState::parse(&run.state).is_terminal(),
                 "run #{} is still active; stop the VM before deleting it",
                 run.number
@@ -70,7 +70,7 @@ impl Runtime {
                 .await?
                 .into_iter()
                 .next()
-                .context("no runs yet"),
+                .expected(firemage_errors::Kind::NotFound, "no runs yet"),
         }
     }
     /// Directory holding serial and Firecracker logs: the VM dir, or one run of a Job.
@@ -103,7 +103,7 @@ impl Runtime {
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
         if spec.kind().is_job() {
             let run = self.resolve_run(&row, run).await?;
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 RunState::parse(&run.state).is_terminal(),
                 "run #{} is still active; {purpose} requires a finished run",
                 run.number
@@ -111,7 +111,7 @@ impl Runtime {
             let disk = self.run_directory(id, &run.id).join("disk.ext4");
             return Ok((spec, disk));
         }
-        anyhow::ensure!(row.state == "stopped", "{purpose} requires a stopped VM");
+        firemage_errors::ensure_state!(row.state == "stopped", "{purpose} requires a stopped VM");
         self.ensure_stopped_process(&row).await?;
         Ok((spec, self.directory(id).join("rootfs.ext4")))
     }

@@ -83,7 +83,7 @@ pub(crate) async fn bind_vm_egress(
     validation::ids(&row.owner_id, &row.id)?;
     super::ensure_vm_resource_proxies(db, row).await?;
     let spec: serde_json::Value = serde_json::from_str(&row.spec)?;
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         !(spec.get("egress_policy").is_some() && spec.get("egress_policies").is_some()),
         "choose egress_policies or legacy egress_policy, not both"
     );
@@ -94,7 +94,7 @@ pub(crate) async fn bind_vm_egress(
             .unwrap_or(serde_json::Value::Null),
     )?;
     policies.ensure_valid(firemage_wire::ensure_asset_id)?;
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         policies.is_empty() || spec.get("egress").is_none_or(serde_json::Value::is_null),
         "choose catalog policies or inline egress, not both"
     );
@@ -129,7 +129,7 @@ pub async fn set_vm_egress_policy(
     if let Some(policy) = policy_id {
         firemage_wire::ensure_asset_id(policy)?;
     }
-    anyhow::ensure!(http_port >= 1024, "egress HTTP port must be at least 1024");
+    firemage_errors::ensure_valid!(http_port >= 1024, "egress HTTP port must be at least 1024");
     let tx = db.begin().await?;
     let row = vms::Entity::find_by_id(id)
         .filter(vms::Column::OwnerId.eq(owner))
@@ -138,13 +138,15 @@ pub async fn set_vm_egress_policy(
         .ok_or(crate::NotFound("VM"))?;
     let mut spec: serde_json::Value = serde_json::from_str(&row.spec)?;
     anyhow::ensure!(spec.is_object(), "invalid VM specification");
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         spec["egress_policies"]
             .as_array()
             .is_none_or(|ids| ids.len() <= 1),
         "legacy assignment cannot replace multiple egress policies"
     );
-    spec.as_object_mut().unwrap().remove("egress_policy");
+    spec.as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("stored VM specification must be an object"))?
+        .remove("egress_policy");
     spec["egress_policies"] = serde_json::to_value(policy_id.into_iter().collect::<Vec<_>>())?;
     spec["egress_http_port"] = http_port.into();
     spec["egress"] = serde_json::Value::Null;

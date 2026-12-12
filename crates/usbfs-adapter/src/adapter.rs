@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{
     abi::Device,
     control,
@@ -81,7 +82,7 @@ pub fn run(
                 revents: 0,
             },
             libc::pollfd {
-                fd: adapter.device.fd(),
+                fd: adapter.device.fd()?,
                 events: libc::POLLOUT,
                 revents: 0,
             },
@@ -115,21 +116,21 @@ impl Adapter {
             Action::Forward => (),
             _ => anyhow::bail!("unexpected USBFS guest parser action"),
         }
-        if number(frame, 0) == 2 {
+        if number(frame, 0)? == 2 {
             if let Some(reply) =
                 self.transfers
-                    .unlink(&self.device, number(frame, 4), number(frame, 20))?
+                    .unlink(&self.device, number(frame, 4)?, number(frame, 20)?)?
             {
                 self.reply(reply)?;
             }
             return Ok(());
         }
-        let sequence = number(frame, 4);
+        let sequence = number(frame, 4)?;
         if let Some(status) = control::special(&self.device, &self.layout, &self.observed, frame)? {
             return self.reply(response(3, sequence, status));
         }
-        let endpoint = number(frame, 16) as u8;
-        let address = endpoint | if number(frame, 12) == 1 { 0x80 } else { 0 };
+        let endpoint = number(frame, 16)? as u8;
+        let address = endpoint | if number(frame, 12)? == 1 { 0x80 } else { 0 };
         let kind = if endpoint == 0 {
             TransferType::Control
         } else {

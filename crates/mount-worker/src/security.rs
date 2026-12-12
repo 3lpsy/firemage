@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use std::io;
 
 pub(crate) fn address_space_bytes(mib: u64) -> io::Result<u64> {

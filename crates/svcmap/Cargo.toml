@@ -1,14 +1,18 @@
 [package]
 name = "firemage-svcmap"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-firemage-network-types = { path = "../network-types" }
-serde.workspace = true
-uuid.workspace = true
-ipnet.workspace = true
+firemage-network-types = { workspace = true }
+serde = { workspace = true }
+uuid = { workspace = true }
+ipnet = { workspace = true }
 
 [dev-dependencies]
-serde_json.workspace = true
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

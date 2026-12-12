@@ -23,7 +23,7 @@ impl Runtime {
     pub async fn clear_service_events(&self, owner: &str, id: &str) -> anyhow::Result<u64> {
         let _configuration = self.lock(&format!("service-map:{id}")).await;
         firemage_queries::service_map(&self.db, owner, id).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !self.services.maps.lock().await.contains_key(id),
             "disable the service map before clearing its events"
         );

@@ -1,6 +1,6 @@
 use crate::Entry;
 use crate::read::{DOCUMENT_MAX_BYTES, parse_unquoted, read_text};
-use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -31,9 +31,9 @@ impl SecretsFile {
             .into_iter()
             .map(|entry| match entry {
                 Entry::Inline(secret) => Ok(secret),
-                Entry::File { .. } => anyhow::bail!(
+                Entry::File { .. } => Err(firemage_errors::invalid!(
                     "secrets files hold declarations, not file references (a value file also needs name)"
-                ),
+                )),
             })
             .collect()
     }
@@ -42,19 +42,19 @@ impl SecretsFile {
 /// A secrets file's declarations as written, without interpolation (`manifest add --inline`).
 pub fn read_secrets_file(path: &Path) -> anyhow::Result<Vec<SecretEntry>> {
     let label = path.display().to_string();
-    let text = read_text(path, DOCUMENT_MAX_BYTES).with_context(|| label.clone())?;
+    let text = read_text(path, DOCUMENT_MAX_BYTES).context_invalid(label.clone())?;
     parse_unquoted::<SecretsFile>(&text, &label)?.declarations()
 }
 
 /// A referenced declaration file, interpolated. It must parse before `${VAR}` is read and no
 /// error quotes it, so a value file named here by mistake never reaches the terminal.
 fn read_declarations(path: &Path, label: &str) -> anyhow::Result<Vec<SecretEntry>> {
-    let text = read_text(path, DOCUMENT_MAX_BYTES).with_context(|| label.to_owned())?;
+    let text = read_text(path, DOCUMENT_MAX_BYTES).context_invalid(label.to_owned())?;
     parse_unquoted::<toml::Table>(&text, label)?;
-    let text = crate::interpolate_toml(&text).with_context(|| label.to_owned())?;
+    let text = crate::interpolate_toml(&text).context_invalid(label.to_owned())?;
     parse_unquoted::<SecretsFile>(&text, label)?
         .declarations()
-        .with_context(|| label.to_owned())
+        .context_invalid(label.to_owned())
 }
 
 /// Every declaration in order with file entries expanded; relative value files become
@@ -69,7 +69,9 @@ pub(crate) fn resolve(
             Entry::Inline(secret) => secrets.push(secret.clone().rebased(base)),
             Entry::File { file } => {
                 let path = file.resolve(base)?;
-                let dir = path.parent().context("secrets file has no directory")?;
+                let dir = path
+                    .parent()
+                    .context_invalid("secrets file has no directory")?;
                 let declared = read_declarations(&path, file.as_str())?;
                 secrets.extend(declared.into_iter().map(|secret| secret.rebased(dir)));
             }
@@ -90,13 +92,15 @@ impl SecretEntry {
     /// One value source at most, a valid variable name and a plausible path.
     pub(crate) fn ensure_valid(&self) -> anyhow::Result<()> {
         if let Some(source) = &self.source {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 self.env.is_none() && self.file.is_none(),
                 "remote Secret sources cannot have a local env or file value"
             );
-            source.ensure_valid().map_err(anyhow::Error::msg)?;
+            source
+                .ensure_valid()
+                .map_err(|error| firemage_errors::invalid!("{error}"))?;
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.env.is_none() || self.file.is_none(),
             "secret {}: env and file are exclusive",
             self.name
@@ -106,7 +110,7 @@ impl SecretEntry {
         }
         if let Some(file) = &self.file {
             let bytes = file.as_os_str().as_encoded_bytes();
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 !bytes.is_empty() && bytes.len() <= 4096 && !bytes.contains(&0),
                 "secret {}: invalid file path",
                 self.name
@@ -134,15 +138,15 @@ impl SecretEntry {
     pub fn value(&self) -> anyhow::Result<Option<String>> {
         self.ensure_valid()?;
         let value = match (&self.env, &self.file) {
-            (Some(env), _) => std::env::var(env).with_context(|| {
+            (Some(env), _) => std::env::var(env).context_invalid({
                 format!("secret {} needs environment variable {env}", self.name)
             })?,
             (None, Some(file)) => read_text(file, firemage_wire::SECRET_VALUE_MAX_BYTES as u64)
-                .with_context(|| format!("secret {} reads {}", self.name, file.display()))?,
+                .context_invalid(format!("secret {} reads {}", self.name, file.display()))?,
             (None, None) => return Ok(None),
         };
         firemage_wire::ensure_secret_value(&value)
-            .with_context(|| format!("secret {}", self.name))?;
+            .context_invalid(format!("secret {}", self.name))?;
         Ok(Some(value))
     }
 }

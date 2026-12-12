@@ -1,4 +1,5 @@
-use crate::backend::Backend;
+use firemage_cli_support::backend::Backend;
+use firemage_cli_support::{print, save_new};
 use firemage_wire::{ServiceMapCreate, ServiceMapUpdate};
 use std::path::PathBuf;
 
@@ -58,16 +59,14 @@ pub enum Command {
 
 pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
     match command {
-        Command::List => crate::print(&backend.service_maps().await?),
-        Command::Get { id } => {
-            crate::print(&backend.service_map(&resolve(backend, &id).await?).await?)
-        }
-        Command::Status { id } => crate::print(
+        Command::List => print(&backend.service_maps().await?),
+        Command::Get { id } => print(&backend.service_map(&resolve(backend, &id).await?).await?),
+        Command::Status { id } => print(
             &backend
                 .service_map_status(&resolve(backend, &id).await?)
                 .await?,
         ),
-        Command::Create { file } => crate::print(
+        Command::Create { file } => print(
             &backend
                 .create_service_map(ServiceMapCreate {
                     definition: super::file::read(&file, None)?,
@@ -83,7 +82,7 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
                 "service map changed; reload before updating"
             );
             let definition = super::file::read(&file, Some(&current.definition))?;
-            crate::print(
+            print(
                 &backend
                     .update_service_map(
                         &id,
@@ -105,7 +104,7 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
             let map = backend.service_map(&resolve(backend, &id).await?).await?;
             let text = toml::to_string_pretty(&map.definition)?;
             if let Some(path) = output {
-                crate::save_new(&path, text.as_bytes())?;
+                save_new(&path, text.as_bytes())?;
             } else {
                 print!("{text}");
             }
@@ -114,7 +113,7 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
         Command::Events { id, filter } => {
             let id = resolve(backend, &id).await?;
             let filter = filter.build(backend, Some(&id)).await?;
-            crate::print(&backend.service_events(&id, &filter).await?)
+            print(&backend.service_events(&id, &filter).await?)
         }
         Command::ExportEvents { id, filter, output } => {
             let id = resolve(backend, &id).await?;
@@ -126,7 +125,7 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
             let count = backend
                 .clear_service_events(&resolve(backend, &id).await?)
                 .await?;
-            crate::print(&serde_json::json!({"deleted":count}))
+            print(&serde_json::json!({"deleted":count}))
         }
     }
 }

@@ -23,8 +23,8 @@ pub fn is_alias(value: &str) -> bool {
 
 /// Refuses a new or renamed `kind` (such as "VM name") that breaks the rule.
 pub fn ensure_alias(kind: &str, value: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(!crate::is_asset_id(value), "{kind} cannot look like an ID");
-    anyhow::ensure!(is_alias(value), "{kind} {ALIAS_RULE}");
+    firemage_errors::ensure_valid!(!crate::is_asset_id(value), "{kind} cannot look like an ID");
+    firemage_errors::ensure_valid!(is_alias(value), "{kind} {ALIAS_RULE}");
     Ok(())
 }
 

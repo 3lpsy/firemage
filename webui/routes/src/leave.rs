@@ -2,10 +2,10 @@ use dioxus::prelude::*;
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{JsCast, closure::Closure};
 
-/// The page holding unsaved edits: its hash (without `#`) and where a blocked target lands.
+/// The page holding unsaved edits: its normalized path and where a blocked target lands.
 struct Guard {
     id: usize,
-    hash: String,
+    path: String,
     pending: Signal<Option<String>>,
 }
 
@@ -14,14 +14,11 @@ thread_local! {
     static NEXT_ID: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn current_hash() -> String {
-    web_sys::window()
-        .and_then(|window| window.location().hash().ok())
-        .map(|hash| hash.trim_start_matches('#').to_owned())
-        .unwrap_or_default()
+fn current_path() -> String {
+    crate::normalize_path(&crate::query::current_location())
 }
 
-/// Holds navigation away from the current hash while `dirty`. A blocked target lands in the
+/// Holds navigation away from the current route while `dirty`. A blocked target lands in the
 /// returned signal for the page's discard confirm, which calls `leave`; closing the tab asks
 /// through `beforeunload`.
 pub fn use_leave_guard(dirty: Memo<bool>) -> Signal<Option<String>> {
@@ -53,7 +50,7 @@ pub fn use_navigation_guard(dirty: Memo<bool>) -> NavigationGuard {
             id
         })
     });
-    let hash = use_hook(current_hash);
+    let path = use_hook(current_path);
     let unload = use_hook(|| {
         Rc::new(Closure::<dyn FnMut(web_sys::BeforeUnloadEvent)>::new(
             |event: web_sys::BeforeUnloadEvent| {
@@ -71,7 +68,7 @@ pub fn use_navigation_guard(dirty: Memo<bool>) -> NavigationGuard {
                     if !guards.iter().any(|guard| guard.id == id) {
                         guards.push(Guard {
                             id,
-                            hash: hash.clone(),
+                            path: path.clone(),
                             pending,
                         });
                         guards.sort_by_key(|guard| guard.id);
@@ -102,50 +99,49 @@ pub fn use_navigation_guard(dirty: Memo<bool>) -> NavigationGuard {
     }
 }
 
-/// False when a guard holds unsaved edits for another hash; the guard's page then confirms.
+/// False when a guard holds unsaved edits for another route; the guard's page then confirms.
 /// Sidebar and menu buttons check this before they navigate.
 pub fn is_leave_allowed(target: &str) -> bool {
+    let normalized = crate::normalize_path(target);
     let blocked = GUARDS.with(|guards| {
         guards
             .borrow()
             .iter()
             .rev()
-            .find(|guard| guard.hash != target)
+            .find(|guard| guard.path != normalized)
             .map(|guard| guard.pending)
     });
     match blocked {
         Some(mut pending) => {
-            pending.set(Some(target.to_owned()));
+            pending.set(Some(normalized));
             false
         }
         None => true,
     }
 }
 
+/// Returns the guarded route to restore when `target` is blocked by unsaved edits.
+pub fn blocked_restore_path(target: &str) -> Option<String> {
+    if is_leave_allowed(target) {
+        return None;
+    }
+    GUARDS.with(|guards| guards.borrow().last().map(|guard| guard.path.clone()))
+}
+
 /// Leaves for `target` after the page confirmed discarding its edits.
 pub fn leave(target: &str) {
     GUARDS.with(|guards| guards.borrow_mut().clear());
-    if let Some(window) = web_sys::window() {
-        let _ = window.location().set_hash(target);
-    }
+    crate::navigation::push_path(&crate::normalize_path(target));
 }
 
-/// Undoes a hash change a guard blocked (links, Back), without adding history or another event.
-pub(crate) fn is_hash_change_blocked() -> bool {
-    let target = current_hash();
-    if is_leave_allowed(&target) {
+/// Undoes a browser Back/Forward route change a guard blocked, without adding a history entry.
+pub(crate) fn is_route_change_blocked() -> bool {
+    let target = current_path();
+    let Some(restore) = blocked_restore_path(&target) else {
         return false;
-    }
-    let restore = GUARDS.with(|guards| guards.borrow().last().map(|guard| guard.hash.clone()));
-    if let (Some(hash), Some(history)) = (
-        restore,
-        web_sys::window().and_then(|window| window.history().ok()),
-    ) {
-        let _ = history.replace_state_with_url(
-            &wasm_bindgen::JsValue::NULL,
-            "",
-            Some(&format!("#{hash}")),
-        );
+    };
+    if let Some(history) = web_sys::window().and_then(|window| window.history().ok()) {
+        let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&restore));
     }
     true
 }

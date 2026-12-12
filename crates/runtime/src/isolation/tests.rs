@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::Runtime;
 use firemage_wire::VmSpec;
 use serde_json::json;
@@ -184,12 +185,12 @@ fn filesystem_identity_follows_procfs_objects_without_trusting_link_text() {
     let descriptor_path = std::path::PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
     let alias = directory.path().join("alias");
     std::fs::hard_link(&file_path, &alias).unwrap();
-    assert!(crate::process::is_same_file(&descriptor_path, &alias).unwrap());
+    assert!(firemage_runtime_process::is_same_file(&descriptor_path, &alias).unwrap());
     std::fs::remove_file(&file_path).unwrap();
-    assert!(crate::process::is_same_file(&descriptor_path, &alias).unwrap());
+    assert!(firemage_runtime_process::is_same_file(&descriptor_path, &alias).unwrap());
     let other = directory.path().join("other");
     std::fs::write(&other, b"").unwrap();
-    assert!(!crate::process::is_same_file(&descriptor_path, &other).unwrap());
+    assert!(!firemage_runtime_process::is_same_file(&descriptor_path, &other).unwrap());
 }
 
 #[tokio::test]
@@ -238,7 +239,7 @@ async fn restore_requires_original_assets_without_recreating_boot_inputs() {
 
 #[test]
 fn read_only_jail_resources_are_not_owned_by_the_jail_user() {
-    use super::assets::resource_owner;
+    use super::resources::resource_owner;
     assert_eq!(
         resource_owner(2_000_000_000, false),
         (0, 2_000_000_000, 0o440)
@@ -246,38 +247,6 @@ fn read_only_jail_resources_are_not_owned_by_the_jail_user() {
     assert_eq!(
         resource_owner(2_000_000_000, true),
         (2_000_000_000, 2_000_000_000, 0o600)
-    );
-}
-
-// Every overlapping entry is listed; ranges touching either end of the jailer range do not overlap.
-#[test]
-fn reserved_range_overlaps_list_every_entry() {
-    use super::range::overlaps;
-    let files = [
-        (
-            "/etc/passwd",
-            "root:x:0:0::/root:/bin/sh\nalice:x:100005:100005::/home/alice:/bin/sh\n".to_owned(),
-        ),
-        ("/etc/group", "ops:x:100010:\nwheel:x:10:\n".to_owned()),
-        (
-            "/etc/subuid",
-            "bob:99000:1000\ncarol:100999:10\nerin:101000:5\n".to_owned(),
-        ),
-        ("/etc/subgid", "\n".to_owned()),
-    ];
-    assert_eq!(
-        overlaps(100000, 1000, &files).unwrap(),
-        [
-            "/etc/passwd: alice (100005)",
-            "/etc/group: ops (100010)",
-            "/etc/subuid: carol 100999+10",
-        ]
-    );
-    let malformed = [("/etc/subgid", "dave:1\n".to_owned())];
-    let error = overlaps(100000, 1000, &malformed).unwrap_err().to_string();
-    assert!(
-        error.contains("invalid subordinate identity file"),
-        "{error}"
     );
 }
 

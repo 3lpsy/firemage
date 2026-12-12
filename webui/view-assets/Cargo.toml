@@ -1,0 +1,20 @@
+[package]
+name = "firemage-webui-view-assets"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dioxus = { workspace = true }
+serde_json = { workspace = true }
+firemage-wire = { workspace = true }
+firemage-webui-component-controls = { workspace = true }
+firemage-webui-provider-api = { workspace = true }
+firemage-webui-provider-auth = { workspace = true }
+web-sys = { workspace = true, features = ["Blob", "File"] }
+firemage-webui-component-code = { workspace = true }
+firemage-webui-component-layout = { workspace = true }
+firemage-webui-routes = { workspace = true }
+
+[lints]
+workspace = true

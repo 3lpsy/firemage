@@ -8,7 +8,7 @@ use crate::{
     sink::Sink,
 };
 use anyhow::Context as _;
-use firemage_wire::NetworkEvent;
+use firemage_wire_network::NetworkEvent;
 use std::{
     net::IpAddr,
     path::PathBuf,
@@ -205,11 +205,7 @@ impl Session {
     /// The readers exited on their own because the interface disappeared.
     /// Replaces the gateway listener endpoints whose flows count as proxied.
     pub fn set_listeners(&self, listeners: Vec<(std::net::IpAddr, u16)>) {
-        self.ctx
-            .table
-            .lock()
-            .expect("flow table")
-            .set_listeners(listeners);
+        lock(&self.ctx.table).set_listeners(listeners);
     }
     pub fn is_finished(&self) -> bool {
         self.ctx.shared.finished.load(Ordering::Acquire)
@@ -253,5 +249,4 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[cfg(test)]
-#[path = "tests/session_tests.rs"]
 mod tests;

@@ -57,6 +57,14 @@ pub(super) fn attach_request(headers: &HeaderMap, body: &[u8]) -> Result<ShellAt
     if body.is_empty() {
         return Ok(ShellAttachRequest::default());
     }
+    json_body(headers, body)
+}
+
+/// A JSON shell request body; another content type is refused, which also blocks form posts.
+pub(super) fn json_body<T: serde::de::DeserializeOwned>(
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Result<T> {
     let is_json = headers
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())

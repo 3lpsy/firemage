@@ -9,19 +9,16 @@ pub(super) fn rewrite(
     if after.oidc_outbound.is_some() {
         return Ok(());
     }
-    let selected = if before.oidc_issuer.is_some() && before.egress_upstream.is_some() {
+    let selected = if let Some(issuer) = before.oidc_issuer.as_deref()
+        && before.egress_upstream.is_some()
+    {
         let owner = before.outbound_proxy_owner.as_deref().ok_or_else(|| {
             anyhow::anyhow!(
                 "legacy OIDC uses the global proxy; supply --outbound-proxy-owner for migration or configure an explicit OIDC connection"
             )
         })?;
         let connection = catalog.legacy_default(owner, before, true)?;
-        resources::grant(
-            after,
-            owner,
-            &connection,
-            &resources::hostname(before.oidc_issuer.as_deref().unwrap())?,
-        )?;
+        resources::grant(after, owner, &connection, &resources::hostname(issuer)?)?;
         OidcOutbound {
             connection,
             owner: Some(owner.into()),

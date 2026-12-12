@@ -1,3 +1,4 @@
+use crate::normalized::{normalized, server_fields};
 use crate::{
     Config, Server,
     redaction::{preserve, redact},
@@ -33,6 +34,10 @@ impl ConfigView {
 pub struct ConfigEdit {
     pub toml: String,
     pub revision: String,
+    /// Keep every host-managed field and the client table from the current file, so a caller
+    /// can declare only the editable fields.
+    #[serde(default)]
+    pub keep_host_managed: bool,
 }
 pub struct ManagedConfig {
     path: Option<PathBuf>,
@@ -57,8 +62,13 @@ impl ManagedConfig {
             current: Mutex::new(effective),
         }
     }
+    fn current(&self) -> std::sync::MutexGuard<'_, Server> {
+        self.current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
     pub fn snapshot(&self) -> Server {
-        self.current.lock().expect("configuration lock").clone()
+        self.current().clone()
     }
     fn source(&self) -> anyhow::Result<String> {
         match &self.path {
@@ -76,7 +86,7 @@ impl ManagedConfig {
         }
     }
     pub fn view(&self) -> anyhow::Result<ConfigView> {
-        let current = self.current.lock().expect("configuration lock");
+        let current = self.current();
         self.describe(&self.source()?, &current)
     }
     fn describe(&self, source: &str, current: &Server) -> anyhow::Result<ConfigView> {
@@ -85,18 +95,14 @@ impl ManagedConfig {
         let resolved = self.overrides.clone().merge(config.server);
         let startup = normalized(&self.startup)?;
         let mut pending = normalized(&resolved)?;
-        let restart_required = pending
-            .as_object()
-            .expect("server object")
+        let restart_required = server_fields(&pending)?
             .iter()
             .filter(|(key, value)| {
                 key.as_str() != "session_ttl" && startup.get(key.as_str()) != Some(*value)
             })
             .map(|(key, _)| key.clone())
             .collect();
-        let overrides = serde_json::to_value(&self.overrides)?
-            .as_object()
-            .expect("server object")
+        let overrides = server_fields(&serde_json::to_value(&self.overrides)?)?
             .iter()
             .filter(|(_, value)| !value.is_null())
             .map(|(key, _)| key.clone())
@@ -107,9 +113,7 @@ impl ManagedConfig {
         let mut effective = normalized(current)?;
         crate::redaction::redact_json(&mut effective);
         crate::redaction::redact_json(&mut pending);
-        let mut fields = startup
-            .as_object()
-            .expect("server object")
+        let mut fields = server_fields(&startup)?
             .keys()
             .map(|name| crate::server_field(name))
             .collect::<anyhow::Result<Vec<_>>>()?;
@@ -133,11 +137,11 @@ impl ManagedConfig {
         })
     }
     pub fn edit(&self, input: ConfigEdit, save: bool) -> anyhow::Result<ConfigView> {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             input.toml.len() <= 1024 * 1024,
             "configuration exceeds 1 MiB"
         );
-        let mut current = self.current.lock().expect("configuration lock");
+        let mut current = self.current();
         let path = self
             .path
             .as_ref()
@@ -151,9 +155,10 @@ impl ManagedConfig {
                 .create(true)
                 .append(true)
                 .mode(0o600)
-                .open(path.with_extension("lock"))?;
-            lock.try_lock()
-                .map_err(|_| anyhow::anyhow!("configuration is being edited; retry"))?;
+                .open(crate::lock_path(path))?;
+            lock.try_lock().map_err(|_| {
+                firemage_errors::unavailable!("configuration is being edited; retry")
+            })?;
             Some(lock)
         } else {
             None
@@ -165,9 +170,12 @@ impl ManagedConfig {
         let original: toml::Value = toml::from_str(&source)
             .map_err(|_| anyhow::anyhow!("invalid existing configuration"))?;
         let mut next: toml::Value = toml::from_str(&input.toml)
-            .map_err(|_| anyhow::anyhow!("invalid configuration TOML"))?;
+            .map_err(|_| firemage_errors::invalid!("invalid configuration TOML"))?;
+        if input.keep_host_managed {
+            crate::host_managed::keep(&mut next, &original)?;
+        }
         preserve(&mut next, &original)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             original
                 .get("server")
                 .and_then(|v| v.get("updater"))
@@ -180,7 +188,7 @@ impl ManagedConfig {
         );
         let text = toml::to_string_pretty(&next)?;
         let config: Config = toml::from_str(&text)
-            .map_err(|_| anyhow::anyhow!("invalid or unknown configuration field"))?;
+            .map_err(|_| firemage_errors::invalid!("invalid or unknown configuration field"))?;
         // File values win here so masked values are checked; omitted companion fields may use overrides.
         config
             .server
@@ -191,7 +199,7 @@ impl ManagedConfig {
         effective.validate()?;
         let previous_config: Config = firemage_redact::from_toml(&source)?;
         let previous_effective = self.overrides.clone().merge(previous_config.server);
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             previous_effective.updater().key() == effective.updater().key(),
             "updater.public_key is host-managed; edit it on the server"
         );
@@ -200,14 +208,14 @@ impl ManagedConfig {
         let following: Config = firemage_redact::from_toml(&text)?;
         let previous = normalized(&previous.server)?;
         let following = normalized(&following.server)?;
-        for (field, value) in previous.as_object().expect("server object") {
-            anyhow::ensure!(
+        for (field, value) in server_fields(&previous)? {
+            firemage_errors::ensure_valid!(
                 crate::server_field(field)?.access == crate::FieldAccess::Editable
                     || following[field] == *value,
                 "{field} is host-managed; edit it on the server through TOML, environment, or CLI"
             );
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             original.get("client") == next.get("client"),
             "client configuration is host-managed and cannot be edited through the API"
         );
@@ -216,9 +224,7 @@ impl ManagedConfig {
             current.session_ttl = effective.session_ttl;
         }
         let mut result = self.describe(&text, &current)?;
-        result.changed_fields = following
-            .as_object()
-            .expect("server object")
+        result.changed_fields = server_fields(&following)?
             .iter()
             .filter(|(field, value)| previous.get(field.as_str()) != Some(*value))
             .map(|(field, _)| field.clone())
@@ -228,38 +234,4 @@ impl ManagedConfig {
         }
         Ok(result)
     }
-}
-fn normalized(config: &Server) -> anyhow::Result<serde_json::Value> {
-    let mut config = config.clone();
-    config.updater = Some(config.updater());
-    let directory = config.data_dir();
-    config.data_dir = Some(if directory.is_absolute() {
-        directory
-    } else {
-        std::env::current_dir()?.join(directory)
-    });
-    config.database = Some(config.database());
-    config.kernel_dir = Some(config.kernel_dir());
-    config.asset_dir = Some(config.asset_dir());
-    config.asset_max_bytes = Some(config.asset_max_bytes());
-    config.snapshot_dir = Some(config.snapshot_dir());
-    config.snapshot_max_bytes = Some(config.snapshot_max_bytes());
-    config.network_route_table = Some(config.network_route_table());
-    config.network_rule_priority = Some(config.network_rule_priority());
-    config.network_max_rows = Some(config.network_max_rows());
-    config.network_pcap_max_bytes = Some(config.network_pcap_max_bytes());
-    config.network_pcap_full = Some(config.network_pcap_full());
-    config.serial_max_bytes = Some(config.serial_max_bytes());
-    config.oci_cache_max_bytes = Some(config.oci_cache_max_bytes());
-    config.extraction_isolation = Some(config.extraction_isolation());
-    config.session_ttl = Some(config.session_ttl()? as u64);
-    config.api_token_max_ttl = Some(config.api_token_max_ttl()? as u64);
-    if config.unix_socket.is_none() && config.listen.is_none() {
-        config.listen = Some(crate::DEFAULT_LISTEN.into());
-    }
-    config
-        .firecracker
-        .get_or_insert_with(|| "firecracker".into());
-    config.firecracker_args.get_or_insert_with(Vec::new);
-    Ok(serde_json::to_value(config)?)
 }

@@ -69,7 +69,7 @@ impl Runtime {
         let Some((pid, start)) = row.pid.zip(row.process_start.as_deref()) else {
             return Ok(None);
         };
-        if !crate::process::is_alive(pid, start) {
+        if !firemage_runtime_process::is_alive(pid, start) {
             return Ok(None);
         }
         let Ok(socket) = std::fs::metadata(&row.socket) else {

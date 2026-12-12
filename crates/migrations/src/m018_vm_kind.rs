@@ -73,7 +73,7 @@ async fn rewrite(manager: &SchemaManager<'_>, reverse: bool) -> Result<(), DbErr
     let tx = manager.get_connection().begin().await?;
     let backend = tx.get_database_backend();
     let vms = tx
-        .query_all(
+        .query_all_raw(
             backend.build(
                 &Query::select()
                     .columns(["id", "spec"].map(Alias::new))
@@ -98,7 +98,7 @@ async fn rewrite(manager: &SchemaManager<'_>, reverse: bool) -> Result<(), DbErr
         if !changed {
             continue;
         }
-        tx.execute(
+        tx.execute_raw(
             backend.build(
                 &Query::update()
                     .table(Alias::new("vms"))

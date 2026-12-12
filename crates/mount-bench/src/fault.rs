@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::config::{Config, Mode};
 use serde::{Deserialize, Serialize};
 use std::{io, path::PathBuf};

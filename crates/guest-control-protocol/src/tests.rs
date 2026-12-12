@@ -1,10 +1,8 @@
 use super::*;
 
-#[path = "tests/mount_control_tests.rs"]
-mod mount_control_tests;
+mod mount_control;
 
-#[path = "tests/credential_tests.rs"]
-mod credential_tests;
+mod credential;
 
 #[test]
 fn boot_and_live_decode_reject_unnegotiated_ordered_ignore_bindings() {

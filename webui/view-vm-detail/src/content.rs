@@ -2,7 +2,7 @@ use crate::{advanced, attachments, tabs};
 use dioxus::prelude::*;
 use firemage_webui_component_controls::VmPreferences;
 use firemage_webui_provider_api::text;
-use firemage_webui_routes::{AdvancedTab, OverviewTab, StorageTab, VmTab};
+use firemage_webui_routes::{AdvancedTab, LogsTab, OverviewTab, StorageTab, VmTab};
 use serde_json::Value;
 
 /// Body of the selected VM tab; grouped tabs render their active sub tab. For a Job, `run` is
@@ -16,7 +16,7 @@ pub fn TabContent(
     run: Option<Value>,
     #[props(default)] historical: bool,
     #[props(default = true)] runs_loaded: bool,
-    /// Extra toolbar control (the run picker) for the Serial and Network tabs.
+    /// Extra toolbar control (the run picker) for the Serial Output and Network tabs.
     #[props(default)]
     tools: Option<Element>,
     onchanged: EventHandler<()>,
@@ -33,7 +33,7 @@ pub fn TabContent(
         && run.is_none()
         && matches!(
             tab,
-            VmTab::Serial
+            VmTab::Logs(LogsTab::Serial)
                 | VmTab::Network(_)
                 | VmTab::Files
                 | VmTab::Advanced(AdvancedTab::FirecrackerLogs)
@@ -75,57 +75,60 @@ pub fn TabContent(
             }
         },
         VmTab::Overview(OverviewTab::Configuration) => {
-            rsx! { firemage_webui_view_vm_transfer::Configuration { vm, onchanged } }
+            rsx! { firemage_webui_component_vm_transfer::Configuration { vm, onchanged } }
         }
         VmTab::Overview(OverviewTab::Isolation) => {
-            rsx! { firemage_webui_view_security::Security { vm, onchanged } }
+            rsx! { firemage_webui_component_security::Security { vm, onchanged } }
         }
         VmTab::Storage(StorageTab::Attachments) => rsx! { attachments::Attachments { vm, onedit } },
         VmTab::Storage(StorageTab::Mounts) => {
-            rsx! { firemage_webui_view_mounts::Mounts { vm, onchanged } }
+            rsx! { firemage_webui_component_mounts::Mounts { vm, onchanged } }
         }
         VmTab::Storage(StorageTab::Volumes) => {
-            rsx! { firemage_webui_view_volumes::Volumes { vm, is_job, onedit, onchanged } }
+            rsx! { firemage_webui_component_volumes::Volumes { vm, is_job, onedit, onchanged } }
         }
         VmTab::Storage(StorageTab::RootDisk) => {
             rsx! { crate::root_disk::RootDisk { key: "{id}", vm, onchanged } }
         }
         VmTab::Services => {
-            rsx! { firemage_webui_view_services::VmServices { vm, run: run_id, onchanged, tools } }
+            rsx! { firemage_webui_component_services::VmServices { vm, run: run_id, onchanged, tools } }
         }
         VmTab::Hardware => {
-            rsx! { firemage_webui_view_hardware::VmHardwareView { vm, run: run_id, historical } }
+            rsx! { firemage_webui_component_hardware::VmHardwareView { vm, run: run_id, historical } }
         }
-        VmTab::Boot(tab) => rsx! { firemage_webui_view_boot::Boot { vm, tab, onchanged } },
+        VmTab::Boot(tab) => rsx! { firemage_webui_component_boot::Boot { vm, tab, onchanged } },
         VmTab::Credentials => {
-            rsx! { firemage_webui_page_credentials::VmCredentials { key: "{id}", vm, onchanged } }
+            rsx! { firemage_webui_view_credentials::VmCredentials { key: "{id}", vm, onchanged } }
         }
         VmTab::Environment => {
-            rsx! { firemage_webui_view_environment::Environment { vm, onchanged } }
+            rsx! { firemage_webui_component_environment::Environment { vm, onchanged } }
         }
         VmTab::Egress(tab) => rsx! { firemage_webui_view_egress::Egress { vm, tab, onchanged } },
-        VmTab::Serial => {
-            rsx! { firemage_webui_view_serial::Serial { vm, run: run_id, live, tools } }
+        VmTab::Logs(LogsTab::Serial) => {
+            rsx! { firemage_webui_vm_serial::Serial { vm, run: run_id, live, tools } }
+        }
+        VmTab::Logs(LogsTab::VmLogs) => {
+            rsx! { firemage_webui_vm_logs::VmLogs { key: "{id}", vm, run: run.filter(|_| is_job) } }
         }
         VmTab::Network(firemage_webui_routes::NetworkTab::Service) => rsx! {
             if vm["spec"]["services"].as_array().is_none_or(Vec::is_empty) { p { "No services attached. Previously recorded traffic remains available." } }
             div { class: "heading compact vm-tab-heading", h3 { "Service traffic" } if let Some(tools) = tools { {tools} } }
-            {rsx! {firemage_webui_view_services::ServiceTraffic { key: "{id}-{run_id:?}", enabled: true, vm_id: Some(id), run: run_id }}}
+            {rsx! {firemage_webui_component_services::ServiceTraffic { key: "{id}-{run_id:?}", enabled: true, vm_id: Some(id), run: run_id }}}
         },
         VmTab::Network(tab) => {
-            rsx! { firemage_webui_view_vm_network::Network { vm, run: run_id, tab, live, tools, onchanged } }
+            rsx! { firemage_webui_vm_network::Network { vm, run: run_id, tab, live, tools, onchanged } }
         }
-        VmTab::WebShell => rsx! { firemage_webui_view_web_shell::WebShell { vm, onchanged } },
+        VmTab::WebShell => rsx! { firemage_webui_component_web_shell::WebShell { vm, onchanged } },
         VmTab::Files => {
-            rsx! { firemage_webui_view_guest_files::GuestFiles { vm, run: run_id, run_state } }
+            rsx! { firemage_webui_vm_guest_files::GuestFiles { vm, run: run_id, run_state } }
         }
-        VmTab::Snapshots => rsx! { firemage_webui_page_snapshots::VmSnapshots { vm, onchanged } },
-        VmTab::History => rsx! { firemage_webui_view_vm_runs::RunHistory { vm, onchanged } },
+        VmTab::Snapshots => rsx! { firemage_webui_view_snapshots::VmSnapshots { vm, onchanged } },
+        VmTab::History => rsx! { firemage_webui_vm_runs::RunHistory { vm, onchanged } },
         VmTab::Advanced(AdvancedTab::Metadata) => rsx! {
             tabs::Metadata { id, initial: vm["spec"]["metadata"].clone(), onchanged }
         },
         VmTab::Advanced(AdvancedTab::FirecrackerLogs) => {
-            rsx! { firemage_webui_view_serial::FirecrackerLogs { id, run: run_id, live } }
+            rsx! { firemage_webui_vm_serial::FirecrackerLogs { id, run: run_id, live } }
         }
         VmTab::Advanced(AdvancedTab::FirecrackerApi) => {
             rsx! { advanced::Advanced { id, onchanged } }

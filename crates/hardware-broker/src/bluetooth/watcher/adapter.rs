@@ -27,7 +27,13 @@ impl BluetoothWatcher {
         let backend = self
             .backend()
             .ok_or_else(|| anyhow::anyhow!("Bluetooth backend unavailable"))?;
-        let observation = resolve(&self.inventory.read().unwrap(), address)?;
+        let observation = resolve(
+            &*self
+                .inventory
+                .read()
+                .map_err(|_| anyhow::anyhow!("Bluetooth inventory unavailable"))?,
+            address,
+        )?;
         // Only the watcher writes inventory; an older lookup snapshot must never recreate a removed object.
         ensure_snapshot(&observation, self.snapshot(&backend).await?)?;
         backend.ensure_epoch().await?;
@@ -37,7 +43,13 @@ impl BluetoothWatcher {
             "Bluetooth backend changed"
         );
         ensure!(
-            resolve(&self.inventory.read().unwrap(), address)? == observation,
+            resolve(
+                &*self
+                    .inventory
+                    .read()
+                    .map_err(|_| anyhow::anyhow!("Bluetooth inventory unavailable"))?,
+                address
+            )? == observation,
             "Bluetooth adapter changed"
         );
         Ok(observation)
@@ -93,5 +105,4 @@ fn resolve(inventory: &BluetoothInventory, address: &str) -> Result<BluetoothAda
 }
 
 #[cfg(test)]
-#[path = "tests/adapter_tests.rs"]
 mod tests;

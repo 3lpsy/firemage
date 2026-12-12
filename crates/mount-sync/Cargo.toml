@@ -1,6 +1,7 @@
 [package]
 name = "firemage-mount-sync"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
@@ -8,11 +9,14 @@ license.workspace = true
 benchmark-faults = []
 
 [dependencies]
-serde.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
-hex.workspace = true
-firemage-mount-types = { path = "../mount-types" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+firemage-mount-types = { workspace = true }
 
 [dev-dependencies]
-tempfile.workspace = true
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

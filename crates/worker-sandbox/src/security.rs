@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use std::io;
 pub fn confine(max_connections: u32, memory_mib: u32) -> io::Result<()> {
     confine_inner(max_connections, memory_mib, false, None)

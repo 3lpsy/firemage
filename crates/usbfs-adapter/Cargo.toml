@@ -1,12 +1,16 @@
 [package]
 name = "firemage-usbfs-adapter"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow.workspace = true
-libc.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-firemage-usbip-protocol = { path = "../usbip-protocol" }
+anyhow = { workspace = true }
+libc = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+firemage-usbip-protocol = { workspace = true }
+
+[lints]
+workspace = true

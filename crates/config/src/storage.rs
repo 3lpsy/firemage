@@ -21,6 +21,9 @@ pub fn read(path: &Path, explicit: bool) -> anyhow::Result<Config> {
         Err(e) => Err(e.into()),
     }
 }
+pub fn lock_path(config: &Path) -> PathBuf {
+    config.with_extension("lock")
+}
 /// Atomic private write: a uniquely named `<name>.*.tmp` next to the target, created 0600,
 /// synced and renamed over `path`. A leftover from a crash can never block a later write.
 pub fn write_private(path: &Path, content: &[u8]) -> anyhow::Result<()> {

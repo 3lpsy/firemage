@@ -1,6 +1,7 @@
 use super::{mirror::disk_bytes, stamp::base_stamp};
 use crate::Runtime;
-use firemage_wire::{RunState, VmSpec};
+use firemage_runtime_netmon::CaptureReason;
+use firemage_wire::{NetworkEventFilter, RunState, VmSpec};
 use serde_json::json;
 use std::{
     io::{Read, Seek, SeekFrom, Write},
@@ -114,10 +115,7 @@ fn stamp_follows_base_inputs_only() {
 #[tokio::test]
 async fn fresh_base_adopts_unstamped_disks_and_regenerates_on_change() {
     let dir = tempfile::tempdir().unwrap();
-    let runtime = runtime(
-        dir.path(),
-        firemage_queries::DatabaseConnection::Disconnected,
-    );
+    let runtime = runtime(dir.path(), firemage_queries::DatabaseConnection::default());
     let vm = runtime.directory("vm");
     std::fs::create_dir_all(&vm).unwrap();
     let write_base = || {
@@ -283,4 +281,166 @@ async fn history_measures_existing_disks_and_scopes_measurements_to_the_owner() 
         .unwrap();
     assert_eq!(refreshed.capacity_bytes, 0);
     assert_eq!(refreshed.allocated_bytes, 0);
+}
+
+/// An owner with an isolated network for the monitored Job below.
+async fn network_owner(db: &firemage_queries::DatabaseConnection) -> String {
+    let owner = firemage_queries::add_user(db, "owner".into(), None, false, None)
+        .await
+        .unwrap()
+        .id;
+    firemage_queries::insert_network(
+        db,
+        &owner,
+        "net",
+        json!({"name":"net","subnet":"172.30.0.0/24","gateway":"172.30.0.1","policy":{"mode":"isolated"}}).to_string(),
+    )
+    .await
+    .unwrap();
+    owner
+}
+fn monitored_job() -> VmSpec {
+    serde_json::from_value(json!({
+        "name":"mon","kind":"job","security":{"mode":"trusted"},
+        "rootfs":{"kind":"oci","connection":{"route":{"mode":"direct"},"dns":"server"},"image":"example/runner:stable"},
+        "network":{"network":"net","address":"172.30.0.2","mac":"02:00:00:00:00:02"},
+        "monitoring":{"network":true,"level":"metadata"}
+    }))
+    .unwrap()
+}
+fn network_flow(at: i64) -> firemage_wire::NetworkEvent {
+    firemage_wire::NetworkEvent {
+        id: 0,
+        at,
+        run: None,
+        kind: firemage_wire::NetworkEventKind::Flow,
+        proto: None,
+        src: None,
+        src_port: None,
+        dst: None,
+        dst_port: None,
+        host: Some("api.example.com".into()),
+        method: None,
+        path: None,
+        status: None,
+        rule: None,
+        verdict: firemage_wire::Verdict::Allowed,
+        reason: None,
+        bytes_in: 10,
+        bytes_out: 0,
+        duration_ms: None,
+        headers: None,
+        detail: Some(json!({"packets": 2})),
+    }
+}
+
+#[tokio::test]
+async fn job_runs_scope_rows_finalize_totals_refuse_live_clear_and_cascade() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = firemage_queries::connect("sqlite::memory:").await.unwrap();
+    let owner = network_owner(&db).await;
+    let runtime = Runtime::new(
+        db,
+        firemage_config::Server {
+            data_dir: Some(dir.path().into()),
+            allow_trusted_vms: Some(true),
+            network_max_rows: Some(1000),
+            ..Default::default()
+        },
+    );
+    let vm = runtime.define(&owner, monitored_job()).await.unwrap();
+    let row = firemage_queries::vm(&runtime.db, &owner, &vm.id)
+        .await
+        .unwrap();
+    let run = firemage_queries::insert_run(&runtime.db, &owner, &vm.id, None)
+        .await
+        .unwrap();
+    std::fs::create_dir_all(runtime.run_directory(&vm.id, &run.id)).unwrap();
+    std::fs::write(
+        runtime.netmon().pcap_path(&vm.id, Some(&run.id)),
+        vec![0u8; 64],
+    )
+    .unwrap();
+    let (capture, tx) = runtime
+        .netmon()
+        .register_detached(&owner, &vm.id, Some(&run.id), CaptureReason::Boot, false)
+        .await
+        .unwrap();
+    tx.send(network_flow(1)).await.unwrap();
+    tx.send(network_flow(2)).await.unwrap();
+    let error = runtime
+        .netmon()
+        .clear_network(&owner, &vm.id, None)
+        .await
+        .unwrap_err();
+    assert!(error.is::<firemage_runtime_netmon::CaptureActive>());
+    let error = runtime
+        .netmon()
+        .clear_network(&owner, &vm.id, Some(&run.id))
+        .await
+        .unwrap_err();
+    assert!(error.is::<firemage_runtime_netmon::CaptureActive>());
+    let summary = runtime
+        .netmon()
+        .network_summary(&owner, &vm.id, None)
+        .await
+        .unwrap();
+    assert!(summary.active, "the latest run is the live capture");
+    assert_eq!(summary.pcap_bytes, 64);
+    runtime.netmon().stop_capture(&vm.id).await;
+    assert!(runtime.netmon().capture(&vm.id).is_none() && capture.is_drained());
+    let finished = runtime
+        .finalize_run(&row, run.clone(), firemage_wire::RunState::Stopped, None)
+        .await
+        .unwrap();
+    assert_eq!((finished.network_rows, finished.network_bytes), (2, 64));
+    let run_view = firemage_queries::run_view(finished);
+    assert_eq!(run_view.network_rows, 2);
+    let events = runtime
+        .netmon()
+        .network_events(&owner, &vm.id, &NetworkEventFilter::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        events.total, 2,
+        "a Job read without a run reads the latest run"
+    );
+    assert_eq!(events.events[0].run.as_deref(), Some(run.id.as_str()));
+    assert!(
+        runtime
+            .netmon()
+            .network_events(
+                "0e6f4b2a-3c1d-4e5f-8a9b-0c1d2e3f4a5b",
+                &vm.id,
+                &NetworkEventFilter::default()
+            )
+            .await
+            .is_err(),
+        "foreign owner cannot read"
+    );
+    let cleared = runtime
+        .netmon()
+        .clear_network(&owner, &vm.id, Some(&run.id))
+        .await
+        .unwrap();
+    assert_eq!((cleared.deleted, cleared.pcap_removed), (2, true));
+    assert!(!runtime.netmon().pcap_path(&vm.id, Some(&run.id)).exists());
+    // VM delete cascades the remaining rows of every run.
+    let (_, tx) = runtime
+        .netmon()
+        .register_detached(&owner, &vm.id, Some(&run.id), CaptureReason::Boot, false)
+        .await
+        .unwrap();
+    tx.send(network_flow(3)).await.unwrap();
+    runtime.netmon().stop_capture(&vm.id).await;
+    runtime
+        .delete_runs(&owner, &vm.id, std::slice::from_ref(&run.id))
+        .await
+        .unwrap();
+    assert_eq!(
+        firemage_queries::count_events_in_scope(&runtime.db, &owner, &vm.id, None)
+            .await
+            .unwrap(),
+        0
+    );
 }

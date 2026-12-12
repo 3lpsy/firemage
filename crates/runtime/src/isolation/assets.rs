@@ -1,14 +1,38 @@
 use crate::Runtime;
-use anyhow::Context;
-use firemage_wire::{IsolationMode, VmSpec};
-use std::path::{Path, PathBuf};
+use firemage_errors::ExpectedContext;
+use firemage_vm_log_layer::vm_span;
+use firemage_wire::VmSpec;
+use tracing::Instrument;
 impl Runtime {
+    /// Builds every disk and file a boot needs, logged to the VM's log under disk.
     pub(crate) async fn materialize_assets(
         &self,
         row: &firemage_orm::vms::Model,
         spec: &VmSpec,
     ) -> anyhow::Result<()> {
-        self.refresh_attachment_sources(row, spec).await?;
+        async {
+            let started = std::time::Instant::now();
+            let result = Box::pin(self.stage_assets(row, spec)).await;
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            match &result {
+                Ok(()) => tracing::info!(elapsed_ms, "VM disks ready"),
+                Err(error) => tracing::error!(
+                    elapsed_ms,
+                    error = %format_args!("{error:#}"),
+                    "VM disk preparation failed"
+                ),
+            }
+            result
+        }
+        .instrument(vm_span!(row.id, Disk))
+        .await
+    }
+    async fn stage_assets(
+        &self,
+        row: &firemage_orm::vms::Model,
+        spec: &VmSpec,
+    ) -> anyhow::Result<()> {
+        self.assets().refresh_attachment_sources(row, spec).await?;
         self.settle_rebuild(row, spec).await?;
         self.ensure_isolation_policy(spec)?;
         self.ensure_workload_init(&row.id, spec)?;
@@ -36,31 +60,34 @@ impl Runtime {
                     self.config.local_asset_roots.as_deref().unwrap_or_default(),
                     true,
                 )?;
-                super::ensure_trusted_path(path)?;
+                firemage_runtime_host_checks::ensure_trusted_path(path)?;
             }
         }
         let spec = &resolved;
         self.validate_dependencies(&row.owner_id, spec).await?;
         let dir = self.directory(&row.id);
         tokio::fs::create_dir_all(&dir).await?;
-        let kernel = spec
-            .kernel
-            .as_ref()
-            .context("kernel required for prepare/start")?;
+        let kernel = spec.kernel.as_ref().expected(
+            firemage_errors::Kind::Invalid,
+            "kernel required for prepare/start",
+        )?;
         {
             let _guard = self.lock("kernels").await;
             let name = self.kernel_name(kernel)?;
             let catalog = firemage_kernels::Catalog::open(&self.config.kernel_dir())?;
             let destination = dir.join("kernel");
+            let staged = name.clone();
             crate::spawn_blocking_operation(move || catalog.copy(&name, &destination)).await??;
+            tracing::debug!(kernel = %staged, "kernel staged");
         }
         if !dir.join("rootfs.ext4").exists() {
             Box::pin(
                 self.materialize_asset(
                     row,
-                    spec.rootfs
-                        .as_ref()
-                        .context("rootfs required for prepare/start")?,
+                    spec.rootfs.as_ref().expected(
+                        firemage_errors::Kind::Invalid,
+                        "rootfs required for prepare/start",
+                    )?,
                     &dir.join("rootfs.ext4"),
                     spec.workload
                         .as_ref()
@@ -92,6 +119,7 @@ impl Runtime {
             .map(|_| firemage_network::tap_mac(&row.id))
             .transpose()?;
         let hardware = self
+            .hardware()
             .hardware_environment(&row.owner_id, &row.id, spec)
             .await?;
         let (files, userdata) = self
@@ -113,7 +141,7 @@ impl Runtime {
             .await?;
         }
         // The boot already carries these values, so its first sync has nothing to push.
-        self.seed_guest_environment(&row.id, hardware);
+        self.hardware().seed_guest_environment(&row.id, hardware);
         Ok(())
     }
     pub(crate) async fn ensure_prepared_assets(
@@ -145,91 +173,14 @@ impl Runtime {
         for name in required {
             let metadata = tokio::fs::symlink_metadata(self.directory(&row.id).join(&name))
                 .await
-                .with_context(|| {
+                .expected(firemage_errors::Kind::Conflict, {
                     format!("snapshot restore requires the original prepared {name}")
                 })?;
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 metadata.is_file(),
                 "snapshot restore requires a regular prepared asset: {name}"
             );
         }
         Ok(())
-    }
-    /// Path Firecracker opens for a staged asset: jails see hard links under /resources.
-    pub(crate) fn resource_location(
-        &self,
-        row: &firemage_orm::vms::Model,
-        spec: &VmSpec,
-        name: &str,
-    ) -> PathBuf {
-        if spec.security.mode == IsolationMode::Jailed {
-            Path::new("/resources").join(name)
-        } else {
-            self.directory(&row.id).join(name)
-        }
-    }
-    /// Stages a VM-directory asset for the VMM, hard-linking it into the jail when required.
-    pub(crate) async fn resource_path(
-        &self,
-        row: &firemage_orm::vms::Model,
-        name: &str,
-        writable: bool,
-    ) -> anyhow::Result<PathBuf> {
-        let spec: VmSpec = serde_json::from_str(&row.spec)?;
-        let source = self.directory(&row.id).join(name);
-        self.resource_path_from(row, &spec, &source, name, writable)
-            .await
-    }
-    /// Stages `source` (a VM-dir asset or a run clone) under the jail name `name`.
-    pub(crate) async fn resource_path_from(
-        &self,
-        row: &firemage_orm::vms::Model,
-        spec: &VmSpec,
-        source: &Path,
-        name: &str,
-        writable: bool,
-    ) -> anyhow::Result<PathBuf> {
-        if spec.security.mode != IsolationMode::Jailed {
-            return Ok(source.to_path_buf());
-        }
-        let destination = self.jail_root(row).join("resources").join(name);
-        if destination.exists() {
-            tokio::fs::remove_file(&destination).await?;
-        }
-        anyhow::ensure!(
-            tokio::fs::symlink_metadata(source).await?.is_file(),
-            "VM asset must be a regular file"
-        );
-        tokio::fs::hard_link(source, &destination)
-            .await
-            .context("jail resources must share the VM data filesystem")?;
-        let (uid, gid, mode) = resource_owner(self.jail_uid(&row.id)?, writable);
-        super::own_as(&destination, uid, gid, mode)?;
-        Ok(self.resource_location(row, spec, name))
-    }
-    pub(crate) async fn jail_file_limit(
-        &self,
-        row: &firemage_orm::vms::Model,
-        spec: &VmSpec,
-    ) -> anyhow::Result<u64> {
-        let mut sizes = Vec::new();
-        for name in super::writable_disks(spec) {
-            sizes.push(
-                tokio::fs::metadata(self.directory(&row.id).join(name))
-                    .await?
-                    .len(),
-            );
-        }
-        super::file_limit(spec, sizes, self.config.serial_max_bytes())
-    }
-}
-
-/// Owner, group and mode for a staged jail resource. Read-only files stay root-owned so an
-/// escaped VMM cannot `chmod` them writable; it reads them through its group.
-pub(super) fn resource_owner(jail_uid: u32, writable: bool) -> (u32, u32, u32) {
-    if writable {
-        (jail_uid, jail_uid, 0o600)
-    } else {
-        (0, jail_uid, 0o440)
     }
 }

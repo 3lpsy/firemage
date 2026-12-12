@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use anyhow::{Context, ensure};
 use std::{
     ffi::CString,
@@ -32,14 +33,26 @@ impl Directory {
             )
         })?;
         let mut directory = Self(unsafe { OwnedFd::from_raw_fd(root) });
+        let mut names = Vec::new();
         for component in path.components() {
             match component {
                 std::path::Component::RootDir => {}
-                std::path::Component::Normal(name) => {
-                    directory = directory.child(name.as_bytes(), false)?
-                }
+                std::path::Component::Normal(name) => names.push(name.as_bytes()),
                 _ => anyhow::bail!("invalid asset root"),
             }
+        }
+        for (index, name) in names.iter().enumerate() {
+            // Ancestors need only search permission, as in path resolution; the root is read.
+            let access = if index + 1 == names.len() {
+                libc::O_RDONLY
+            } else {
+                libc::O_PATH
+            };
+            directory = Self(
+                directory
+                    .open_file(name, access | libc::O_DIRECTORY, false)?
+                    .into(),
+            );
         }
         Ok(directory)
     }
@@ -171,15 +184,21 @@ impl Directory {
     ) -> io::Result<()> {
         let name = cstring(name)?;
         let target = cstring(target)?;
-        check(unsafe {
-            libc::renameat2(
+        let flags = if exchange { libc::RENAME_EXCHANGE } else { 0 };
+        // The raw syscall: static musl builds of the guest have no renameat2 wrapper.
+        let result = unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
                 self.fd(),
                 name.as_ptr(),
                 destination.fd(),
                 target.as_ptr(),
-                if exchange { libc::RENAME_EXCHANGE } else { 0 },
+                flags,
             )
-        })?;
+        };
+        if result < 0 {
+            return Err(io::Error::last_os_error());
+        }
         Ok(())
     }
 

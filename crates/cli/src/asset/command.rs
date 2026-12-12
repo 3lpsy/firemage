@@ -1,5 +1,6 @@
-use crate::backend::Backend;
 use anyhow::Context;
+use firemage_cli_support::backend::Backend;
+use firemage_cli_support::{outbound_args, print, resolve, save_new, upload, upsert};
 use firemage_wire::{FileAssetImport, FileAssetReplace, FileAssetUpload, ensure_asset_alias};
 use std::path::PathBuf;
 
@@ -39,7 +40,7 @@ pub enum Command {
     /// Fetch a file from an HTTPS URL on the host.
     Import {
         #[command(flatten)]
-        connection: crate::outbound_args::OutboundArgs,
+        connection: outbound_args::OutboundArgs,
         url: String,
         #[arg(long)]
         alias: String,
@@ -86,22 +87,22 @@ fn basename(file: &std::path::Path, what: &str) -> anyhow::Result<String> {
 
 pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
     match command {
-        Command::List => crate::print(&backend.file_assets().await?),
+        Command::List => print(&backend.file_assets().await?),
         Command::Source { id, file } => {
-            let id = crate::resolve::asset(backend, &id).await?;
+            let id = resolve::asset(backend, &id).await?;
             match file {
                 Some(file) => super::source::edit(&id, &file, backend).await,
-                None => crate::print(&backend.file_asset_source(&id).await?),
+                None => print(&backend.file_asset_source(&id).await?),
             }
         }
         Command::Refresh { id } => {
-            let id = crate::resolve::asset(backend, &id).await?;
-            crate::print(&backend.refresh_file_asset(&id).await?)
+            let id = resolve::asset(backend, &id).await?;
+            print(&backend.refresh_file_asset(&id).await?)
         }
         Command::Git(args) => super::source::git(args, backend).await,
         Command::Get { id } => {
-            let id = crate::resolve::asset(backend, &id).await?;
-            crate::print(&backend.file_asset(&id).await?)
+            let id = resolve::asset(backend, &id).await?;
+            print(&backend.file_asset(&id).await?)
         }
         Command::Upload {
             file,
@@ -121,11 +122,11 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
             if !replace {
                 firemage_wire::ensure_alias("asset alias", &input.alias)?;
             }
-            let bytes = crate::upload::read(&file, backend.asset_max_bytes().await?, true)?;
+            let bytes = upload::read(&file, backend.asset_max_bytes().await?, true)?;
             if replace {
-                crate::print(&crate::upsert::asset(backend, input, bytes).await?)
+                print(&upsert::asset(backend, input, bytes).await?)
             } else {
-                crate::print(&backend.upload_file_asset(input, bytes).await?)
+                print(&backend.upload_file_asset(input, bytes).await?)
             }
         }
         Command::Import {
@@ -147,18 +148,18 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
             };
             input.validate()?;
             if replace {
-                crate::print(&crate::upsert::asset_import(backend, input).await?)
+                print(&upsert::asset_import(backend, input).await?)
             } else {
-                crate::print(&backend.import_file_asset(input).await?)
+                print(&backend.import_file_asset(input).await?)
             }
         }
         Command::Alias { id, alias } => {
-            let id = crate::resolve::asset(backend, &id).await?;
+            let id = resolve::asset(backend, &id).await?;
             ensure_asset_alias(&alias)?;
-            crate::print(&backend.alias_file_asset(&id, alias).await?)
+            print(&backend.alias_file_asset(&id, alias).await?)
         }
         Command::Replace { id, file, filename } => {
-            let id = crate::resolve::asset(backend, &id).await?;
+            let id = resolve::asset(backend, &id).await?;
             let input = FileAssetReplace {
                 filename: Some(match filename {
                     Some(name) => name,
@@ -166,15 +167,15 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
                 }),
             };
             input.validate()?;
-            let bytes = crate::upload::read(&file, backend.asset_max_bytes().await?, true)?;
-            crate::print(&backend.replace_file_asset(&id, input, bytes).await?)
+            let bytes = upload::read(&file, backend.asset_max_bytes().await?, true)?;
+            print(&backend.replace_file_asset(&id, input, bytes).await?)
         }
         Command::Download { id, output } => {
-            let id = crate::resolve::asset(backend, &id).await?;
-            crate::save_new(&output, &backend.file_asset_content(&id).await?)
+            let id = resolve::asset(backend, &id).await?;
+            save_new(&output, &backend.file_asset_content(&id).await?)
         }
         Command::Delete { id } => {
-            let id = crate::resolve::asset(backend, &id).await?;
+            let id = resolve::asset(backend, &id).await?;
             backend.delete_file_asset(&id).await
         }
     }

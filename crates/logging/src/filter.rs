@@ -112,5 +112,4 @@ pub(crate) fn secret_cap() -> Targets {
 }
 
 #[cfg(test)]
-#[path = "tests/filter_tests.rs"]
 mod tests;

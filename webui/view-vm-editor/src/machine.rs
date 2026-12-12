@@ -13,6 +13,7 @@ pub fn Machine(
 ) -> Element {
     let Fields {
         name,
+        description,
         vcpus,
         memory,
         mut keep_latest,
@@ -36,7 +37,8 @@ pub fn Machine(
             Field { label: "Memory (MiB)", id: "vm-memory", value: memory, kind: "number", required: true, disabled: active }
         }
         AliasHint { kind: "VM name", value: name(), previous }
-        if existing { p { class: "small muted", "Name applies now. vCPU count, memory and VM type require restart." } }
+        Field { label: "Description", id: "vm-description", value: description, placeholder: "What this VM is for" }
+        if existing { p { class: "small muted", "Name and description apply now. vCPU count, memory and VM type require restart." } }
         div { class: "radio-group vm-form-kind",
             for (value, label) in [("job", "Job"), ("persistent", "Persistent")] {
                 label { input { r#type: "radio", name: "vm-kind", value, checked: effective == value, disabled: active,
@@ -73,7 +75,7 @@ pub fn Machine(
             Field { label: "Firecracker socket on host", id: "vm-socket", value: socket, disabled: existing, required: true }
             p { class: "small muted", "External process mode requires server opt-in. The process owner manages isolation and limits." }
         } else if isolation_open() && !existing {
-            firemage_webui_view_security::IsolationMode { value: isolation }
+            firemage_webui_component_security::IsolationMode { value: isolation }
         }
     }
 }

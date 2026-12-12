@@ -1,5 +1,5 @@
 use crate::{Decision, DestinationDns, RuleAction, is_glob_match, is_host_pattern};
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use firemage_outbound_types::OutboundConnection;
 use ipnet::IpNet;
 use serde::{Deserialize, Serialize};
@@ -55,17 +55,17 @@ pub struct SocksRule {
 
 impl SocksRule {
     pub fn validate(&self) -> Result<()> {
-        ensure!(
+        firemage_errors::ensure_valid!(
             self.ports.first != 0 && self.ports.first <= self.ports.last,
             "invalid SOCKS destination port range"
         );
         if let SocksDestination::Host { host } = &self.destination {
-            ensure!(
+            firemage_errors::ensure_valid!(
                 is_host_pattern(host) && host.parse::<IpAddr>().is_err(),
                 "SOCKS host selector must be a hostname pattern; use a network for IP destinations"
             );
         }
-        ensure!(
+        firemage_errors::ensure_valid!(
             self.allowed_ips.len() <= 64,
             "too many SOCKS destination networks"
         );
@@ -76,17 +76,17 @@ impl SocksRule {
             firemage_network_types::canonical_net(cidr)?;
         }
         if self.action == RuleAction::Deny {
-            ensure!(
+            firemage_errors::ensure_valid!(
                 self.connection.is_none() && self.allowed_ips.is_empty(),
                 "SOCKS deny rules cannot carry forwarding settings"
             );
         } else {
             let connection = self.connection.as_ref().ok_or_else(|| {
-                anyhow::anyhow!("SOCKS allow rules require an explicit connection")
+                firemage_errors::invalid!("SOCKS allow rules require an explicit connection")
             })?;
             connection.validate()?;
             if !self.allowed_ips.is_empty() {
-                ensure!(
+                firemage_errors::ensure_valid!(
                     connection.dns != Some(DestinationDns::Proxy),
                     "SOCKS destination CIDRs require server DNS"
                 );
@@ -158,27 +158,27 @@ impl Default for SocksLimits {
 
 impl SocksLimits {
     pub fn validate(&self) -> Result<()> {
-        ensure!(
+        firemage_errors::ensure_valid!(
             (1..=1024).contains(&self.connections),
             "invalid SOCKS connection limit"
         );
-        ensure!(
+        firemage_errors::ensure_valid!(
             (1..=256).contains(&self.associations),
             "invalid SOCKS association limit"
         );
-        ensure!(
+        firemage_errors::ensure_valid!(
             (1..=64).contains(&self.flows_per_association),
             "invalid SOCKS flow limit"
         );
-        ensure!(
+        firemage_errors::ensure_valid!(
             (1..=256).contains(&self.queued_datagrams),
             "invalid SOCKS queue limit"
         );
-        ensure!(
+        firemage_errors::ensure_valid!(
             (10..=86400).contains(&self.idle_secs),
             "invalid SOCKS idle timeout"
         );
-        ensure!(
+        firemage_errors::ensure_valid!(
             (1024..=(1_u64 << 40)).contains(&self.bytes_per_connection),
             "invalid SOCKS byte limit"
         );
@@ -200,11 +200,11 @@ pub struct SocksListener {
 
 impl SocksListener {
     pub fn validate(&self) -> Result<()> {
-        ensure!(
+        firemage_errors::ensure_valid!(
             self.port >= 1024 && self.port != firemage_network_types::CREDENTIAL_BROKER_PORT,
             "invalid or reserved SOCKS listener port"
         );
-        ensure!(
+        firemage_errors::ensure_valid!(
             self.tcp || self.udp,
             "SOCKS listener must enable TCP or UDP"
         );

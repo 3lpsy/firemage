@@ -31,7 +31,7 @@ pub fn ensure_static(path: &Path) -> anyhow::Result<()> {
     if header[..4] != *b"\x7fELF" || header[4] != 2 || header[5] != 1 || !is_executable {
         return Err(not_elf());
     }
-    let (offset, count) = (u64_at(&header, 32), u64::from(u16_at(&header, 56)));
+    let (offset, count) = (u64_at(&header, 32)?, u64::from(u16_at(&header, 56)));
     anyhow::ensure!(
         u64::from(u16_at(&header, 54)) == PHENT_SIZE && count <= MAX_PHNUM,
         "{shown} has an invalid ELF program header table"
@@ -51,7 +51,7 @@ pub fn ensure_static(path: &Path) -> anyhow::Result<()> {
         None => Ok(()),
         Some(entry) => anyhow::bail!(
             "{shown} is dynamically linked (loader {}); jailed VMs need a statically linked Firecracker such as the official release binary",
-            loader(&file, length, u64_at(entry, 8), u64_at(entry, 32))
+            loader(&file, length, u64_at(entry, 8)?, u64_at(entry, 32)?)
         ),
     }
 }
@@ -77,6 +77,11 @@ fn u16_at(bytes: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([bytes[at], bytes[at + 1]])
 }
 
-fn u64_at(bytes: &[u8], at: usize) -> u64 {
-    u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
+fn u64_at(bytes: &[u8], at: usize) -> anyhow::Result<u64> {
+    bytes
+        .get(at..)
+        .and_then(|tail| tail.first_chunk::<8>())
+        .copied()
+        .map(u64::from_le_bytes)
+        .context("truncated ELF integer")
 }

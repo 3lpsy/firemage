@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::progress::Channel;
 use serde_json::{Value, json};
 use std::{

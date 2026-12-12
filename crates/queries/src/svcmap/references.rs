@@ -48,15 +48,15 @@ pub(crate) async fn validate_vm_services(
             .routes
             .iter()
             .find(|route| route.id == attachment.route_id)
-            .ok_or_else(|| anyhow::anyhow!("service route not found"))?;
+            .ok_or_else(|| firemage_errors::invalid!("service route not found"))?;
         let complete: firemage_wire::VmSpec = serde_json::from_str(&row.spec)?;
         complete
             .network
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("service requires a managed network"))?
+            .ok_or_else(|| firemage_errors::invalid!("service requires a managed network"))?
             .ensure_service_family(route.guest_family)?;
         for reference in service_map_references(db, &row.owner_id, &map.id).await? {
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 reference.vm_id == row.id || reference.route_id != attachment.route_id,
                 "service route is already attached"
             );

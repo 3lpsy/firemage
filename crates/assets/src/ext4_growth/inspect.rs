@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use anyhow::Context;
 use std::{
     fs::{File, OpenOptions},
@@ -15,7 +16,7 @@ pub(super) fn lock_marker(file: File) -> anyhow::Result<File> {
         file.metadata()?.is_file(),
         "root resize marker must be a regular file"
     );
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0,
         "root resize is still in progress: {}",
         std::io::Error::last_os_error()
@@ -50,7 +51,7 @@ pub(super) fn open_disk(path: &Path, writable: bool) -> anyhow::Result<File> {
 }
 
 pub(super) fn target_bytes(size_mib: u64) -> anyhow::Result<u64> {
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         (16..=firemage_wire::MAX_OCI_DISK_MIB).contains(&size_mib),
         "OCI disk size must be 16-65536 MiB"
     );
@@ -64,16 +65,25 @@ pub(super) fn filesystem_bytes(file: &File) -> anyhow::Result<u64> {
     let mut block = [0; 1024];
     file.read_exact_at(&mut block, 1024)?;
     anyhow::ensure!(block[0x38..0x3a] == [0x53, 0xef], "root disk is not ext4");
-    let word = |offset| u32::from_le_bytes(block[offset..offset + 4].try_into().unwrap());
+    let word = |offset: usize| {
+        block
+            .get(offset..)
+            .and_then(|tail| tail.first_chunk::<4>())
+            .copied()
+            .map(u32::from_le_bytes)
+            .context("truncated ext4 superblock")
+    };
     anyhow::ensure!(
-        word(0x60) & 0x8 == 0 && block[0xd0..0xe0].iter().all(|byte| *byte == 0) && word(0xe4) == 0,
+        word(0x60)? & 0x8 == 0
+            && block[0xd0..0xe0].iter().all(|byte| *byte == 0)
+            && word(0xe4)? == 0,
         "root disk must be self-contained; external ext4 journals are not supported"
     );
-    let exponent = word(0x18);
+    let exponent = word(0x18)?;
     anyhow::ensure!(exponent <= 6, "invalid ext4 block size");
-    let mut blocks = u64::from(word(0x4));
-    if word(0x60) & 0x80 != 0 {
-        blocks |= u64::from(word(0x150)) << 32;
+    let mut blocks = u64::from(word(0x4)?);
+    if word(0x60)? & 0x80 != 0 {
+        blocks |= u64::from(word(0x150)?) << 32;
     }
     anyhow::ensure!(blocks > 0, "invalid ext4 block count");
     blocks
@@ -92,7 +102,7 @@ pub fn is_ext4_growth_required(path: &Path, size_mib: u64) -> anyhow::Result<boo
         filesystem <= length,
         "ext4 filesystem exceeds its root disk"
     );
-    anyhow::ensure!(length <= target, "root disk cannot shrink");
+    firemage_errors::ensure_valid!(length <= target, "root disk cannot shrink");
     let pending = match std::fs::symlink_metadata(marker_path(path)) {
         Ok(metadata) => {
             anyhow::ensure!(

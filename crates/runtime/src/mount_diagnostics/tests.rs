@@ -228,3 +228,5 @@ fn stale_success_cannot_erase_a_newer_binding_failure_or_resolve_its_issues() {
     assert_eq!(value.retained[0].resolved_at_ms, None);
     assert_eq!(value.current.observed_at_ms, 20);
 }
+
+mod resolution;

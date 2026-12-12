@@ -1,5 +1,6 @@
-use super::state::{Map, Session};
+#![allow(unsafe_code)]
 use crate::Runtime;
+use firemage_runtime_svcmap::{Map, Session};
 use firemage_svcmap_worker::WorkerConfig;
 use firemage_wire::ServiceMapDefinition;
 use std::sync::{Arc, atomic::AtomicBool};
@@ -124,6 +125,12 @@ impl Runtime {
             .clone();
         let generation =
             u64::from_le_bytes(uuid::Uuid::new_v4().as_bytes()[..8].try_into()?).max(1);
+        let worker_vms = firemage_logging::WorkerVms::bind(
+            "service",
+            generation.to_string(),
+            firemage_vm_log_layer::VmLogSource::Service,
+            firemage_runtime_svcmap::target_vms(&targets),
+        );
         let session = Arc::new(Session {
             blocked_vms: self.services.blocked_vms.clone(),
             id: id.into(),
@@ -146,6 +153,7 @@ impl Runtime {
             pending_events: Default::default(),
             last_events: Default::default(),
             definition: definition.clone(),
+            worker_vms: Some(worker_vms),
         });
         let uid = policy
             .worker_uid
@@ -166,10 +174,10 @@ impl Runtime {
         let tcp = if definition.listener.is_udp() {
             None
         } else {
-            Some(super::sockets::bind_tcp(bind.socket_addr())?)
+            Some(firemage_runtime_svcmap::bind_tcp(bind.socket_addr())?)
         };
         let udp = if definition.listener.is_udp() {
-            Some(super::sockets::bind_udp(bind.socket_addr())?)
+            Some(firemage_runtime_svcmap::bind_udp(bind.socket_addr())?)
         } else {
             None
         };
@@ -205,7 +213,7 @@ impl Runtime {
             .collect();
         session.spawn_event_writer(Arc::downgrade(&worker));
         if let Some(socket) = udp {
-            super::udp::spawn(session.clone(), worker.clone(), socket);
+            firemage_runtime_svcmap::udp::spawn(session.clone(), worker.clone(), socket);
         }
         let mut maps = self.services.maps.lock().await;
         if !self

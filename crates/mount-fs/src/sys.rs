@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use std::ffi::{CStr, CString};
 use std::fs::File;
 use std::io;
@@ -13,6 +14,30 @@ pub(crate) fn cvt(ret: libc::c_int) -> io::Result<libc::c_int> {
     } else {
         Ok(ret)
     }
+}
+
+// The raw syscall: static musl builds of the guest have no renameat2 wrapper.
+pub(crate) fn rename_at(
+    from_directory: RawFd,
+    from: &CStr,
+    to_directory: RawFd,
+    to: &CStr,
+    flags: u32,
+) -> io::Result<()> {
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            from_directory,
+            from.as_ptr(),
+            to_directory,
+            to.as_ptr(),
+            flags,
+        )
+    };
+    if result < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 pub(crate) fn open_beneath(root: RawFd, path: &[u8], flags: i32) -> io::Result<OwnedFd> {
@@ -116,7 +141,7 @@ pub(crate) fn list_bounded(
     Ok(names)
 }
 
-pub(crate) fn same(a: &libc::stat, b: &libc::stat) -> bool {
+pub(crate) fn is_same(a: &libc::stat, b: &libc::stat) -> bool {
     a.st_dev == b.st_dev
         && a.st_ino == b.st_ino
         && a.st_size == b.st_size

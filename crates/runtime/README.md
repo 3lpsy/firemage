@@ -1,5 +1,6 @@
 VM lifecycle, live configuration, assets and managed guest networking.
 
+- [runtime-credentials](../runtime-credentials) coordinates managed identities, server trust and VM credential workers.
 - Owner checks and shared edit classification cover API, CLI, attachment editors and imports; full edits accept the revision returned with their spec.
 - Per-VM and catalog journals reconcile committed desired state after interruption. Mount revocation blocks admission and cancels transfers before waiting for edit locks; the guest never authorizes host access.
 - Managed mount control captures a run token and boot binding generations. Blocking attachments share a 300-second initial barrier; Background admission starts after userdata release. A per-VM controller observes independent binding health without changing VMM state or terminal availability.

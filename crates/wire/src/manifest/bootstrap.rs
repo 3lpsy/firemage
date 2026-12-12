@@ -16,8 +16,10 @@ impl ManifestDocument {
         let mut graph = BTreeMap::new();
         for (name, source) in &self.secret_sources {
             crate::ensure_name(name)?;
-            source.ensure_valid().map_err(anyhow::Error::msg)?;
-            anyhow::ensure!(
+            source
+                .ensure_valid()
+                .map_err(|error| firemage_errors::invalid!("{error}"))?;
+            firemage_errors::ensure_valid!(
                 self.secrets.contains(name),
                 "remote Secret source must be declared in secrets"
             );
@@ -72,11 +74,11 @@ fn visit(
     if done.contains(node) || !graph.contains_key(node) {
         return Ok(());
     }
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         pending.len() < 32,
         "manifest credential dependency chain exceeds 32 resources"
     );
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         pending.insert(node.clone()),
         "manifest credential dependency cycle at {node:?}"
     );

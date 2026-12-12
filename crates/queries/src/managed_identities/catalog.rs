@@ -89,7 +89,7 @@ async fn insert_revision(
     metadata: &IdentityRevision,
 ) -> anyhow::Result<()> {
     let revision = i64::try_from(metadata.revision)?;
-    anyhow::ensure!(revision > 0, "invalid credential revision");
+    firemage_errors::ensure_valid!(revision > 0, "invalid credential revision");
     revisions::ActiveModel {
         owner_id: Set(owner.into()),
         identity_id: Set(id.into()),
@@ -133,7 +133,7 @@ pub async fn rotate_managed_identity(
     firemage_wire::ensure_identity_text(description, 2048, "description")?;
     let tx = db.begin().await?;
     let row = managed_identity(&tx, owner, id).await?;
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         metadata.revision == u64::try_from(row.active_revision)? + 1,
         "invalid new credential revision"
     );
@@ -206,7 +206,7 @@ pub async fn delete_managed_identity(
 ) -> anyhow::Result<()> {
     let tx = db.begin().await?;
     managed_identity(&tx, owner, id).await?;
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         bindings::Entity::find()
             .filter(bindings::Column::OwnerId.eq(owner))
             .filter(bindings::Column::IdentityId.eq(id))

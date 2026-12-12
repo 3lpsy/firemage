@@ -1,4 +1,5 @@
-use crate::backend::Backend;
+use firemage_cli_support::backend::Backend;
+use firemage_cli_support::{print, toml_file};
 use std::path::PathBuf;
 #[derive(clap::Subcommand)]
 pub enum Command {
@@ -90,18 +91,18 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
             )
             .await
         }
-        Command::Retry { id, vm } => crate::print(
+        Command::Retry { id, vm } => print(
             &backend
                 .retry_mount(&vm, &resolve(backend, &id).await?)
                 .await?,
         ),
-        Command::Issues { id, vm } => crate::print(
+        Command::Issues { id, vm } => print(
             &backend
                 .mount_diagnostics(&vm, &resolve(backend, &id).await?)
                 .await?,
         ),
         Command::Status { id } => {
-            crate::print(&backend.mount_status(&resolve(backend, &id).await?).await?)
+            print(&backend.mount_status(&resolve(backend, &id).await?).await?)
         }
         Command::Grant { id, user, write } => {
             backend
@@ -120,24 +121,20 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
                 .await
         }
         Command::Attachments { vm, file } => {
-            crate::print(&backend.mount_assign(&vm, crate::toml_file(&file)?).await?)
+            print(&backend.mount_assign(&vm, toml_file(&file)?).await?)
         }
-        Command::List => crate::print(&backend.catalog_mounts().await?),
-        Command::Get { id } => {
-            crate::print(&backend.catalog_mount(&resolve(backend, &id).await?).await?)
-        }
-        Command::Create { file } => {
-            crate::print(&backend.create_mount(crate::toml_file(&file)?).await?)
-        }
+        Command::List => print(&backend.catalog_mounts().await?),
+        Command::Get { id } => print(&backend.catalog_mount(&resolve(backend, &id).await?).await?),
+        Command::Create { file } => print(&backend.create_mount(toml_file(&file)?).await?),
         Command::Update { id, file, revision } => {
             let id = resolve(backend, &id).await?;
-            crate::print(
+            print(
                 &backend
                     .update_mount(
                         &id,
                         firemage_wire::MountUpdate {
                             revision,
-                            definition: crate::toml_file(&file)?,
+                            definition: toml_file(&file)?,
                         },
                     )
                     .await?,

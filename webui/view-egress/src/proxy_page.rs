@@ -50,7 +50,7 @@ pub fn ProxyPage(
     let mut busy = use_signal(|| false);
     let mut error = use_signal(String::new);
     if !auth.is_admin() {
-        return rsx! { AccessRequired { resource: "an upstream proxy", href: "#egress/proxies", page: "Egress" } };
+        return rsx! { AccessRequired { resource: "an upstream proxy", href: "/egress/proxies", page: "Egress" } };
     }
     let draft = ProxyDraft {
         alias: alias(),
@@ -66,14 +66,14 @@ pub fn ProxyPage(
     let existing = !id.is_empty();
     let stored = existing.then(|| initial.alias.clone());
     let previous = stored.clone();
-    let catalog = Crumb::link("Upstream proxies", "#egress/proxies");
+    let catalog = Crumb::link("Upstream proxies", "/egress/proxies");
     let heading = FormHeading {
         crumbs: if selecting {
-            vec![Crumb::link("Back to policy draft", "#egress/policies")]
+            vec![Crumb::link("Back to policy draft", "/egress/policies")]
         } else if existing {
             vec![
                 catalog,
-                Crumb::link(initial.alias, format!("#egress/proxies/{id}")),
+                Crumb::link(initial.alias, format!("/egress/proxies/{id}")),
             ]
         } else {
             vec![catalog]

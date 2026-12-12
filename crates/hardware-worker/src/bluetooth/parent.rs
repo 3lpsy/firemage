@@ -12,10 +12,12 @@ use std::{
     time::Duration,
 };
 
+/// `label` names the worker in relayed log lines; it must be unique among running workers.
 pub async fn spawn_bluetooth(
     uid: u32,
     gid: u32,
     generation: u64,
+    label: &str,
     authority: Arc<BluetoothAuthority>,
 ) -> Result<WorkerHandle> {
     ensure!(generation > 0, "invalid hardware generation");
@@ -29,7 +31,7 @@ pub async fn spawn_bluetooth(
             cgroup_fd: None,
             label: firemage_logging::WorkerLabel {
                 kind: "bluetooth",
-                id: generation.to_string(),
+                id: label.to_owned(),
             },
         },
         &child,
@@ -97,7 +99,7 @@ async fn supervise(
             _=cancel.cancelled()=>{is_requested=true;break},
             _=tick.tick()=>{
                 if !matches!(process.try_wait(),Ok(None)){break;}
-                let active=!connections.lock().unwrap().is_empty();
+                let Ok(active) = connections.lock().map(|connections| !connections.is_empty()) else { break; };
                 if active {let _=authority.renew().await;}
             },
             Some(_)=tasks.join_next(),if !tasks.is_empty()=>{},
@@ -108,6 +110,7 @@ async fn supervise(
             },
             message=channel.receive::<Worker>()=>{
                 let Ok((message,fd))=message else{break;};
+                let Ok(mut live) = connections.lock() else { break; };
                 match (message,fd){
                     (Worker::Ready,None)=>{if let Some(ready)=ready.take(){let _=ready.send(());}else{break;}},
                     (Worker::BluetoothRequest{request,length},Some(fd))=>{
@@ -115,7 +118,7 @@ async fn supervise(
                         highest=highest.max(request);seen.retain(|id|*id>highest.saturating_sub(16384));
                         let operation=crate::payload::read_bytes(fd,length).and_then(|bytes|Ok(serde_json::from_slice::<BluetoothRequest>(&bytes)?));
                         let Ok(operation)=operation else{break;};
-                        if connections.lock().unwrap().is_empty()&&!matches!(operation,BluetoothRequest::Objects){break;}
+                        if live.is_empty()&&!matches!(operation,BluetoothRequest::Objects){break;}
                         let channel=channel.clone();let authority=authority.clone();
                         tasks.spawn(async move{
                             let reply=tokio::time::timeout(Duration::from_secs(10),authority.request(operation)).await;
@@ -127,8 +130,8 @@ async fn supervise(
                             let _=tokio::time::timeout(Duration::from_secs(5),result).await;
                         });
                     }
-                    (Worker::Denied{connection:0},None)=>{if !connections.lock().unwrap().is_empty(){authority.denied();}},
-                    (Worker::Closed{connection,bytes_up,bytes_down},None)=>{if let Some(connection)=connections.lock().unwrap().remove(&connection){connection.cancel.cancel();let _=connection.finished.send((bytes_up,bytes_down));}},
+                    (Worker::Denied{connection:0},None)=>{if !live.is_empty(){authority.denied();}},
+                    (Worker::Closed{connection,bytes_up,bytes_down},None)=>{if let Some(connection)=live.remove(&connection){connection.cancel.cancel();let _=connection.finished.send((bytes_up,bytes_down));}},
                     _=>break,
                 }
             }
@@ -136,7 +139,11 @@ async fn supervise(
     }
     authority.revoke();
     cancel.cancel();
-    for connection in connections.lock().unwrap().values() {
+    for connection in connections
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .values()
+    {
         connection.cancel.cancel();
     }
     let _ = tokio::time::timeout(
@@ -149,5 +156,8 @@ async fn supervise(
     let _ = process.kill();
     let _ = process.wait();
     process.report_exit(is_requested).await;
-    connections.lock().unwrap().clear();
+    connections
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
 }

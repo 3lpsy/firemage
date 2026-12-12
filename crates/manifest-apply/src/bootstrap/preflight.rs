@@ -38,7 +38,7 @@ pub(crate) async fn preflight(
         {
             *proxy = proxies
                 .get(proxy)
-                .ok_or_else(|| anyhow::anyhow!("manifest Vault proxy alias not found"))?
+                .ok_or_else(|| firemage_errors::invalid!("manifest Vault proxy alias not found"))?
                 .clone();
         }
         if matches!(source, ProviderSource::Ec2ImdsV2 { .. }) {
@@ -51,7 +51,7 @@ pub(crate) async fn preflight(
         let mut source = source.clone();
         source.provider = providers
             .get(&source.provider)
-            .ok_or_else(|| anyhow::anyhow!("manifest Vault provider name not found"))?
+            .ok_or_else(|| firemage_errors::invalid!("manifest Vault provider name not found"))?
             .clone();
         secret_sources.push((name.clone(), SecretSource::VaultKv(source)));
     }

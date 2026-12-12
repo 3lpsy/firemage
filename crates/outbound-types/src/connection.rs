@@ -27,7 +27,7 @@ impl OutboundConnection {
 
     pub fn validate(&self) -> anyhow::Result<()> {
         self.route.validate()?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !self.route.is_direct() || self.dns != Some(DestinationDns::Proxy),
             "proxy DNS requires an outbound proxy"
         );
@@ -44,7 +44,7 @@ impl OutboundConnection {
             return Ok(DestinationDns::Server);
         }
         self.dns.or(proxy_default).ok_or_else(|| {
-            anyhow::anyhow!(
+            firemage_errors::invalid!(
                 "selected proxy has no DNS setting; migrate its destination DNS before use"
             )
         })

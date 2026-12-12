@@ -85,5 +85,4 @@ impl Runtime {
 }
 
 #[cfg(test)]
-#[path = "tests/attachment_edit_tests.rs"]
 mod tests;

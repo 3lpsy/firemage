@@ -1,0 +1,19 @@
+[package]
+name = "firemage-manifest-bundle"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+firemage-errors = { workspace = true }
+anyhow = { workspace = true }
+base64 = { workspace = true }
+hex = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+firemage-manifest = { workspace = true }
+firemage-wire = { workspace = true }
+
+[lints]
+workspace = true

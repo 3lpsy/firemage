@@ -1,5 +1,6 @@
-use super::state::Target;
 use crate::Runtime;
+use crate::state_lock::StateLock;
+use firemage_runtime_svcmap::Target;
 use firemage_wire::{ServiceMapDefinition, VmSpec};
 use std::collections::BTreeMap;
 use tokio_util::sync::CancellationToken;
@@ -19,8 +20,7 @@ impl Runtime {
                 || self
                     .services
                     .blocked_vms
-                    .lock()
-                    .expect("service blocked VMs")
+                    .lock_checked("service blocked VMs")?
                     .contains(&vm.id)
             {
                 continue;
@@ -30,7 +30,7 @@ impl Runtime {
             let (Some(pid), Some(process_start)) = (vm.pid, vm.process_start) else {
                 continue;
             };
-            if !crate::process::is_alive(pid, &process_start) {
+            if !firemage_runtime_process::is_alive(pid, &process_start) {
                 continue;
             }
             let Some(network) = &spec.network else {
@@ -40,7 +40,7 @@ impl Runtime {
                 .routes
                 .iter()
                 .find(|route| route.id == reference.route_id)
-                .ok_or_else(|| anyhow::anyhow!("service route missing"))?;
+                .ok_or_else(|| firemage_errors::conflict!("service route missing"))?;
             let network_row = firemage_queries::network(&self.db, owner, &network.network).await?;
             let network_definition: firemage_wire::NetworkSpec =
                 serde_json::from_str(&network_row.spec)?;
@@ -51,7 +51,7 @@ impl Runtime {
                 firemage_wire::GuestFamily::Ipv6 => identity.for_ipv6(true),
             }
             .ok_or_else(|| {
-                anyhow::anyhow!("service guest address family is not enabled on the VM")
+                firemage_errors::invalid!("service guest address family is not enabled on the VM")
             })?;
             let run = firemage_queries::active_run(&self.db, owner, &reference.vm_id).await?;
             if spec.kind().is_job() && run.is_none() {

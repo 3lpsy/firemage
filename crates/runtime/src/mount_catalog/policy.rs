@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::Runtime;
 use firemage_wire::{MountDefinition, MountSource};
 use std::{os::unix::fs::MetadataExt, path::Path};
@@ -8,21 +9,23 @@ impl Runtime {
         owner: &str,
         definition: &mut MountDefinition,
     ) -> anyhow::Result<String> {
-        definition.ensure_valid().map_err(anyhow::Error::msg)?;
+        definition
+            .ensure_valid()
+            .map_err(|error| firemage_errors::invalid!("{error}"))?;
         if let MountSource::S3 {
             connection,
             upstream_proxy,
             ..
         } = &definition.source
         {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 connection.is_some() && upstream_proxy.is_none(),
                 "S3 source connection must explicitly select Direct or an owned proxy; upstream_proxy requires migration"
             );
         }
         let policy = self.config.mount_policy();
         let limits = &definition.limits;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             limits.max_bytes_per_second <= policy.limits.max_bytes_per_second
                 && limits.max_entries <= policy.limits.max_entries
                 && limits.max_file_bytes <= policy.limits.max_file_bytes
@@ -47,7 +50,7 @@ impl Runtime {
                     (value > 0).then_some(value)
                 })
                 .ok_or_else(|| anyhow::anyhow!("configure a non-root mount worker gid"))?;
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 definition.permissions.uid.is_none_or(|v| v == uid)
                     && definition.permissions.gid.is_none_or(|v| v == gid),
                 "mount identity exceeds host grant"
@@ -65,21 +68,26 @@ impl Runtime {
                         std::fs::canonicalize(&grant.path)
                             .is_ok_and(|root| resolved.starts_with(root))
                     })
-                    .ok_or_else(|| anyhow::anyhow!("mount source is outside allowed host roots"))?;
+                    .ok_or_else(|| {
+                        firemage_errors::invalid!("mount source is outside allowed host roots")
+                    })?;
                 let data = std::fs::canonicalize(self.config.data_dir())?;
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     !is_directory_overlap(&resolved, &data)?,
                     "mount must not expose the host data directory"
                 );
                 for reserved in ["/proc", "/sys", "/dev", "/run", "/etc", "/root", "/boot"] {
-                    anyhow::ensure!(
+                    firemage_errors::ensure_valid!(
                         !is_directory_overlap(&resolved, Path::new(reserved))?,
                         "mount source overlaps protected host files"
                     );
                 }
                 let metadata = std::fs::metadata(&resolved)?;
-                anyhow::ensure!(metadata.is_dir(), "mount source must be a directory");
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
+                    metadata.is_dir(),
+                    "mount source must be a directory"
+                );
+                firemage_errors::ensure_valid!(
                     definition
                         .permissions
                         .uid
@@ -99,7 +107,7 @@ impl Runtime {
                 Ok(format!("local:{}:{}", metadata.dev(), metadata.ino()))
             }
             MountSource::Remote { endpoint_id } => {
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     policy.allow_remote,
                     "remote directory mounts are disabled by host policy"
                 );
@@ -124,9 +132,9 @@ impl Runtime {
                             && is_prefix(prefix, &grant.prefix)
                     })
                     .ok_or_else(|| {
-                        anyhow::anyhow!("object storage source is outside host grants")
+                        firemage_errors::invalid!("object storage source is outside host grants")
                     })?;
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     origin.username().is_empty()
                         && origin.password().is_none()
                         && origin.path() == "/"
@@ -134,7 +142,7 @@ impl Runtime {
                         && origin.fragment().is_none(),
                     "invalid object storage origin"
                 );
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     !grant.require_proxy
                         || connection.as_ref().is_some_and(|connection| matches!(
                             connection.route,
@@ -155,7 +163,7 @@ impl Runtime {
                     firemage_queries::credential_provider(&self.db, owner, credential_provider)
                         .await?;
                 let source: firemage_wire::ProviderSource = serde_json::from_str(&provider.spec)?;
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     source.is_aws_provider(),
                     "object storage requires an AWS credential provider"
                 );
@@ -174,7 +182,7 @@ impl Runtime {
         mounts: &[firemage_orm::mounts::Model],
     ) -> anyhow::Result<()> {
         for row in mounts.iter().filter(|row| Some(row.id.as_str()) != current) {
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 row.source_identity != identity,
                 "source already belongs to a mount; share that mount"
             );
@@ -199,7 +207,7 @@ impl Runtime {
                 ) => a == b && ab == bb && (is_prefix(ap, bp) || is_prefix(bp, ap)),
                 _ => false,
             };
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 !overlap,
                 "source overlaps an existing mount; share that mount"
             );

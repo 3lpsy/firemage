@@ -1,61 +1,99 @@
-use crate::{MountFields, apply, from_spec};
-use dioxus::prelude::*;
-use firemage_webui_component_controls::{
-    Modal, Notice, VmUpdateHint, is_vm_stopped, is_vm_update_allowed,
+use crate::{
+    fields::{self, LIMITS, PERMISSIONS, SOURCE, SYNCHRONIZATION},
+    model::MountForm,
+    source::SourceFields,
 };
-use firemage_webui_provider_api::{encode, request, text, use_vm_edit_source, use_vm_updates};
+use dioxus::prelude::*;
+use firemage_webui_component_layout::{Crumb, FormActions, FormHeading, FormPage, FormSection};
+use firemage_webui_component_layout::{DraftLeaveConfirm, use_draft_guard};
+use firemage_webui_provider_api::{encode, request, text};
 use firemage_webui_provider_auth::use_auth;
 use serde_json::Value;
 
+/// Create/Edit mount page; an edit keeps the definition's revision and source identity.
 #[component]
-pub fn MountEditor(vm: Value, onclose: EventHandler<()>, onsaved: EventHandler<()>) -> Element {
+pub fn MountEditor(
+    initial: Value,
+    onclose: EventHandler<()>,
+    onsaved: EventHandler<()>,
+) -> Element {
     let auth = use_auth();
-    let vm = use_vm_edit_source(&vm);
-    let mut updates = use_vm_updates(&vm);
-    let status = updates
-        .read()
-        .as_ref()
-        .and_then(|value| value.as_ref().ok())
-        .cloned()
-        .unwrap_or_default();
-    let can_edit = is_vm_update_allowed(&vm, &status, "mounts");
-    let can_save = can_edit || is_vm_update_allowed(&vm, &status, "mounts.startup");
-    let active = !is_vm_stopped(&vm);
-    let forms = use_signal(|| from_spec(&vm["spec"]));
-    let managed_init = use_signal(|| vm["spec"]["mount_init"] == "managed-v1");
-    let custom_image = vm["spec"]["rootfs"]["kind"] != "oci";
+    let form = use_signal(|| MountForm::new(&initial));
+    let original_draft = use_hook(&*form);
+    let dirty = use_memo(move || form() != original_draft);
+    let guard = use_draft_guard(dirty, onclose);
     let mut error = use_signal(String::new);
     let mut busy = use_signal(|| false);
+    let original = initial["id"].as_str().map(str::to_owned);
+    let revision = initial["revision"].as_u64().unwrap_or_default();
+    let editing = original.is_some();
+    let stored = editing.then(|| text(&initial, "name"));
+    let previous = stored.clone();
+    let heading = FormHeading {
+        crumbs: if editing {
+            vec![
+                Crumb::link("Mounts", "/mounts"),
+                Crumb::text(text(&initial, "name")),
+            ]
+        } else {
+            vec![Crumb::link("Mounts", "/mounts")]
+        },
+        current: if editing { "Edit" } else { "Create" }.into(),
+        title: if editing {
+            "Edit mount"
+        } else {
+            "Create mount"
+        }
+        .into(),
+    };
+    let actions = FormActions {
+        hint: if editing {
+            "Source identity cannot change."
+        } else {
+            "Creates a mount. Attach it from a VM form."
+        }
+        .into(),
+        submit: if busy() {
+            "Saving…"
+        } else if editing {
+            "Save mount"
+        } else {
+            "Create mount"
+        }
+        .into(),
+        busy: busy(),
+        blocked: false,
+    };
+    let owner = initial["owner_id"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| text(&auth.session.read()["user"], "id"));
+    let draft = form();
     rsx! {
-        Modal { title: "Configure VM mounts", onclose: move |_| if !busy() { onclose.call(()); },
-            form { onsubmit: move |event| {
-                event.prevent_default();
-                if busy() || !can_save { return; }
-                let mut spec = vm["spec"].clone();
-                let result = apply(&mut spec, &forms.read(), managed_init()).and_then(|()| {
-                    let typed: firemage_wire::VmSpec = serde_json::from_value(spec.clone()).map_err(|error|error.to_string())?;
-                    typed.validate().map_err(|error|error.to_string())
-                });
-                if let Err(message) = result { error.set(message); return; }
-                let body = serde_json::json!({"mounts":spec["mounts"], "managed_init":managed_init(),
-                    "expected":{"mounts":vm["spec"].get("mounts").cloned().unwrap_or_else(||serde_json::json!([])),"mount_init":vm["spec"]["mount_init"]}});
-                let path = format!("/v1/vms/{}/mounts",encode(&text(&vm,"id")));
+        DraftLeaveConfirm { guard, name: "Mount" }
+        FormPage { class: "mount-editor", heading, error, actions,
+            sections: fields::SECTIONS.to_vec(),
+            index_label: "Mount configuration sections",
+            disabled: busy(),
+            oncancel: move |_| guard.close(),
+            onsubmit: move |_| {
+                if busy() { return; }
+                let definition = match form().definition(stored.as_deref()) { Ok(value) => value, Err(message) => { error.set(message); return; } };
+                let mut body = match serde_json::to_value(definition) { Ok(value) => value, Err(e) => { error.set(e.to_string()); return; } };
+                if editing { body["revision"] = revision.into(); }
+                let path = original.as_ref().map(|id| format!("/v1/mounts/{}", encode(id))).unwrap_or("/v1/mounts".into());
                 busy.set(true); error.set(String::new());
                 spawn(async move {
-                    match request("PUT", &path, Some(body), &auth.csrf()).await {
-                        Ok(_) => onsaved.call(()), Err(message) => { error.set(message); updates.restart(); },
+                    match request(if editing { "PUT" } else { "POST" }, &path, Some(body), &auth.csrf()).await {
+                        Ok(_) => { guard.saved(); onsaved.call(()); }, Err(message) => error.set(message),
                     }
                     busy.set(false);
                 });
             },
-                Notice { message: error() }
-                VmUpdateHint { vm: vm.clone(), status, field: if can_edit { "mounts" } else { "mounts.startup" } }
-                if active { p { class: "small muted", "Startup applies on the next boot. Live path, direction and permission changes pause the workload while files synchronize." } }
-                fieldset { disabled: busy() || !can_save, MountFields { value: forms, managed_init, custom_image, init_disabled: active, data_disabled: !can_edit, read_only_locked: active } }
-                div { class: "actions end", button { r#type: "button", disabled: busy(), onclick: move |_|onclose.call(()), "Cancel" }
-                    button { r#type: "submit", class: "primary", disabled: busy() || !can_save, if busy() { "Saving…" } else { "Save mounts" } }
-                }
-            }
+            FormSection { spec: SOURCE, summary: draft.source_summary(), SourceFields { form, editing, previous, owner } }
+            FormSection { spec: SYNCHRONIZATION, summary: draft.synchronization_summary(), fields::Synchronization { form } }
+            FormSection { spec: PERMISSIONS, summary: draft.permissions_summary(), fields::Permissions { form } }
+            FormSection { spec: LIMITS, summary: draft.limits_summary(), fields::Limits { form } }
         }
     }
 }

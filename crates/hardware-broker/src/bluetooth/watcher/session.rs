@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use super::super::{AdapterScope, HostBluetoothBackend, ManagedObjects, transport::Transport};
 use super::BluetoothWatcher;
 use anyhow::{Result, ensure};
@@ -7,19 +8,28 @@ use zbus::{
     MatchRule, MessageStream, connection::Builder, message::Type, zvariant::OwnedObjectPath,
 };
 impl BluetoothWatcher {
+    fn set_unavailable(&self, reason: &'static str) -> Result<()> {
+        *self
+            .unavailable
+            .write()
+            .map_err(|_| anyhow::anyhow!("Bluetooth watcher status unavailable"))? = reason;
+        Ok(())
+    }
+
     pub(super) async fn watch(
         &self,
         endpoint: &firemage_unix_tunnel::HostEndpoint,
         scope: &AdapterScope,
     ) -> Result<()> {
-        *self.unavailable.write().unwrap() =
-            "Cannot connect to the Bluetooth bus. Check its socket and configured host identity.";
+        self.set_unavailable(
+            "Cannot connect to the Bluetooth bus. Check its socket and configured host identity.",
+        )?;
         let stream = firemage_unix_tunnel::connect_endpoint(endpoint, &self.cancel).await?;
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
         let fd = unsafe { libc::fcntl(stream.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 3) };
         ensure!(fd >= 0, "cannot retain Bluetooth backend transport");
         let shutdown = Transport(unsafe { OwnedFd::from_raw_fd(fd) });
-        *self.unavailable.write().unwrap() = "Bluetooth bus authentication is unavailable. The host identity must have a system account and bus access.";
+        self.set_unavailable("Bluetooth bus authentication is unavailable. The host identity must have a system account and bus access.")?;
         let connection = tokio::time::timeout(
             Duration::from_secs(10),
             Builder::unix_stream(stream)
@@ -30,8 +40,7 @@ impl BluetoothWatcher {
                 .build(),
         )
         .await??;
-        *self.unavailable.write().unwrap() =
-            "BlueZ is unavailable on the configured Bluetooth bus.";
+        self.set_unavailable("BlueZ is unavailable on the configured Bluetooth bus.")?;
         let reply = connection
             .call_method(
                 Some("org.freedesktop.DBus"),
@@ -43,8 +52,9 @@ impl BluetoothWatcher {
             .await?;
         let owner: String = reply.body().deserialize()?;
         zbus::names::UniqueName::try_from(owner.as_str())?;
-        *self.unavailable.write().unwrap() =
-            "Cannot subscribe to Bluetooth bus changes. Check the host bus policy.";
+        self.set_unavailable(
+            "Cannot subscribe to Bluetooth bus changes. Check the host bus policy.",
+        )?;
         let rule = MatchRule::builder()
             .msg_type(Type::Signal)
             .sender(owner.as_str())?
@@ -65,13 +75,19 @@ impl BluetoothWatcher {
             shutdown.0.try_clone()?,
             self.inventory.clone(),
         ));
-        self.inventory.write().unwrap().begin(scope.clone());
-        *self.unavailable.write().unwrap() =
-            "Cannot read the BlueZ inventory. Check the host bus policy and daemon.";
+        self.inventory
+            .write()
+            .map_err(|_| anyhow::anyhow!("Bluetooth inventory unavailable"))?
+            .begin(scope.clone());
+        self.set_unavailable(
+            "Cannot read the BlueZ inventory. Check the host bus policy and daemon.",
+        )?;
         self.refresh(&backend).await?;
-        *self.backend.write().unwrap() = Some(backend.clone());
-        *self.unavailable.write().unwrap() =
-            "The Bluetooth bus connection ended. Firemage is reconnecting.";
+        *self
+            .backend
+            .write()
+            .map_err(|_| anyhow::anyhow!("Bluetooth backend unavailable"))? = Some(backend.clone());
+        self.set_unavailable("The Bluetooth bus connection ended. Firemage is reconnecting.")?;
         self.notify();
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         let result = loop {
@@ -84,10 +100,10 @@ impl BluetoothWatcher {
                     if self.notification(&backend, &message).await? { continue; }
                     if message.header().member().is_some_and(|name|name.as_str()=="InterfacesRemoved") {
                         let (path,_):(OwnedObjectPath,Vec<String>)=message.body().deserialize()?;
-                        self.inventory.write().unwrap().remove(path.as_str()); backend.retire(); self.notify();
+                        self.inventory.write().map_err(|_| anyhow::anyhow!("Bluetooth inventory unavailable"))?.remove(path.as_str()); backend.retire(); self.notify();
                     }
                     if let Some(path) = disconnected_path(&message)? {
-                        self.inventory.write().unwrap().disconnect(&path); backend.retire(); self.notify();
+                        self.inventory.write().map_err(|_| anyhow::anyhow!("Bluetooth inventory unavailable"))?.disconnect(&path); backend.retire(); self.notify();
                     }
                     let advertisement = advertisement_path(&message)?;
                     self.refresh(&backend).await?; self.notify_advertisement(advertisement.as_deref());
@@ -101,7 +117,10 @@ impl BluetoothWatcher {
     }
     async fn refresh(&self, backend: &HostBluetoothBackend) -> Result<()> {
         let objects = self.snapshot(backend).await?;
-        self.inventory.write().unwrap().replace(objects)?;
+        self.inventory
+            .write()
+            .map_err(|_| anyhow::anyhow!("Bluetooth inventory unavailable"))?
+            .replace(objects)?;
         backend.retire();
         Ok(())
     }

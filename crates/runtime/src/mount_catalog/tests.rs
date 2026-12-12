@@ -151,7 +151,7 @@ async fn running_references_refuse_non_ignore_updates_and_name_them() {
         let socket = directory.path().join(format!("{name}.sock"));
         servers.push(running_vmm(&socket));
         let vm = attached_vm(&runtime, (user, name), &mount.id, &socket, "running").await;
-        let identity = crate::process::identity(pid).unwrap();
+        let identity = firemage_runtime_process::identity(pid).unwrap();
         firemage_queries::set_process(&runtime.db, &vm.id, pid, identity)
             .await
             .unwrap();
@@ -336,3 +336,5 @@ async fn include_changes_and_legacy_pending_rules_preserve_explicit_empty_select
     runtime.delete_mount(&owner, &mount.id).await.unwrap();
     assert!(!path.exists());
 }
+
+mod ignore;

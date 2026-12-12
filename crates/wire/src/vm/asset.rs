@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Asset {
     Kernel {
@@ -38,7 +38,7 @@ pub struct Drive {
     pub read_only: bool,
 }
 pub fn ensure_guest_path(path: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         !path.is_empty()
             && path.len() <= 4096
             && !path.starts_with('/')

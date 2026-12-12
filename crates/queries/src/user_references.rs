@@ -71,7 +71,7 @@ pub(crate) async fn ensure_user_unreferenced(
         .filter(|(_, count)| *count > 0)
         .map(|(label, _)| label)
         .collect();
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         held.is_empty(),
         "remove the user's {} before deleting the user",
         held.join(", ")

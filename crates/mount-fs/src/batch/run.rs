@@ -29,7 +29,7 @@ impl FilesystemEndpoint {
                 self.prepare_payload(&mut file.file, &entry.desired, reader)?;
                 let version = sys::stat(file.file.as_raw_fd())?;
                 let EntryKind::File { size, digest } = entry.desired.kind else {
-                    unreachable!()
+                    return Err(io::Error::other("mount batch contains a non-file entry"));
                 };
                 if version.st_mode & libc::S_IFMT != libc::S_IFREG
                     || version.st_nlink != 1

@@ -150,3 +150,5 @@ fn ipv6_known_hosts_use_the_ssh_endpoint_syntax() {
         );
     }
 }
+
+mod probe;

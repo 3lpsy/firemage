@@ -3,7 +3,7 @@ use firemage_webui_provider_api::text;
 use firemage_webui_routes::{VmTab, navigate_vm_tab};
 use serde_json::Value;
 
-/// Run select for a Job's Serial and Network tabs: "#3, latest" opens the unscoped route,
+/// Run select for a Job's Serial Output and Network tabs: "#3, latest" opens the unscoped route,
 /// an older run opens `#vms/{id}/runs/{run}/{tab}`. `runs` are newest first.
 #[component]
 pub fn RunPicker(id: String, tab: VmTab, runs: Vec<Value>, run: Option<String>) -> Element {

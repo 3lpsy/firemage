@@ -14,8 +14,11 @@ impl Runtime {
         firemage_wire::ensure_alias("snapshot alias", &input.alias)?;
         let limit = self.config.snapshot_max_bytes();
         let metadata = tokio::fs::metadata(source).await?;
-        anyhow::ensure!(metadata.is_file(), "snapshot source must be a regular file");
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
+            metadata.is_file(),
+            "snapshot source must be a regular file"
+        );
+        firemage_errors::ensure_valid!(
             metadata.len() <= limit,
             "snapshot exceeds configured upload limit"
         );

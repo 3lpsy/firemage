@@ -47,14 +47,14 @@ fn collect(directory: &Path, prefix: &str, paths: &mut Vec<String>) -> anyhow::R
         let entry = entry?;
         let name = entry.file_name();
         let name = name.to_str().context("non-UTF8 seed path")?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             name.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')),
             "unsupported seed path {name:?}"
         );
         let path = format!("{prefix}/{name}");
         let kind = entry.file_type()?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             kind.is_dir() || kind.is_file(),
             "seed entries must be files or directories"
         );

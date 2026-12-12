@@ -18,7 +18,8 @@ impl SocksUdpGrants for Grants {
             } else {
                 firemage_network_types::AddressFamily::Ipv4
             };
-            let socket_mark = crate::svcmap::mark_udp_service(socket.as_ref(), address.is_ipv6())?;
+            let socket_mark =
+                firemage_runtime_svcmap::mark_udp_service(socket.as_ref(), address.is_ipv6())?;
             firemage_network::set_socks_udp_connection(
                 vm,
                 lease,

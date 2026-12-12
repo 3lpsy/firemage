@@ -5,6 +5,8 @@
 *.db-shm
 *.db-wal
 /dist/
+/dist-preview/
+/design/.renders/
 /data/dev/run/
 /data/tests/run/
 /data/tmp

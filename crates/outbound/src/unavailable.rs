@@ -10,7 +10,6 @@ impl fmt::Display for Unavailable {
 }
 
 #[cfg(test)]
-#[path = "tests/unavailable_tests.rs"]
 mod tests;
 impl Error for Unavailable {}
 

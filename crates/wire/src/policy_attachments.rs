@@ -22,14 +22,17 @@ impl PolicyAttachments {
         &self,
         validate: impl Fn(&str) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.ids.len() <= MAX_EGRESS_POLICIES,
             "at most 32 egress policies may be attached"
         );
         let mut seen = std::collections::BTreeSet::new();
         for id in &self.ids {
             validate(id)?;
-            anyhow::ensure!(seen.insert(id), "duplicate egress policy attachment: {id}");
+            firemage_errors::ensure_valid!(
+                seen.insert(id),
+                "duplicate egress policy attachment: {id}"
+            );
         }
         Ok(())
     }

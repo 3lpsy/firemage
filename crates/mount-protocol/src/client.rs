@@ -19,7 +19,6 @@ pub struct RemoteEndpoint<T> {
 }
 
 #[cfg(test)]
-#[path = "tests/poison_tests.rs"]
 mod tests;
 impl<T: Read + Write + Send> RemoteEndpoint<T> {
     pub fn with_operation_timeout(

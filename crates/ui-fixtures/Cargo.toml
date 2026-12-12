@@ -1,0 +1,20 @@
+# Typed API fixtures for local web UI previews and screenshot captures.
+[package]
+name = "firemage-ui-fixtures"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+firemage-config = { workspace = true }
+firemage-mount-types = { workspace = true }
+firemage-wire = { workspace = true }
+firemage-wire-vm-log = { workspace = true }
+ipnet = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+
+[lints]
+workspace = true

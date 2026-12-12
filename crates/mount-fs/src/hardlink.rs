@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{FilesystemEndpoint, sys};
 use firemage_mount_sync::changed;
 use firemage_mount_types::{Entry, EntryKind, RelativePath};
@@ -65,7 +66,7 @@ impl FilesystemEndpoint {
             )
         })?;
         (|| {
-            let linked = sys::stat_at(staging.directory.as_raw_fd(), temp.as_bytes())?;
+            let linked = sys::stat_at(staging.directory.as_raw_fd(), temp.to_bytes())?;
             if (linked.st_dev, linked.st_ino, linked.st_nlink) != (dev, ino, links + 1) {
                 return Err(changed("hardlink changed during creation"));
             }

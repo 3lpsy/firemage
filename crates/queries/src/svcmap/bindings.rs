@@ -10,7 +10,7 @@ pub(super) async fn replace_bindings(
 ) -> anyhow::Result<()> {
     let map = super::service_map(db, owner, id).await?;
     let definition: ServiceMapDefinition = serde_json::from_str(&map.spec)?;
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         bindings.len() <= definition.routes.len(),
         "too many service bindings"
     );
@@ -18,7 +18,7 @@ pub(super) async fn replace_bindings(
     let mut desired = std::collections::BTreeMap::<String, Vec<String>>::new();
     for binding in bindings {
         firemage_wire::ensure_asset_id(&binding.vm_id)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             routes.insert(&binding.route_id)
                 && definition
                     .routes
@@ -35,7 +35,7 @@ pub(super) async fn replace_bindings(
         .filter(vms::Column::OwnerId.eq(owner))
         .all(db)
         .await?;
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         desired
             .keys()
             .all(|id| rows.iter().any(|row| &row.id == id)),
@@ -60,10 +60,10 @@ pub(super) async fn replace_bindings(
                 .routes
                 .iter()
                 .find(|route| route.id == route_id)
-                .ok_or_else(|| anyhow::anyhow!("service route not found"))?;
+                .ok_or_else(|| firemage_errors::invalid!("service route not found"))?;
             spec.network
                 .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("service requires a managed network"))?
+                .ok_or_else(|| firemage_errors::invalid!("service requires a managed network"))?
                 .ensure_service_family(route.guest_family)?;
             spec.services.push(ServiceAttachment {
                 service_map_id: id.into(),

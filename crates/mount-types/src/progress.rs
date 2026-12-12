@@ -176,5 +176,4 @@ impl VmMountStatus {
 }
 
 #[cfg(test)]
-#[path = "tests/progress_tests.rs"]
 mod tests;

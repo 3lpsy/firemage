@@ -2,7 +2,7 @@ use anyhow::{Result, ensure};
 use std::{
     collections::HashSet,
     net::{IpAddr, SocketAddr},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
 use tokio::{net::UdpSocket, time::Instant};
@@ -21,6 +21,14 @@ struct Pool {
     capacity: usize,
     ready: Instant,
     state: Mutex<State>,
+}
+
+impl Pool {
+    fn state(&self) -> Result<MutexGuard<'_, State>> {
+        self.state
+            .lock()
+            .map_err(|_| anyhow::anyhow!("UDP port pool unavailable"))
+    }
 }
 
 /// Bounds active and retiring sockets together. A new daemon holds the range for two minutes.
@@ -61,7 +69,7 @@ impl UdpPortPool {
             now >= self.0.ready,
             "SOCKS UDP startup quarantine is active"
         );
-        let mut state = self.0.state.lock().expect("UDP port pool");
+        let mut state = self.0.state()?;
         state
             .retired
             .retain(|(until, socket)| *until > now || Arc::strong_count(socket) > 1);
@@ -87,7 +95,7 @@ pub struct UdpPortReservation {
 impl UdpPortReservation {
     pub fn bind(mut self, bind: IpAddr) -> Result<UdpPortLease> {
         ensure!(!bind.is_multicast(), "invalid SOCKS UDP bind address");
-        let mut state = self.pool.state.lock().expect("UDP port pool");
+        let mut state = self.pool.state()?;
         for port in self.pool.first..=self.pool.last {
             let address = SocketAddr::new(bind, port);
             if state.active.contains(&address) {
@@ -115,7 +123,12 @@ impl UdpPortReservation {
 impl Drop for UdpPortReservation {
     fn drop(&mut self) {
         if self.pending {
-            self.pool.state.lock().expect("UDP port pool").pending -= 1;
+            let mut state = self
+                .pool
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.pending = state.pending.saturating_sub(1);
         }
     }
 }
@@ -135,7 +148,11 @@ impl UdpPortLease {
 
 impl Drop for UdpPortLease {
     fn drop(&mut self) {
-        let mut state = self.pool.state.lock().expect("UDP port pool");
+        let mut state = self
+            .pool
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.active.remove(&self.address);
         state
             .retired
@@ -144,5 +161,4 @@ impl Drop for UdpPortLease {
 }
 
 #[cfg(test)]
-#[path = "tests/udp_ports_tests.rs"]
 mod tests;

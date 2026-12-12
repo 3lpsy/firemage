@@ -10,7 +10,7 @@ const VERSION_FIX: &str =
 pub(crate) fn firemage_binary() -> Check {
     let trusted = std::env::current_exe()
         .map_err(anyhow::Error::from)
-        .and_then(|path| firemage_runtime::ensure_trusted_path(&path));
+        .and_then(|path| firemage_runtime_host_checks::ensure_trusted_path(&path));
     match trusted {
         Ok(path) => Check::ok("firemage-binary", path.display().to_string()),
         Err(error) => Check::warn("firemage-binary", error.to_string()).with_fix(TRUSTED_INSTALL),

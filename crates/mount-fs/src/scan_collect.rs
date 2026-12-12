@@ -225,5 +225,4 @@ fn sorted_difference<'a>(
 }
 
 #[cfg(test)]
-#[path = "tests/scan_collect_tests.rs"]
 mod tests;

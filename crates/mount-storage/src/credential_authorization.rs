@@ -8,7 +8,7 @@ pub(crate) struct CredentialAuthorization {
 #[async_trait::async_trait]
 impl firemage_outbound::ConnectionAuthorizer for CredentialAuthorization {
     async fn ensure_authorized(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             self.stamp
                 .expires_at
                 .is_none_or(|deadline| deadline > std::time::Instant::now()),

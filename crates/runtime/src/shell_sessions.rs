@@ -62,7 +62,10 @@ impl Runtime {
             session: name.into(),
         };
         match self.shell_exchange(owner, id, &kill).await? {
-            ServerMessage::Killed => Ok(()),
+            ServerMessage::Killed => {
+                tracing::info!(vm = id, session = name, "shell session killed");
+                Ok(())
+            }
             reply => Err(unexpected(reply).into()),
         }
     }
@@ -79,7 +82,7 @@ impl Runtime {
         self.ensure_shell_access(owner, id, &target).await?;
         let unavailable =
             |error: anyhow::Error| ShellSessionError::Unavailable(format!("{error:#}"));
-        let (mut stream, _) = self
+        let (mut stream, _, _) = self
             .connect_shell(owner, id, &target)
             .await
             .map_err(unavailable)?;
@@ -139,5 +142,4 @@ fn unexpected(reply: ServerMessage) -> ShellSessionError {
 }
 
 #[cfg(test)]
-#[path = "tests/shell_sessions_tests.rs"]
 mod tests;

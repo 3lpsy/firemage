@@ -2,11 +2,8 @@ use super::*;
 use crate::{Coordinator, Side};
 use firemage_mount_types::{ConflictPolicy, Entry, EntryKind, Limits, Manifest, RelativePath};
 use std::{io::Write, os::unix::fs::PermissionsExt};
-#[path = "tests/compatibility_tests.rs"]
 mod compatibility;
-#[path = "tests/group_tests.rs"]
 mod groups;
-#[path = "tests/journal_tests.rs"]
 mod journal;
 fn path() -> RelativePath {
     RelativePath::new(b"a".to_vec()).unwrap()

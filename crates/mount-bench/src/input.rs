@@ -46,5 +46,4 @@ pub fn line(reader: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
 }
 
 #[cfg(test)]
-#[path = "tests/input_tests.rs"]
 mod tests;

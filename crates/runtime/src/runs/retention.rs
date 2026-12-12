@@ -13,11 +13,22 @@ impl Runtime {
         };
         let expired =
             firemage_queries::expired_runs(&self.db, &row.owner_id, &row.id, keep).await?;
-        for run in &expired {
-            self.remove_run(&row, run).await?;
-            tracing::info!(vm = %row.id, run = run.number, keep, "deleted run beyond keep_latest");
+        if expired.is_empty() {
+            return Ok(0);
         }
-        Ok(expired.len())
+        let unit = firemage_trace_context::Unit::new(
+            firemage_trace_context::Operation::WorkerRunRetention,
+        )
+        .with_vm(&row.id)
+        .with_items(expired.len());
+        unit.run_result(async {
+            for run in &expired {
+                self.remove_run(&row, run).await?;
+                tracing::info!(vm = %row.id, run = run.number, keep, "deleted run beyond keep_latest");
+            }
+            anyhow::Ok(expired.len())
+        })
+        .await
     }
     /// Lifecycle hook: a failed prune never fails the transition and is retried at the next one.
     pub(crate) async fn ensure_run_retention(&self, row: &vms::Model) {
@@ -56,7 +67,7 @@ impl Runtime {
                     continue;
                 };
                 let link = resources.join(jail_name);
-                if crate::process::is_same_file(&link, &entry.path()).unwrap_or(false) {
+                if firemage_runtime_process::is_same_file(&link, &entry.path()).unwrap_or(false) {
                     tokio::fs::remove_file(link).await?;
                 }
             }
@@ -67,5 +78,4 @@ impl Runtime {
 }
 
 #[cfg(test)]
-#[path = "tests/retention_tests.rs"]
 mod tests;

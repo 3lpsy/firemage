@@ -1,6 +1,6 @@
 use super::inventory::HostObject;
 use firemage_hardware_bluetooth::{BluetoothValue as Value, DiscoveryFilter};
-pub(crate) fn matches(object: &HostObject, filter: &DiscoveryFilter) -> bool {
+pub(crate) fn is_match(object: &HostObject, filter: &DiscoveryFilter) -> bool {
     if !filter.uuids.is_empty()
         && !matches!(object.properties.get("UUIDs"),Some(Value::Strings(values)) if filter.uuids.iter().any(|uuid|values.iter().any(|value|value.eq_ignore_ascii_case(uuid))))
     {

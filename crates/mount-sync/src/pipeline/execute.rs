@@ -15,16 +15,26 @@ impl Coordinator {
             external: self.pinned_digests(),
             window: Default::default(),
         });
-        let context = self.operation.as_ref().unwrap().clone();
+        let context = self
+            .operation
+            .as_ref()
+            .ok_or_else(|| io::Error::other("missing mount operation context"))?
+            .clone();
         context.plan_pipeline_staging_bytes(schedule.staging_bytes);
-        let mut applied = ApplyState::new(&self.progress.active.as_ref().unwrap().plan);
+        let mut applied = ApplyState::new(&self.progress.active()?.plan);
         let mut capture = CaptureState::default();
         let result = (|| {
             for range in &schedule.windows {
                 context.checkpoint()?;
-                let plan = &self.progress.active.as_ref().unwrap().plan;
+                let plan = &self.progress.active()?.plan;
                 // Protect targets before capture can trigger quota maintenance.
-                self.pipeline_pins.as_mut().unwrap().window = plan.operations[range.clone()]
+                self.pipeline_pins
+                    .as_mut()
+                    .ok_or_else(|| io::Error::other("missing mount pipeline pins"))?
+                    .window = plan
+                    .operations
+                    .get(range.clone())
+                    .ok_or_else(|| io::Error::other("invalid mount pipeline window"))?
                     .iter()
                     .filter_map(|operation| operation.desired.as_ref())
                     .filter_map(|entry| {
@@ -42,7 +52,10 @@ impl Coordinator {
                 self.apply_progress_range(source, guest, &mut applied, range.clone())?;
                 // Range success includes every outcome barrier; only its bounded candidates retire.
                 capture.ready.clear();
-                let mut pins = self.pipeline_pins.take().unwrap();
+                let mut pins = self
+                    .pipeline_pins
+                    .take()
+                    .ok_or_else(|| io::Error::other("missing mount pipeline pins"))?;
                 let retired = std::mem::take(&mut pins.window);
                 let collected =
                     self.collect_content_candidates(&retired, &|digest| pins.is_pinned(digest));

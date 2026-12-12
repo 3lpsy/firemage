@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{FilesystemEndpoint, sys};
 use std::io;
 use std::os::fd::AsRawFd;
@@ -76,5 +77,4 @@ fn read(fd: i32) -> io::Result<Option<String>> {
 }
 
 #[cfg(test)]
-#[path = "tests/identity_tests.rs"]
 mod tests;

@@ -1,0 +1,25 @@
+[package]
+name = "firemage-webui-component-services"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dioxus = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true, features = ["js"] }
+gloo-timers = { workspace = true }
+js-sys = { workspace = true }
+firemage-svcmap = { workspace = true }
+firemage-wire = { workspace = true }
+firemage-webui-provider-api = { workspace = true }
+firemage-webui-provider-auth = { workspace = true }
+firemage-webui-component-controls = { workspace = true }
+firemage-webui-component-layout = { workspace = true }
+
+[dev-dependencies]
+toml = { workspace = true }
+
+[lints]
+workspace = true

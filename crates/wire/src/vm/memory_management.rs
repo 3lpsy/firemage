@@ -14,5 +14,4 @@ impl MemoryManagement {
 }
 
 #[cfg(test)]
-#[path = "../tests/memory_management_tests.rs"]
 mod tests;

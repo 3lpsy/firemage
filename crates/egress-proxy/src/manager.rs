@@ -73,7 +73,6 @@ struct Registration {
 }
 
 #[cfg(test)]
-#[path = "manager/tests.rs"]
 mod tests;
 
 impl Registration {
@@ -249,6 +248,7 @@ impl EgressManager {
         let mut state = self.inner.shared.state.write().await;
         let previous = state.registrations.remove(id);
         if let Some(entry) = &previous {
+            tracing::info!(vm = %id, brokers = entry.brokers.len(), "egress unregistered");
             for broker in &entry.brokers {
                 broker.cancel.cancel();
                 broker.tasks.close();

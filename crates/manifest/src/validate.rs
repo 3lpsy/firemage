@@ -2,7 +2,7 @@ use crate::Resolved;
 
 /// A local file or an import URL, never both.
 fn ensure_one_source(what: &str, file: bool, url: bool) -> anyhow::Result<()> {
-    anyhow::ensure!(file != url, "{what} needs exactly one of file or url");
+    firemage_errors::ensure_valid!(file != url, "{what} needs exactly one of file or url");
     Ok(())
 }
 
@@ -40,7 +40,7 @@ impl Resolved {
         // Offline validation resolves every rule and tunnel proxy inside the manifest.
         for policy in &document.egress {
             for alias in policy.policy.proxy_references() {
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     document.upstream_proxies.iter().any(|p| p.alias == alias),
                     "egress {} references unknown upstream proxy {alias:?}",
                     policy.alias
@@ -65,7 +65,7 @@ impl Resolved {
             )
         {
             if let firemage_wire::OutboundRoute::Proxy { proxy } = &connection.route {
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     document
                         .upstream_proxies
                         .iter()

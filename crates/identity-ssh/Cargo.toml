@@ -1,33 +1,39 @@
 [package]
 name = "firemage-identity-ssh"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-firemage-identity-worker = { path = "../identity-worker" }
-anyhow.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-ssh-key = { version = "0.6.7", features = ["crypto", "encryption"] }
-ssh-encoding = { version = "0.2", features = ["alloc"] }
-signature = "2"
-zeroize = { version = "1", features = ["derive"] }
-libc = "0.2"
-tokio.workspace = true
-firemage-managed-identity-types = { path = "../managed-identity-types" }
-firemage-redact = { path = "../redact" }
-firemage-worker-sandbox = { path = "../worker-sandbox" }
-firemage-logging = { path = "../logging" }
-tempfile.workspace = true
+firemage-identity-worker = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+ssh-key = { workspace = true, features = ["encryption"] }
+ssh-encoding = { workspace = true }
+signature = { workspace = true }
+zeroize = { workspace = true, features = ["derive"] }
+libc = { workspace = true }
+tokio = { workspace = true }
+firemage-managed-identity-types = { workspace = true }
+firemage-redact = { workspace = true }
+firemage-worker-sandbox = { workspace = true }
+firemage-logging = { workspace = true }
+tempfile = { workspace = true }
 
 [dev-dependencies]
-base64 = "0.22"
-firemage-identity-test-support = { path = "../identity-test-support" }
-firemage-guest-control-protocol = {path="../guest-control-protocol"}
-rand = "0.8"
-firemage-identity-import = { path = "../identity-import" }
+firemage-test-support = { workspace = true }
+base64 = { workspace = true }
+firemage-identity-test-support = { workspace = true }
+firemage-guest-control-protocol = { workspace = true }
+rand = { workspace = true }
+firemage-identity-import = { workspace = true }
 
 [[test]]
 name = "worker_fixture"
+path = "tests/worker_fixture/main.rs"
 harness = false
+
+[lints]
+workspace = true

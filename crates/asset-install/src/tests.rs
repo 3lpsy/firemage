@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::directory::mode_with_execute;
 
 #[test]

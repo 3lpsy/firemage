@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::UsbHost;
 use anyhow::{Context, Result, ensure};
 use std::{

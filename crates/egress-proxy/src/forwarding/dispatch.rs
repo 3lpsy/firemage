@@ -55,20 +55,26 @@ pub(crate) async fn forward(
     };
     let guest_upgrade = handshake.as_ref().map(|_| hyper::upgrade::on(&mut request));
     let deadline = tokio::time::Instant::now() + rule.upstream_timeout();
-    let work = async {
+    // One client span per relayed request, to the upstream's response headers. The guest's
+    // headers pass untouched: no trace of ours is injected toward a third party.
+    let unit = firemage_trace_context::Unit::new(firemage_trace_context::Operation::EgressRequest)
+        .with_vm(&context.vm);
+    // An upstream error can name the guest's request URL.
+    let work = unit.run_reported(async {
+        firemage_trace_context::note_peer(&format!("{}:{}", authority.0, authority.1), None);
         let upstream = rule
             .upstream
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("unresolved rule upstream"))?
             .resolved_proxy()?;
-        event.detail = Some(
+        let detail = event.detail.insert(
             serde_json::json!({"upstream": {"mode": if upstream.is_some() {"proxy"} else {"direct"}, "url": upstream.map(|proxy| &proxy.url)}}),
         );
         if let Some(resolved) = &rule.resolved {
-            event.detail.as_mut().unwrap()["origin"] = serde_json::to_value(&resolved.origin)?;
+            detail["origin"] = serde_json::to_value(&resolved.origin)?;
         }
         if websocket_attempt {
-            event.detail.as_mut().unwrap()["protocol"] = serde_json::json!("websocket");
+            detail["protocol"] = serde_json::json!("websocket");
         }
         let host = if authority.0.contains(':') {
             format!("[{}]", authority.0)
@@ -184,6 +190,7 @@ pub(crate) async fn forward(
             event.bytes_out = progress.load(std::sync::atomic::Ordering::Relaxed);
         }
         let mut upstream = upstream?;
+        firemage_trace_context::note_status(upstream.status().as_u16());
         if upstream.status() == hyper::StatusCode::SWITCHING_PROTOCOLS {
             let handshake = handshake
                 .as_ref()
@@ -196,10 +203,14 @@ pub(crate) async fn forward(
             parts.headers.insert("connection", "Upgrade".parse()?);
             parts.headers.insert("upgrade", "websocket".parse()?);
             let idle = std::time::Duration::from_secs(
-                rule.websocket.as_ref().unwrap().idle_timeout_secs.into(),
+                rule.websocket
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("missing WebSocket rule"))?
+                    .idle_timeout_secs
+                    .into(),
             );
             crate::websocket::spawn(
-                guest_upgrade.unwrap(),
+                guest_upgrade.ok_or_else(|| anyhow::anyhow!("missing guest WebSocket upgrade"))?,
                 upstream_upgrade,
                 context.clone(),
                 event.clone(),
@@ -222,7 +233,7 @@ pub(crate) async fn forward(
                 .boxed(),
         );
         Ok(output)
-    };
+    }, |_| "upstream request failed");
     tokio::select! {
         _ = context.cancel.cancelled() => Err(anyhow::anyhow!("egress registration cancelled")),
         result = async { if websocket_attempt { tokio::time::timeout_at(deadline, work).await.map_err(|_| crate::timeout::UpstreamTimeout(rule.upstream_timeout()))? } else { work.await } } => result

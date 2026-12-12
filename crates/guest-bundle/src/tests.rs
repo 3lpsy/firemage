@@ -1,10 +1,17 @@
-use crate::{bytes, validate};
+use crate::validate;
 
+#[cfg(feature = "packaged")]
+#[test]
+fn an_unassembled_test_executable_has_no_packaged_guest() {
+    assert!(crate::bytes().is_err());
+}
+
+#[cfg(not(feature = "packaged"))]
 #[test]
 fn embedded_guest_is_static_and_truncated_files_are_rejected() {
-    validate(bytes()).unwrap();
+    validate(crate::bytes().unwrap()).unwrap();
     for length in [0, 6, 63, 64] {
-        assert!(validate(&bytes()[..length]).is_err());
+        assert!(validate(&crate::bytes().unwrap()[..length]).is_err());
     }
 }
 

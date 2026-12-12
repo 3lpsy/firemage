@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{WorkerProcess, WorkerProgram};
 use std::{
     io,
@@ -8,24 +9,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-pub fn launch(
-    config: &crate::LaunchConfig,
-    channel: &UnixDatagram,
-    listener: Option<&std::net::TcpListener>,
-) -> io::Result<WorkerProcess> {
-    launch_inner(config, channel, listener, None)
-}
-
-pub fn launch_private_bus(
-    config: &crate::LaunchConfig,
-    channel: &UnixDatagram,
-    bus_config: &str,
-) -> io::Result<WorkerProcess> {
-    let bus = crate::private_bus::PrivateBus::prepare(bus_config, config.uid, config.gid)?;
-    launch_inner(config, channel, None, Some(bus))
-}
-
-fn launch_inner(
+pub(crate) fn launch_inner(
     config: &crate::LaunchConfig,
     channel: &UnixDatagram,
     listener: Option<&std::net::TcpListener>,

@@ -1,6 +1,6 @@
 use super::copy::{copy_private, snapshot_limits};
 use crate::Runtime;
-use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_wire::{IsolationMode, VmSpec};
 use std::path::Path;
 impl Runtime {
@@ -23,13 +23,13 @@ impl Runtime {
         tokio::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700)).await?;
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
         let base = if spec.security.mode == IsolationMode::Jailed {
-            super::ensure_trusted_path(&base)?
+            firemage_runtime_host_checks::ensure_trusted_path(&base)?
         } else {
             tokio::fs::canonicalize(&base).await?
         };
         let state = resolve_path(&base, state)?;
         let memory = resolve_path(&base, memory)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             state != memory,
             "snapshot state and memory paths must differ"
         );
@@ -43,8 +43,11 @@ impl Runtime {
     ) -> anyhow::Result<()> {
         let fc = firemage_firecracker::Firecracker::new(Path::new(&row.socket))?;
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
+        let started = std::time::Instant::now();
         if spec.security.mode != IsolationMode::Jailed {
             fc.call("PUT", "/snapshot/create", serde_json::json!({"snapshot_type":"Full","snapshot_path":state,"mem_file_path":memory})).await?;
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            tracing::info!(vm = %row.id, log_source = "snapshot", state, memory, elapsed_ms, "firecracker snapshot created");
             return Ok(());
         }
         let name = uuid::Uuid::new_v4().to_string();
@@ -70,9 +73,16 @@ impl Runtime {
         for source in &sources {
             let _ = tokio::fs::remove_file(source).await;
         }
-        if result.is_err() {
-            for destination in copied {
-                let _ = tokio::fs::remove_file(destination).await;
+        match &result {
+            Ok(()) => {
+                let elapsed_ms = started.elapsed().as_millis() as u64;
+                tracing::info!(vm = %row.id, log_source = "snapshot", state, memory, elapsed_ms, "firecracker snapshot created");
+            }
+            Err(error) => {
+                tracing::warn!(vm = %row.id, log_source = "snapshot", error = %format_args!("{error:#}"), "firecracker snapshot failed");
+                for destination in copied {
+                    let _ = tokio::fs::remove_file(destination).await;
+                }
             }
         }
         result
@@ -98,6 +108,7 @@ impl Runtime {
             super::own(&destination, self.jail_uid(&row.id)?, 0o400)?;
             paths.push(format!("/snapshots/{name}"));
         }
+        tracing::debug!(vm = %row.id, log_source = "snapshot", "snapshot files staged in the jail");
         Ok((paths.remove(0), paths.remove(0)))
     }
     pub(crate) async fn stage_jail_resources(
@@ -140,7 +151,7 @@ pub(super) fn resolve_path(base: &Path, value: &str) -> anyhow::Result<String> {
     let name = path
         .file_name()
         .and_then(|v| v.to_str())
-        .context("invalid snapshot filename")?;
+        .expected(firemage_errors::Kind::Invalid, "invalid snapshot filename")?;
     firemage_wire::ensure_name(
         name.strip_suffix(".json")
             .unwrap_or(name)
@@ -148,7 +159,7 @@ pub(super) fn resolve_path(base: &Path, value: &str) -> anyhow::Result<String> {
             .next()
             .unwrap_or_default(),
     )?;
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         name.len() <= 128
             && name
                 .bytes()
@@ -158,29 +169,32 @@ pub(super) fn resolve_path(base: &Path, value: &str) -> anyhow::Result<String> {
         "invalid snapshot filename"
     );
     // The startup sweep owns `.tmp` names in this directory.
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         !name.ends_with(".tmp"),
         "snapshot filenames cannot end in .tmp"
     );
     if path.is_absolute() {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             path.parent() == Some(base),
             "snapshots require a filename or this VM's managed snapshots directory"
         );
     } else {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             path.components().count() == 1,
             "snapshot names cannot contain directories"
         );
     }
     let resolved = base.join(name);
     match std::fs::symlink_metadata(&resolved) {
-        Ok(metadata) => anyhow::ensure!(
+        Ok(metadata) => firemage_errors::ensure_valid!(
             metadata.is_file() && !metadata.file_type().is_symlink(),
             "snapshot path must be a regular file without symlinks"
         ),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    Ok(resolved.to_str().context("non-UTF8 snapshot path")?.into())
+    Ok(resolved
+        .to_str()
+        .expected(firemage_errors::Kind::Invalid, "non-UTF8 snapshot path")?
+        .into())
 }

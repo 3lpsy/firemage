@@ -1,5 +1,5 @@
 use crate::HttpRule;
-use anyhow::{Result, ensure};
+use anyhow::Result;
 
 /// Most client labels one rule may list.
 const MAX_CLIENTS: usize = 16;
@@ -21,11 +21,11 @@ impl HttpRule {
     }
 
     pub(crate) fn ensure_clients(&self) -> Result<()> {
-        ensure!(
+        firemage_errors::ensure_valid!(
             self.clients.len() <= MAX_CLIENTS,
             "at most {MAX_CLIENTS} client labels per rule"
         );
-        ensure!(
+        firemage_errors::ensure_valid!(
             self.clients.iter().all(|label| is_client_label(label)),
             "client labels use 1-32 lower-case letters, digits or hyphens and cannot start with a hyphen"
         );

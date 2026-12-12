@@ -1,6 +1,7 @@
 use crate::DatabaseConnection;
 use firemage_orm::network_events::{self, Column};
 use firemage_wire::{NetworkEventKind, Verdict, VmTraffic};
+use sea_orm::sea_query::ExprTrait;
 use sea_orm::{
     ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     sea_query::{Expr, Func, SimpleExpr},
@@ -18,7 +19,7 @@ pub async fn network_traffic(
     since: i64,
     until: i64,
 ) -> anyhow::Result<TrafficTotals> {
-    anyhow::ensure!(since >= 0 && until >= since, "invalid traffic window");
+    firemage_errors::ensure_valid!(since >= 0 && until >= since, "invalid traffic window");
     for (id, _) in vms {
         firemage_wire::ensure_asset_id(id)?;
     }
@@ -50,7 +51,7 @@ pub async fn network_traffic(
         .into_tuple()
         .all(db)
         .await?;
-    let unsigned = |value: Option<i64>| value.unwrap_or_default().max(0) as u64;
+    let unsigned = |value: Option<i64>| std::cmp::max(value.unwrap_or_default(), 0) as u64;
     let rows: HashMap<_, _> = rows
         .into_iter()
         .map(|(id, bytes_in, bytes_out, denied, count)| (id, (bytes_in, bytes_out, denied, count)))
@@ -71,6 +72,7 @@ pub async fn network_traffic(
             bytes_out,
             denied,
             rows: count,
+            ..VmTraffic::default()
         });
     }
     let hosts: Vec<(String, Option<i64>)> = window()

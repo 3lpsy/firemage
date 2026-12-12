@@ -1,4 +1,5 @@
 //! AF_PACKET socket bound to one interface, reading both directions.
+#![allow(unsafe_code)]
 use crate::{
     limits::SOCKET_TIMEOUT_MS,
     sockopt::{self, set_recv_buffer, set_recv_timeout},

@@ -1,4 +1,5 @@
-use crate::backend::Backend;
+use firemage_cli_support::backend::Backend;
+use firemage_cli_support::{inputs, print, resolve, upsert};
 use firemage_wire::{ensure_asset_id, ensure_name};
 
 #[derive(clap::Subcommand)]
@@ -11,7 +12,7 @@ pub enum Command {
     /// Define a network from `--file` or `--name --subnet --gateway [--policy]`.
     Create {
         #[command(flatten)]
-        input: crate::inputs::NetworkArgs,
+        input: inputs::NetworkArgs,
         /// Update the network of that name if it already exists.
         #[arg(long)]
         replace: bool,
@@ -22,7 +23,7 @@ pub enum Command {
         #[arg(id = "network", value_name = "NETWORK")]
         network: String,
         #[command(flatten)]
-        input: crate::inputs::NetworkArgs,
+        input: inputs::NetworkArgs,
     },
     Delete {
         name: String,
@@ -66,17 +67,17 @@ pub fn ensure_window(since: Option<i64>, until: Option<i64>) -> anyhow::Result<(
 
 pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
     match command {
-        Command::List => crate::print(&backend.networks().await?),
+        Command::List => print(&backend.networks().await?),
         Command::Get { name } => {
             ensure_network_ref(&name)?;
-            crate::print(&backend.network(&name).await?)
+            print(&backend.network(&name).await?)
         }
         Command::Create { input, replace } => {
             let spec = input.spec(None)?;
             if replace {
-                crate::print(&crate::upsert::network(backend, spec).await?)
+                print(&upsert::network(backend, spec).await?)
             } else {
-                crate::print(&backend.create_network(spec).await?)
+                print(&backend.create_network(spec).await?)
             }
         }
         Command::Update { network, input } => {
@@ -87,7 +88,7 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
                 false => Some(backend.network(&network).await?.spec.name),
             };
             let spec = input.spec(current.as_deref())?;
-            crate::print(&backend.update_network(&network, spec).await?)
+            print(&backend.update_network(&network, spec).await?)
         }
         Command::Delete { name } => {
             ensure_network_ref(&name)?;
@@ -96,19 +97,19 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
         Command::Suggest { name, vm } => {
             ensure_network_ref(&name)?;
             let vm = match vm {
-                Some(vm) => Some(crate::resolve::vm(backend, &vm).await?),
+                Some(vm) => Some(resolve::vm(backend, &vm).await?),
                 None => None,
             };
-            crate::print(&backend.suggest_address(&name, vm.as_deref()).await?)
+            print(&backend.suggest_address(&name, vm.as_deref()).await?)
         }
         Command::Traffic { name, since, until } => {
             ensure_network_ref(&name)?;
             ensure_window(since, until)?;
-            crate::print(&backend.network_traffic(&name, since, until).await?)
+            print(&backend.network_traffic(&name, since, until).await?)
         }
         Command::ClearEvents { yes } => {
             anyhow::ensure!(yes, "clearing every network event needs --yes");
-            crate::print(&backend.clear_network_events().await?)
+            print(&backend.clear_network_events().await?)
         }
     }
 }

@@ -1,59 +1,94 @@
 [package]
 name = "firemage-server"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
+[features]
+packaged = ["dep:firemage-package"]
+
 [dependencies]
-url.workspace = true
-toml.workspace = true
-firemage-update = { path = "../update" }
-firemage-mount-types = { path = "../mount-types" }
-firemage-redact = { path = "../redact" }
-firemage-outbound = { path = "../outbound" }
-firemage-guest-protocol = { path = "../guest-protocol" }
-futures-util = "0.3"
-tokio-util = { version = "0.7", features = ["io", "rt"] }
-tokio-stream = "0.1"
-firemage-kernels = { path = "../kernels" }
-anyhow.workspace = true
+firemage-errors = { workspace = true }
+firemage-package = { workspace = true, optional = true }
+firemage-server-guest-files = { workspace = true }
+firemage-server-logs = { workspace = true }
+firemage-server-vm-logs = { workspace = true }
+firemage-vm-log-layer = { workspace = true }
+firemage-wire-vm-log = { workspace = true }
+firemage-server-network-monitor = { workspace = true }
+firemage-server-runs = { workspace = true }
+firemage-server-image-cache = { workspace = true }
+firemage-server-volumes = { workspace = true }
+firemage-server-hardware = { workspace = true }
+firemage-server-services = { workspace = true }
+firemage-server-secrets = { workspace = true }
+firemage-telemetry = { workspace = true }
+firemage-trace-context = { workspace = true }
+opentelemetry = { workspace = true }
+url = { workspace = true }
+toml = { workspace = true }
+firemage-update = { workspace = true }
+firemage-mount-types = { workspace = true }
+firemage-redact = { workspace = true }
+firemage-outbound = { workspace = true }
+firemage-guest-protocol = { workspace = true }
+futures-util = { workspace = true }
+tokio-util = { workspace = true, features = ["io", "rt"] }
+tokio-stream = { workspace = true }
+firemage-kernels = { workspace = true }
+anyhow = { workspace = true }
 axum = { workspace = true, features = ["ws"] }
-tokio.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-reqwest.workspace = true
-firemage-wire = { path = "../wire" }
-firemage-config = { path = "../config" }
-firemage-queries = { path = "../queries" }
-firemage-orm = { path = "../orm" }
-firemage-auth = { path = "../auth" }
-firemage-runtime = { path = "../runtime" }
-firemage-manifest-apply = { path = "../manifest-apply" }
-firemage-engine = { path = "../engine" }
-axum-server.workspace = true
-jsonwebtoken = "9"
-base64 = "0.22"
-sha2.workspace = true
-tracing.workspace = true
-libc.workspace = true
-tempfile.workspace = true
-zeroize = "1"
-http-body-util = "0.1"
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+reqwest = { workspace = true }
+firemage-wire = { workspace = true }
+firemage-config = { workspace = true }
+firemage-queries = { workspace = true }
+firemage-orm = { workspace = true }
+firemage-auth = { workspace = true }
+firemage-runtime = { workspace = true }
+firemage-runtime-host = { workspace = true }
+firemage-runtime-netmon = { workspace = true }
+firemage-server-extractors = { workspace = true }
+firemage-server-file-assets = { workspace = true }
+firemage-server-kernels = { workspace = true }
+firemage-server-snapshots = { workspace = true }
+firemage-manifest-apply = { workspace = true }
+firemage-manifest-bundle = { workspace = true }
+firemage-engine = { workspace = true }
+axum-server = { workspace = true }
+jsonwebtoken = { workspace = true }
+base64 = { workspace = true }
+sha2 = { workspace = true }
+tracing = { workspace = true }
+libc = { workspace = true }
+tempfile = { workspace = true }
+zeroize = { workspace = true }
+http-body-util = { workspace = true }
 
 [dev-dependencies]
-async-trait = "0.1"
-rcgen = "0.13"
-firemage-identity-test-support = { path = "../identity-test-support" }
-firemage-identity-import = { path = "../identity-import" }
-firemage-identity-tls = { path = "../identity-tls" }
-openssl = "0.10.81"
-tokio-rustls.workspace = true
-firemage-logging = { path = "../logging", features = ["capture"] }
-tokio-tungstenite = "0.29"
-firemage-snapshots = { path = "../snapshots" }
-firemage-client = { path = "../client" }
-tower.workspace = true
+firemage-test-support = { workspace = true }
+async-trait = { workspace = true }
+rcgen = { workspace = true }
+firemage-identity-test-support = { workspace = true }
+firemage-identity-import = { workspace = true }
+firemage-identity-tls = { workspace = true }
+openssl = { workspace = true }
+tokio-rustls = { workspace = true }
+firemage-logging = { workspace = true, features = ["capture"] }
+tokio-tungstenite = { workspace = true }
+firemage-snapshots = { workspace = true }
+firemage-client = { workspace = true }
+tower = { workspace = true }
+sea-orm = { workspace = true }
+tracing-subscriber = { workspace = true }
 
 [[test]]
 name = "credentials_worker"
+path = "tests/credentials_worker.rs"
 harness = false
+
+[lints]
+workspace = true

@@ -1,5 +1,5 @@
 use crate::{EgressPolicy, RuleAction, UpstreamProxy};
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -37,7 +37,7 @@ impl<'de> Deserialize<'de> for UpstreamRoute {
 impl UpstreamRoute {
     pub fn validate(&self) -> Result<()> {
         match self {
-            Self::Proxy { proxy } => ensure!(
+            Self::Proxy { proxy } => firemage_errors::ensure_valid!(
                 !proxy.is_empty()
                     && proxy.len() <= 128
                     && proxy.trim() == proxy
@@ -55,7 +55,9 @@ impl UpstreamRoute {
         match self {
             Self::Direct => Ok(None),
             Self::Inline { proxy } => Ok(Some(proxy)),
-            _ => anyhow::bail!("upstream route must be resolved before registering egress"),
+            _ => Err(firemage_errors::invalid!(
+                "upstream route must be resolved before registering egress"
+            )),
         }
     }
 }
@@ -154,7 +156,7 @@ impl EgressPolicy {
     }
 
     pub fn ensure_no_inline_upstreams(&self) -> Result<()> {
-        ensure!(
+        firemage_errors::ensure_valid!(
             !self
                 .upstream_routes()
                 .flatten()
@@ -182,7 +184,9 @@ impl EgressPolicy {
             route
                 .as_ref()
                 .ok_or_else(|| {
-                    anyhow::anyhow!("upstream route must be resolved before registering egress")
+                    firemage_errors::invalid!(
+                        "upstream route must be resolved before registering egress"
+                    )
                 })?
                 .resolved_proxy()?;
         }

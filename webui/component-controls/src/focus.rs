@@ -116,5 +116,4 @@ fn focus_in(nodes: web_sys::NodeList, direction: Step) {
 }
 
 #[cfg(test)]
-#[path = "tests/focus_tests.rs"]
 mod tests;

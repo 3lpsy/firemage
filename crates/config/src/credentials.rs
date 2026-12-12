@@ -18,20 +18,14 @@ impl Default for CredentialWorkerPolicy {
 }
 impl CredentialWorkerPolicy {
     pub fn validate(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.uid.is_some() == self.gid.is_some() && self.uid != Some(0) && self.gid != Some(0),
             "credential workers require non-root uid and gid together"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             (1..=32).contains(&self.max_workers_per_vm),
             "credential workers per VM must be 1 to 32"
         );
         Ok(())
     }
-}
-pub(crate) fn parse(value: &str) -> Result<CredentialWorkerPolicy, String> {
-    let policy: CredentialWorkerPolicy = toml::from_str(value)
-        .map_err(|_| "credential-workers requires TOML policy fields".to_owned())?;
-    policy.validate().map_err(|error| error.to_string())?;
-    Ok(policy)
 }

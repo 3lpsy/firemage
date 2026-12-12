@@ -37,7 +37,7 @@ pub async fn fence_outbound_dependencies(
     upstream_proxies::Entity::update_many()
         .col_expr(
             upstream_proxies::Column::Revision,
-            Expr::col(upstream_proxies::Column::Revision).into(),
+            Expr::col(upstream_proxies::Column::Revision),
         )
         .filter(upstream_proxies::Column::Id.eq(&expected.id))
         .exec(&tx)
@@ -47,12 +47,12 @@ pub async fn fence_outbound_dependencies(
             .one(&tx)
             .await?
             .ok_or(crate::NotFound("OIDC credential owner"))?;
-        anyhow::ensure!(!owner.disabled, "OIDC credential owner is disabled");
+        firemage_errors::ensure_state!(!owner.disabled, "OIDC credential owner is disabled");
         let proxy = upstream_proxies::Entity::find_by_id(&expected.proxy.id)
             .one(&tx)
             .await?
             .ok_or(crate::NotFound("OIDC proxy"))?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             proxy == expected.proxy,
             "OIDC proxy changed during validation; retry"
         );
@@ -62,7 +62,7 @@ pub async fn fence_outbound_dependencies(
                     .one(&tx)
                     .await?
                     .ok_or(crate::NotFound("OIDC credential"))?;
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 secret == *expected,
                 "OIDC credential changed during validation; retry"
             );

@@ -27,7 +27,7 @@ impl Runtime {
     /// Retain exact input and output bytes before the database transaction can publish routes.
     pub async fn stage_outbound_migration(&self, config_path: &Path) -> anyhow::Result<()> {
         let path = self.config.data_dir().join(JOURNAL);
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !path.exists(),
             "outbound migration journal exists; resume it"
         );
@@ -110,20 +110,20 @@ impl Runtime {
         }
         self.ensure_outbound_migration_ready().await?;
         let path = self.config.data_dir().join(JOURNAL);
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             path.exists(),
             "snapshot inherited a legacy route with no migration input; migrate it on its source host before restore"
         );
         let journal = read(&path)?;
         let planned = journal.plan.changes.snapshots.iter().find(|snapshot| snapshot.id == id && snapshot.owner == owner)
-            .ok_or_else(|| anyhow::anyhow!("snapshot has no recorded legacy route; uploaded inherited routes require explicit source-host migration input"))?;
+            .ok_or_else(|| firemage_errors::conflict!("snapshot has no recorded legacy route; uploaded inherited routes require explicit source-host migration input"))?;
         let row = firemage_queries::snapshot(&self.db, owner, id).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             row.sha256 == planned.sha256 && row.manifest == planned.manifest,
             "snapshot identity changed since route migration"
         );
         let original: firemage_wire::SnapshotManifest = serde_json::from_str(&planned.manifest)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             serde_json::to_value(&original)? == serde_json::to_value(&*manifest)?,
             "snapshot manifest differs from migration input"
         );

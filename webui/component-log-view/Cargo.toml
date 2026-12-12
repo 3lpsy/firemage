@@ -1,0 +1,15 @@
+[package]
+name = "firemage-webui-component-log-view"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dioxus = { workspace = true }
+gloo-timers = { workspace = true }
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = ["Blob", "BlobPropertyBag", "Document", "Element", "HtmlAnchorElement", "Url"] }
+
+[lints]
+workspace = true

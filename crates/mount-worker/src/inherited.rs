@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{
     control::{self, Command, Reply},
     security,
@@ -30,6 +31,7 @@ pub fn run_inherited() -> io::Result<()> {
         definition,
         local_root,
         pending_ignores,
+        audit_seconds,
     } = command
     else {
         return Err(io::Error::other("missing worker initialization"));
@@ -38,6 +40,7 @@ pub fn run_inherited() -> io::Result<()> {
         return Err(io::Error::other("unexpected initialization descriptor"));
     }
     definition.ensure_valid().map_err(io::Error::other)?;
+    let audit = firemage_mount_types::audit_interval(audit_seconds).map_err(io::Error::other)?;
     let coordinator =
         open_coordinator(&socket, Path::new("/state"), &definition, &pending_ignores)?;
     let source = if let Some(root) = local_root {
@@ -48,7 +51,8 @@ pub fn run_inherited() -> io::Result<()> {
                 definition.permissions.clone(),
             )?
             .with_link_root(Path::new(std::ffi::OsStr::from_bytes(&root)))?
-            .with_filters(&definition.include, &definition.ignore)?,
+            .with_filters(&definition.include, &definition.ignore)?
+            .with_audit_interval(audit),
         ) as Box<dyn Endpoint>)
     } else {
         None

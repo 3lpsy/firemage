@@ -24,6 +24,12 @@ impl Registry {
     /// HEADs `url` without credentials, then with them after a 401; no redirects. Only connection
     /// failures are errors; a refused or unsupported HEAD, such as a 501, leaves the caller to GET.
     pub(super) async fn head(&mut self, url: &Url) -> anyhow::Result<Head> {
+        firemage_trace_context::Unit::new(firemage_trace_context::Operation::RegistryManifest)
+            .run_reported(self.head_manifest(url), |_| super::client::REGISTRY_FAILED)
+            .await
+    }
+
+    async fn head_manifest(&mut self, url: &Url) -> anyhow::Result<Head> {
         let mut response = self.request(Method::HEAD, url, false).await?;
         let challenged = response.status() == StatusCode::UNAUTHORIZED;
         // A challenge this client cannot answer here is left for the GET to report.

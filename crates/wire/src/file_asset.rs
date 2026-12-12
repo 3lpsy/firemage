@@ -66,7 +66,7 @@ pub struct FileAssetImport {
 impl FileAssetImport {
     pub fn validate(&self) -> anyhow::Result<()> {
         self.auth.validate()?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.auth.ssh.is_none(),
             "SSH authentication requires a Git SSH source"
         );
@@ -78,9 +78,9 @@ impl FileAssetImport {
             filename: self.filename.clone(),
         }
         .validate()?;
-        anyhow::ensure!(self.url.len() <= 4096, "asset URL is too long");
+        firemage_errors::ensure_valid!(self.url.len() <= 4096, "asset URL is too long");
         let url = url::Url::parse(&self.url)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             url.scheme() == "https"
                 && url.host_str().is_some()
                 && url.username().is_empty()
@@ -89,7 +89,7 @@ impl FileAssetImport {
             "asset URL must use HTTPS without credentials or fragment"
         );
         if let Some(hash) = &self.sha256 {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
                 "invalid asset SHA-256 digest"
             );
@@ -132,7 +132,7 @@ pub fn is_asset_id(id: &str) -> bool {
         })
 }
 pub fn ensure_asset_id(id: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(is_asset_id(id), "asset ID must be a lowercase UUID");
+    firemage_errors::ensure_valid!(is_asset_id(id), "asset ID must be a lowercase UUID");
     Ok(())
 }
 pub fn ensure_asset_alias(alias: &str) -> anyhow::Result<()> {
@@ -144,7 +144,7 @@ pub fn ensure_asset_alias(alias: &str) -> anyhow::Result<()> {
 impl FileAssetUpload {
     pub fn validate(&self) -> anyhow::Result<()> {
         ensure_asset_alias(&self.alias)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !self.filename.is_empty()
                 && self.filename.len() <= 255
                 && !self.filename.contains(['/', '\\'])
@@ -161,7 +161,7 @@ impl AssetAttachment {
         if let Some(id) = &self.attachment_id {
             ensure_asset_id(id)?;
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.install != crate::AssetInstallPolicy::Once
                 || self.refresh != crate::AssetRefreshPolicy::OnStart,
             "attachment refresh cannot be on_start when install is once"

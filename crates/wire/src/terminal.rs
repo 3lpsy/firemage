@@ -37,7 +37,7 @@ impl std::fmt::Debug for TerminalInput {
 
 impl TerminalInput {
     pub fn validate(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !self.input.is_empty() && self.input.len() <= TERMINAL_INPUT_MAX_BYTES,
             "terminal input must contain 1-4096 bytes"
         );
@@ -78,6 +78,9 @@ pub struct ShellSessionConfig {
     pub command: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
+    /// Absolute guest directory; the user's home, or the helper's directory for root, when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
 }
 
 /// argv may carry credentials; only its length prints.
@@ -92,6 +95,7 @@ impl std::fmt::Debug for ShellSessionConfig {
                     .map(|c| firemage_redact::Items(c.len())),
             )
             .field("user", &self.user)
+            .field("cwd", &self.cwd)
             .finish()
     }
 }
@@ -125,30 +129,30 @@ impl Default for WebTerminal {
 impl WebTerminal {
     pub fn validate(&self) -> anyhow::Result<()> {
         ensure_absolute_command(&self.command)
-            .map_err(|error| anyhow::anyhow!("web terminal {error}"))?;
+            .map_err(|error| firemage_errors::invalid!("web terminal {error}"))?;
         ensure_user(self.user.as_deref())
-            .map_err(|error| anyhow::anyhow!("web_terminal.{error}"))?;
+            .map_err(|error| firemage_errors::invalid!("web_terminal.{error}"))?;
         firemage_guest_protocol::validate_limits(
             self.max_sessions,
             self.scrollback_kib,
             self.detached_timeout_secs,
         )
-        .map_err(|error| anyhow::anyhow!("web_terminal: {error}"))?;
-        anyhow::ensure!(
+        .map_err(|error| firemage_errors::invalid!("web_terminal: {error}"))?;
+        firemage_errors::ensure_valid!(
             self.sessions.len() <= self.max_sessions as usize,
             "web_terminal.sessions: at most max_sessions ({}) sessions",
             self.max_sessions
         );
         for (name, session) in &self.sessions {
             firemage_guest_protocol::validate_session_name(name)
-                .map_err(|error| anyhow::anyhow!("web_terminal.sessions: {error}"))?;
-            anyhow::ensure!(
+                .map_err(|error| firemage_errors::invalid!("web_terminal.sessions: {error}"))?;
+            firemage_errors::ensure_valid!(
                 name != firemage_guest_protocol::RESERVED_SESSION,
                 "web_terminal.sessions: main is reserved for the main workload"
             );
-            session
-                .validate()
-                .map_err(|error| anyhow::anyhow!("web_terminal.sessions.{name}.{error}"))?;
+            session.validate().map_err(|error| {
+                firemage_errors::invalid!("web_terminal.sessions.{name}.{error}")
+            })?;
         }
         Ok(())
     }
@@ -171,7 +175,8 @@ impl ShellSessionConfig {
         if let Some(command) = &self.command {
             ensure_absolute_command(command)?;
         }
-        ensure_user(self.user.as_deref())
+        ensure_user(self.user.as_deref())?;
+        ensure_cwd(self.cwd.as_deref())
     }
 }
 
@@ -182,7 +187,7 @@ pub fn ensure_same_terminal_limits(
     target: Option<&WebTerminal>,
 ) -> anyhow::Result<()> {
     let limits = |terminal: Option<&WebTerminal>| terminal.map(|t| t.config(false, None));
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         limits(saved) == limits(target),
         "web_terminal settings changed since this snapshot; restore them to restore it"
     );
@@ -190,22 +195,30 @@ pub fn ensure_same_terminal_limits(
 }
 
 // Error texts start with the field name so callers can prefix its path.
-fn ensure_absolute_command(command: &[String]) -> anyhow::Result<()> {
-    anyhow::ensure!(
+pub(crate) fn ensure_absolute_command(command: &[String]) -> anyhow::Result<()> {
+    firemage_errors::ensure_valid!(
         firemage_guest_protocol::validate_command(command).is_ok(),
         "command needs 1-64 arguments within limits and without NUL"
     );
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         command[0].starts_with('/') && command[0].len() > 1,
         "command executable must be an absolute guest path"
     );
     Ok(())
 }
 
-fn ensure_user(user: Option<&str>) -> anyhow::Result<()> {
+pub(crate) fn ensure_user(user: Option<&str>) -> anyhow::Result<()> {
     if let Some(user) = user {
         firemage_guest_protocol::validate_user(user)
-            .map_err(|_| anyhow::anyhow!("user: invalid guest user name or uid"))?;
+            .map_err(|_| firemage_errors::invalid!("user: invalid guest user name or uid"))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn ensure_cwd(cwd: Option<&str>) -> anyhow::Result<()> {
+    if let Some(cwd) = cwd {
+        firemage_guest_protocol::validate_cwd(cwd)
+            .map_err(|error| firemage_errors::invalid!("cwd: {error}"))?;
     }
     Ok(())
 }

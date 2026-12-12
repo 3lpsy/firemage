@@ -78,7 +78,7 @@ impl FileAssetTextUpdate {
     /// endings are applied and the result must itself be editable text.
     pub fn encode(&self) -> anyhow::Result<Vec<u8>> {
         let content = self.content.replace("\r\n", "\n");
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !content.contains('\r'),
             "text must not contain carriage returns; choose line endings instead"
         );
@@ -87,7 +87,7 @@ impl FileAssetTextUpdate {
             LineEndings::Crlf => content.replace('\n', "\r\n"),
         };
         editable_text(content.as_bytes())
-            .map_err(|reason| anyhow::anyhow!("asset is not editable text: {reason}"))?;
+            .map_err(|reason| firemage_errors::invalid!("asset is not editable text: {reason}"))?;
         Ok(content.into_bytes())
     }
 }
@@ -124,5 +124,4 @@ pub fn editable_text(bytes: &[u8]) -> Result<EditableText, NotEditable> {
 }
 
 #[cfg(test)]
-#[path = "tests/file_asset_text_tests.rs"]
 mod tests;

@@ -18,7 +18,7 @@ impl Runtime {
                 return self.mounts_resume_owned(row, spec).await;
             }
             if matches!(command, Command::ReplaceMounts { .. }) {
-                anyhow::ensure!(
+                firemage_errors::ensure_state!(
                     self.guest_mount_run_identity(row)?.is_some(),
                     "live mounts require a fresh compatible guest boot"
                 );
@@ -58,11 +58,11 @@ impl Runtime {
         if thaw {
             return tokio::time::timeout(std::time::Duration::from_secs(3), exchange)
                 .await
-                .map_err(|_| anyhow::anyhow!("guest thaw timed out"))?;
+                .map_err(|_| firemage_errors::upstream!("guest thaw timed out"))?;
         }
         let token = self.live_update_token(&row.id);
         tokio::select! {
-            result = tokio::time::timeout_at(self.live_mount_deadline(&row.id), exchange) => result.map_err(|_| anyhow::anyhow!("mount update phase timed out"))?,
+            result = tokio::time::timeout_at(self.live_mount_deadline(&row.id), exchange) => result.map_err(|_| firemage_errors::upstream!("mount update phase timed out"))?,
             _ = token.cancelled() => anyhow::bail!("live update cancelled"),
         }
     }
@@ -72,7 +72,8 @@ impl Runtime {
         row: &firemage_orm::vms::Model,
         spec: &VmSpec,
     ) -> anyhow::Result<()> {
-        self.change_guest_control(row, spec, Command::Thaw).await?;
+        let thaw = self.change_guest_control(row, spec, Command::Thaw);
+        super::logged::logged(&row.id, "thaw", thaw).await?;
         Ok(())
     }
 
@@ -82,7 +83,7 @@ impl Runtime {
         spec: &VmSpec,
     ) -> anyhow::Result<()> {
         if self.guest_mount_run_identity(row)?.is_some() {
-            self.mounts_abort_owned(row, spec).await
+            super::logged::logged(&row.id, "abort", self.mounts_abort_owned(row, spec)).await
         } else {
             self.thaw_live_workload(row, spec).await
         }

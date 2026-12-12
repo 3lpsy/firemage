@@ -74,7 +74,7 @@ async fn ensure_bind_available(
         let conflict = address == proposed
             || (address.is_ipv4() == proposed.is_ipv4()
                 && (address.is_unspecified() || proposed.is_unspecified()));
-        anyhow::ensure!(!conflict, "service listener address is unavailable");
+        firemage_errors::ensure_state!(!conflict, "service listener address is unavailable");
     }
     Ok(())
 }
@@ -95,7 +95,9 @@ pub async fn insert_service_map_with_id(
     firemage_wire::ensure_asset_id(id)?;
     let definition = &input.definition;
     firemage_wire::ensure_asset_id(owner)?;
-    definition.ensure_valid().map_err(anyhow::Error::msg)?;
+    definition
+        .ensure_valid()
+        .map_err(|error| firemage_errors::invalid!("{error}"))?;
     let tx = db.begin().await?;
     ensure_service_secrets(&tx, owner, definition).await?;
     ensure_bind_available(&tx, definition, None).await?;
@@ -133,9 +135,9 @@ pub async fn update_service_map(
     input
         .definition
         .ensure_valid()
-        .map_err(anyhow::Error::msg)?;
+        .map_err(|error| firemage_errors::invalid!("{error}"))?;
     let revision = i64::try_from(input.revision)?;
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         revision > 0 && revision < i64::MAX,
         "invalid service map revision"
     );
@@ -153,7 +155,7 @@ pub async fn update_service_map(
             .routes
             .iter()
             .find(|route| route.id == reference.route_id)
-            .ok_or_else(|| anyhow::anyhow!("detach service route before removing it"))?;
+            .ok_or_else(|| firemage_errors::conflict!("detach service route before removing it"))?;
         let row = firemage_orm::vms::Entity::find_by_id(&reference.vm_id)
             .filter(firemage_orm::vms::Column::OwnerId.eq(owner))
             .one(&tx)
@@ -162,7 +164,7 @@ pub async fn update_service_map(
         let spec: firemage_wire::VmSpec = serde_json::from_str(&row.spec)?;
         spec.network
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("service requires a managed network"))?
+            .ok_or_else(|| firemage_errors::invalid!("service requires a managed network"))?
             .ensure_service_family(route.guest_family)?;
     }
     let bind = input.definition.listener.bind();
@@ -238,7 +240,7 @@ async fn ensure_service_secrets(
     definition: &ServiceMapDefinition,
 ) -> anyhow::Result<()> {
     for name in definition.secret_names() {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             firemage_orm::secrets::Entity::find_by_id((owner.to_owned(), name.to_owned()))
                 .one(db)
                 .await?

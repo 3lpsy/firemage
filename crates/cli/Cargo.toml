@@ -1,53 +1,59 @@
 [package]
-name = "firemage"
+name = "firemage-cli"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "firemage"
+path = "src/main.rs"
+
+[features]
+packaged = ["firemage-server/packaged", "firemage-runtime/packaged"]
+
 [dependencies]
-sha2.workspace = true
-hex.workspace = true
-firemage-identity-tls = { path = "../identity-tls" }
-firemage-identity-import = { path = "../identity-import" }
-firemage-identity-ssh = { path = "../identity-ssh" }
-firemage-hardware-worker = { path = "../hardware-worker" }
-firemage-unix-tunnel = { path = "../unix-tunnel" }
-tempfile.workspace = true
-firemage-manifest-apply = { path = "../manifest-apply" }
-firemage-outbound = { path = "../outbound" }
-firemage-request-signing = { path = "../request-signing" }
-async-trait = "0.1"
-uuid.workspace = true
-firemage-mount-worker = { path = "../mount-worker" }
-firemage-mount-types = { path = "../mount-types" }
-firemage-svcmap-worker = { path = "../svcmap-worker" }
-anyhow.workspace = true
-clap.workspace = true
-serde_json.workspace = true
-serde.workspace = true
-toml.workspace = true
-ipnet.workspace = true
-tokio.workspace = true
-rpassword.workspace = true
-reqwest.workspace = true
-libc.workspace = true
-firemage-wire = { path = "../wire" }
-firemage-config = { path = "../config" }
-firemage-logging = { path = "../logging" }
-firemage-redact = { path = "../redact" }
-firemage-queries = { path = "../queries" }
-firemage-auth = { path = "../auth" }
-firemage-server = { path = "../server" }
-firemage-client = { path = "../client" }
-firemage-runtime = { path = "../runtime" }
-firemage-doctor = { path = "../doctor" }
-firemage-engine = { path = "../engine" }
-firemage-manifest = { path = "../manifest" }
-firemage-kernels = { path = "../kernels" }
-base64 = "0.22"
-zeroize = "1"
+anyhow = { workspace = true }
+base64 = { workspace = true }
+clap = { workspace = true }
+firemage-auth = { workspace = true }
+firemage-cli-config = { workspace = true }
+firemage-cli-manifest = { workspace = true }
+firemage-cli-profile = { workspace = true }
+firemage-cli-support = { workspace = true }
+firemage-cli-vm = { workspace = true }
+firemage-client = { workspace = true }
+firemage-config = { workspace = true }
+firemage-doctor = { workspace = true }
+firemage-engine = { workspace = true }
+firemage-hardware-worker = { workspace = true }
+firemage-identity-import = { workspace = true }
+firemage-identity-ssh = { workspace = true }
+firemage-identity-tls = { workspace = true }
+firemage-logging = { workspace = true }
+firemage-manifest = { workspace = true }
+firemage-manifest-apply = { workspace = true }
+firemage-mount-worker = { workspace = true }
+firemage-queries = { workspace = true }
+firemage-redact = { workspace = true }
+firemage-runtime = { workspace = true }
+firemage-server = { workspace = true }
+firemage-svcmap-worker = { workspace = true }
+firemage-unix-tunnel = { workspace = true }
+firemage-wire = { workspace = true }
+libc = { workspace = true }
+reqwest = { workspace = true }
+rpassword = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+toml = { workspace = true }
+uuid = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
-tempfile.workspace = true
-rcgen = "0.13"
-tokio-rustls.workspace = true
+firemage-test-support = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

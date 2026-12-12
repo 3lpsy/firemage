@@ -5,31 +5,35 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+firemage-webui-logging = { workspace = true }
 dioxus = { workspace = true }
 serde_json = { workspace = true }
-firemage-webui-provider-api = { path = "../provider-api" }
-firemage-webui-provider-auth = { path = "../provider-auth" }
-firemage-webui-component-controls = { path = "../component-controls" }
-firemage-webui-routes = { path = "../routes" }
-firemage-webui-page-login = { path = "../page-login" }
-firemage-webui-page-vms = { path = "../page-vms" }
-firemage-webui-page-networks = { path = "../page-networks" }
-firemage-webui-page-kernels = { path = "../page-kernels" }
-firemage-webui-page-assets = { path = "../page-assets" }
-firemage-webui-page-mounts = { path = "../page-mounts" }
-firemage-webui-page-tokens = { path = "../page-tokens" }
-firemage-webui-page-users = { path = "../page-users" }
-firemage-webui-page-config = { path = "../page-config" }
-firemage-webui-page-activity = { path = "../page-activity" }
-firemage-webui-page-host = { path = "../page-host" }
+firemage-webui-provider-api = { workspace = true }
+firemage-webui-provider-auth = { workspace = true }
+firemage-webui-component-controls = { workspace = true }
+firemage-webui-routes = { workspace = true }
+firemage-webui-page-login = { workspace = true }
+firemage-webui-view-vms = { workspace = true }
+firemage-webui-view-networks = { workspace = true }
+firemage-webui-view-kernels = { workspace = true }
+firemage-webui-view-assets = { workspace = true }
+firemage-webui-view-mounts = { workspace = true }
+firemage-webui-view-tokens = { workspace = true }
+firemage-webui-view-users = { workspace = true }
+firemage-webui-view-config = { workspace = true }
+firemage-webui-view-activity = { workspace = true }
+firemage-webui-view-host = { workspace = true }
 
-wasm-bindgen.workspace = true
-firemage-webui-page-credentials = { path = "../page-credentials" }
+wasm-bindgen = { workspace = true }
+firemage-webui-view-credentials = { workspace = true }
 
-firemage-webui-page-snapshots = { path = "../page-snapshots" }
+firemage-webui-view-snapshots = { workspace = true }
 
-firemage-webui-view-egress = { path = "../view-egress" }
-firemage-webui-view-web-shell = { path = "../view-web-shell" }
+firemage-webui-view-egress = { workspace = true }
+firemage-webui-component-web-shell = { workspace = true }
 
-firemage-webui-page-services = { path = "../page-services" }
-firemage-webui-page-hardware = { path = "../page-hardware" }
+firemage-webui-view-services = { workspace = true }
+firemage-webui-view-hardware = { workspace = true }
+
+[lints]
+workspace = true

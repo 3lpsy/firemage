@@ -173,5 +173,4 @@ impl Coordinator {
 }
 
 #[cfg(test)]
-#[path = "tests/coordinator_tests.rs"]
 mod tests;

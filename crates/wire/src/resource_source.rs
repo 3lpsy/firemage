@@ -40,21 +40,21 @@ impl RemoteResourceSource {
         self.auth.validate()?;
         self.connection.validate()?;
         if let Some(git) = &self.git {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 self.sha256.is_none(),
                 "Git sources use commit pins instead of SHA-256"
             );
             git.validate()?;
             return crate::validate_git_url(&self.url, &self.auth);
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.auth.ssh.is_none(),
             "SSH authentication requires a Git SSH source"
         );
-        anyhow::ensure!(self.url.len() <= 4096, "resource URL is too long");
-        let url =
-            url::Url::parse(&self.url).map_err(|_| anyhow::anyhow!("invalid resource URL"))?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(self.url.len() <= 4096, "resource URL is too long");
+        let url = url::Url::parse(&self.url)
+            .map_err(|_| firemage_errors::invalid!("invalid resource URL"))?;
+        firemage_errors::ensure_valid!(
             url.scheme() == "https"
                 && url.host_str().is_some()
                 && url.username().is_empty()
@@ -63,7 +63,7 @@ impl RemoteResourceSource {
             "resource URL must use HTTPS without credentials or fragment"
         );
         if let Some(hash) = &self.sha256 {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()),
                 "invalid resource SHA-256 digest"
             );

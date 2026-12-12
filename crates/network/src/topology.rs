@@ -5,13 +5,14 @@ pub async fn ensure_host_targets(spec: &NetworkSpec) -> anyhow::Result<()> {
     if targets.is_empty() {
         return Ok(());
     }
-    let host = crate::host_addresses(None)?;
-    anyhow::ensure!(
-        targets
-            .iter()
-            .all(|address| host.contains(address) || spec.gateways().contains(address)),
-        "host-only target must be an address assigned to this host"
-    );
+    let host = crate::host_addresses(None)
+        .map_err(|error| error.context(crate::HostUnavailable::Inspection))?;
+    if !targets
+        .iter()
+        .all(|address| host.contains(address) || spec.gateways().contains(address))
+    {
+        return Err(crate::HostUnavailable::Target.into());
+    }
     Ok(())
 }
 
@@ -137,5 +138,4 @@ pub(crate) async fn ensure_guest_neighbors(
 }
 
 #[cfg(test)]
-#[path = "tests/topology_tests.rs"]
 mod tests;

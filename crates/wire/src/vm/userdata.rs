@@ -23,11 +23,11 @@ impl VmSpec {
             .chain(self.userdata_asset.as_deref())
     }
     pub(super) fn ensure_userdata(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.userdata_asset.is_some() || self.userdata_asset_refresh.is_cached(),
             "userdata_asset_refresh requires userdata_asset"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.userdata
                 .as_ref()
                 .is_none_or(|data| data.len() as u64 <= USERDATA_MAX_BYTES),
@@ -35,7 +35,7 @@ impl VmSpec {
         );
         if let Some(id) = &self.userdata_asset {
             crate::ensure_asset_id(id)?;
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 self.userdata.is_none(),
                 "choose inline userdata or a userdata asset, not both"
             );
@@ -46,7 +46,8 @@ impl VmSpec {
 
 /// A userdata asset must be a UTF-8 script without NUL bytes, up to 4 MiB.
 pub fn ensure_userdata_text(bytes: &[u8]) -> anyhow::Result<&str> {
-    let error = || anyhow::anyhow!("userdata must be UTF-8 text up to 4 MiB without NUL bytes");
+    let error =
+        || firemage_errors::invalid!("userdata must be UTF-8 text up to 4 MiB without NUL bytes");
     if bytes.len() as u64 > USERDATA_MAX_BYTES || bytes.contains(&0) {
         return Err(error());
     }

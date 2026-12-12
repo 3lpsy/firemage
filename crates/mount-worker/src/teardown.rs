@@ -4,7 +4,7 @@ use crate::{
 };
 use std::{
     io,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -47,10 +47,7 @@ impl Drop for WorkerHandle {
             return;
         };
         // A writer stuck in a kernel filesystem call must retain its exclusive source ownership.
-        let retained = Arc::new(Mutex::new(Some((
-            self.source_lock.take(),
-            self.launch_aliases.take(),
-        ))));
+        let retained = Arc::new((self.source_lock.take(), self.launch_aliases.take()));
         let pending = retained.clone();
         if std::thread::Builder::new()
             .name("mount-writer-reap".into())
@@ -58,7 +55,7 @@ impl Drop for WorkerHandle {
                 while !writer.is_exited().unwrap_or(false) {
                     std::thread::sleep(Duration::from_millis(100));
                 }
-                pending.lock().expect("mount writer resources").take();
+                drop(pending);
             })
             .is_err()
         {

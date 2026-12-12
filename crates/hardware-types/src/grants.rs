@@ -1,5 +1,5 @@
 use crate::{HardwareMethod, MAX_VM_DEVICES};
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -50,14 +50,14 @@ pub struct HardwareGrants {
 
 impl HardwareGrants {
     pub fn ensure_valid(&self) -> Result<()> {
-        ensure!(
+        firemage_errors::ensure_valid!(
             self.grants.len() <= MAX_VM_DEVICES,
             "at most 16 hardware devices per VM"
         );
         let mut bindings = BTreeSet::new();
         let mut devices = BTreeSet::new();
         for grant in &self.grants {
-            ensure!(
+            firemage_errors::ensure_valid!(
                 !grant.id.is_nil()
                     && !grant.device.is_nil()
                     && bindings.insert(grant.id)
@@ -71,7 +71,7 @@ impl HardwareGrants {
     /// Owners may remove or narrow existing bindings, but cannot introduce new authority.
     pub fn ensure_withdrawal_from(&self, previous: &Self) -> Result<()> {
         self.ensure_valid()?;
-        ensure!(
+        firemage_errors::ensure_valid!(
             self.grants
                 .iter()
                 .all(|grant| previous.grants.iter().any(|old| {
@@ -124,7 +124,7 @@ impl HardwareEndpoints {
 
     /// Reserved ports never move; a new document may only add reservations.
     pub fn ensure_retains(&self, reserved: &Self) -> Result<()> {
-        ensure!(
+        firemage_errors::ensure_valid!(
             HardwareMethod::network_services().all(|method| reserved
                 .port(method)
                 .is_none_or(|port| self.port(method) == Some(port))),
@@ -134,11 +134,11 @@ impl HardwareEndpoints {
     }
 
     pub fn ensure_valid(&self) -> Result<()> {
-        ensure!(
+        firemage_errors::ensure_valid!(
             self.ports().all(|p| p >= 1024),
             "invalid hardware endpoint reservation"
         );
-        ensure!(
+        firemage_errors::ensure_valid!(
             self.usbmuxd.is_none() || self.usbmuxd != self.bluetooth,
             "duplicate hardware endpoint reservation"
         );

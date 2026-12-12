@@ -82,5 +82,4 @@ impl VmSpec {
 }
 
 #[cfg(test)]
-#[path = "tests/guest_agent_tests.rs"]
 mod tests;

@@ -334,3 +334,8 @@ async fn legacy_snapshot_routes_migrate_twice_without_rewriting_archive_or_owner
         .await
         .unwrap();
 }
+
+mod commit_recovery;
+mod resource_restore;
+mod restore;
+mod vm_log;

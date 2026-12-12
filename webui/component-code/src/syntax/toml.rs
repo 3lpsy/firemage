@@ -203,5 +203,4 @@ fn key_end(text: &str, start: usize) -> Option<usize> {
 }
 
 #[cfg(test)]
-#[path = "../tests/toml_tests.rs"]
 mod tests;

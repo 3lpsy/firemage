@@ -273,7 +273,7 @@ fn volumes_need_a_persistent_vm_and_distinct_disks() {
     volumed(json!({"rootfs":{"kind":"local","path":"/disk"},"web_terminal":{}}))
         .validate()
         .unwrap();
-    for size in [63, 262_145] {
+    for size in [63, 2_097_153] {
         let volumes = json!([{"name":"cache","size_mib":size,"guest_path":"/cache"}]);
         assert!(error(json!({"volumes":volumes})).contains("size_mib"));
     }

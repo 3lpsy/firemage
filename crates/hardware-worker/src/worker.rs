@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{
     channel::Channel,
     message::{Parent, Worker},

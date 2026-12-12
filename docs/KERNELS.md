@@ -16,7 +16,7 @@ firemage kernel source vmlinux-6.1
 
 Kernel mutations require an administrator. Uploads and imports have a 128 MiB limit, and a supplied SHA-256 digest must match. A referenced kernel cannot be deleted.
 
-Names are immutable. To change the bytes, use a new name. `kernel upload --replace` keeps existing bytes and updates only the alias. `kernel import --replace` downloads again and updates the retained source and alias only if the bytes match the existing kernel.
+`kernel import --replace` downloads again and updates the retained source and alias. When the bytes differ, it replaces them atomically under the same name and alias, so VMs keep their kernel reference and boot the new bytes next time; a running VM keeps the copy it booted. `kernel upload --replace` keeps existing bytes and updates only the alias.
 
 Imports use HTTPS and an explicit host connection. The CLI selects Direct by default; `--proxy ALIAS` selects an owned proxy, and `--dns server|proxy` overrides its destination DNS default. With Server DNS, private destinations require `outbound_private_hosts`; Proxy DNS requires a host delegation instead. [Configuration](CONFIG.md#outbound-access) covers host permissions; [Egress](EGRESS.md#connections-and-dns) explains connection routing.
 

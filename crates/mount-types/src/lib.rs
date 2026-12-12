@@ -19,6 +19,9 @@ pub use identity::is_tree_identity;
 mod limits;
 pub use limits::Limits;
 
+mod audit;
+pub use audit::{DEFAULT_AUDIT_INTERVAL, audit_interval};
+
 mod startup;
 pub use startup::MountStartup;
 

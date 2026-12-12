@@ -2,7 +2,6 @@ use crate::Runtime;
 use firemage_wire::{BootFile, EnvironmentValue, FileEncoding, VmSpec};
 use std::collections::BTreeMap;
 
-#[path = "seed_manifest.rs"]
 mod seed_manifest;
 pub(crate) use seed_manifest::manifest;
 
@@ -31,6 +30,13 @@ impl Runtime {
         hardware: &BTreeMap<String, Option<String>>,
     ) -> anyhow::Result<(Vec<BootFile>, Option<String>)> {
         let mut files = spec.files.clone();
+        // Guest mount helpers re-hash every file at the host's audit interval.
+        let audit = self
+            .config
+            .mount_policy()
+            .audit_interval()
+            .as_secs()
+            .to_string();
         if spec.is_guest_agent_injected() {
             files.push(self.guest_binary_file().await?);
         }
@@ -54,6 +60,7 @@ impl Runtime {
                 "firemage/mount-workload.sh",
                 crate::mounts::workload_script(),
             ));
+            files.push(file("firemage/mount-audit-seconds", audit.clone()));
             if spec.web_terminal.is_some() {
                 files.push(file("firemage/terminal-enabled", String::new()));
             }
@@ -93,6 +100,7 @@ impl Runtime {
                     "firemage/mount-workload.sh",
                     crate::mounts::workload_script(),
                 ));
+                files.push(file("firemage/mount-audit-seconds", audit));
             }
             if spec.web_terminal.is_some() || !spec.mounts.is_empty() {
                 files.push(file("firemage/control-required", String::new()));
@@ -109,7 +117,7 @@ impl Runtime {
                 serde_json::to_string(&volumes)?,
             ));
         }
-        let (attachments, userdata_asset) = self.attachment_files(owner, spec).await?;
+        let (attachments, userdata_asset) = self.assets().attachment_files(owner, spec).await?;
         files.extend(attachments);
         files.extend(self.secret_attachment_files(owner, spec).await?);
         if spec.is_managed_oci()
@@ -138,9 +146,12 @@ impl Runtime {
                 name.clone(),
                 match value {
                     EnvironmentValue::Plain(value) => value.clone(),
-                    EnvironmentValue::Secret { secret } => {
-                        self.secrets().await?.resolve(owner, secret).await?
-                    }
+                    EnvironmentValue::Secret { secret } => self
+                        .secrets()
+                        .await?
+                        .resolve(owner, secret)
+                        .await?
+                        .into_inner(),
                 },
             );
         }
@@ -218,6 +229,13 @@ impl Runtime {
                 .collect::<String>();
             files.push(file("firemage/environment.sh", script));
         }
+        tracing::debug!(
+            log_source = "agent",
+            files = files.len(),
+            agent = spec.is_guest_agent_injected(),
+            mounts = spec.mounts.len(),
+            "guest seed files built"
+        );
         Ok((files, spec.userdata.clone().or(userdata_asset)))
     }
 }
@@ -234,5 +252,4 @@ fn file(path: &str, content: String) -> BootFile {
 }
 
 #[cfg(test)]
-#[path = "tests/seed_tests.rs"]
 mod tests;

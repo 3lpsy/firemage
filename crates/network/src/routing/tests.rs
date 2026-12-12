@@ -183,14 +183,12 @@ fn full_tap_and_table_ownership_guard_every_derived_name() {
     ownership::ensure_link(&state, &current, ID, None, false).unwrap();
 }
 
-#[path = "tests/foreign_kernel_tests.rs"]
-mod foreign_kernel_tests;
-#[path = "tests/foreign_route_tests.rs"]
-mod foreign_route_tests;
-#[path = "tests/neighbor_kernel_tests.rs"]
-mod neighbor_kernel_tests;
-#[path = "tests/neighbor_tests.rs"]
-mod neighbor_tests;
-#[path = "tests/recovery_tests.rs"]
-mod recovery_tests;
-pub(crate) use recovery_tests::fixture_with_id;
+mod foreign_kernel;
+mod foreign_route;
+mod neighbor;
+mod neighbor_kernel;
+mod recovery;
+pub(crate) use recovery::fixture_with_id;
+
+mod kernel;
+mod legacy;

@@ -55,12 +55,12 @@ pub(crate) async fn kill(
     // Names are validated, so the combined resource cannot be ambiguous.
     let resource = format!("{}/{name}", row.id);
     if let Err(error) = app.record(&identity, "vm.shell.kill", &resource).await {
-        tracing::warn!("recording shell activity failed: {error:#}");
+        tracing::warn!(vm = %row.id, log_source = "shell", "recording shell activity failed: {error:#}");
     }
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn session_error(error: anyhow::Error) -> Error {
+pub(super) fn session_error(error: anyhow::Error) -> Error {
     let status = match error.downcast_ref::<ShellSessionError>() {
         Some(ShellSessionError::NotFound) => StatusCode::NOT_FOUND,
         Some(ShellSessionError::OldGuest | ShellSessionError::Refused(_)) => StatusCode::CONFLICT,

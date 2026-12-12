@@ -101,36 +101,46 @@ pub(crate) fn run(socket: UnixDatagram, mut service: Service) -> io::Result<()> 
                 Some(Some(_)) => Reply::Error("invalid sync operation result".into()),
                 None => Reply::Error("unknown mount sync operation".into()),
             },
-            Command::PollResult { key } if fd.is_none() => match operations.get(&key) {
-                Some(Some(_)) => {
-                    if let Ok(mut queue) = queue.lock() {
-                        queue.canceled.remove(&key);
+            Command::PollResult { key } if fd.is_none() => match operations.get_mut(&key) {
+                Some(slot) => {
+                    if let Some(reply) = slot.take() {
+                        operations.remove(&key);
+                        if let Ok(mut queue) = queue.lock() {
+                            queue.canceled.remove(&key);
+                        }
+                        reply
+                    } else {
+                        Reply::Admitted { key }
                     }
-                    operations.remove(&key).unwrap().unwrap()
                 }
-                Some(None) => Reply::Admitted { key },
                 None => Reply::Error("unknown mount operation".into()),
             },
             Command::PollAdmission { key } if fd.is_none() => match operations.get(&key) {
                 Some(None) => Reply::Command(None),
-                Some(Some(
-                    Reply::Done | Reply::Error(_) | Reply::Failed(_) | Reply::Deferred(_),
-                )) => {
-                    let result = match operations.remove(&key).unwrap().unwrap() {
-                        Reply::Done => CommandResult::Done,
-                        Reply::Error(message) => CommandResult::Failed {
-                            failure: crate::WorkerFailure::invalid(message),
-                        },
-                        Reply::Failed(failure) => CommandResult::Failed { failure },
-                        Reply::Deferred(reason) => CommandResult::Deferred { reason },
-                        _ => unreachable!(),
+                Some(Some(reply)) => {
+                    let result = match reply {
+                        Reply::Done => Some(CommandResult::Done),
+                        Reply::Error(message) => Some(CommandResult::Failed {
+                            failure: crate::WorkerFailure::invalid(message.clone()),
+                        }),
+                        Reply::Failed(failure) => Some(CommandResult::Failed {
+                            failure: failure.clone(),
+                        }),
+                        Reply::Deferred(reason) => {
+                            Some(CommandResult::Deferred { reason: *reason })
+                        }
+                        _ => None,
                     };
-                    if let Ok(mut queue) = queue.lock() {
-                        queue.canceled.remove(&key);
+                    if let Some(result) = result {
+                        operations.remove(&key);
+                        if let Ok(mut queue) = queue.lock() {
+                            queue.canceled.remove(&key);
+                        }
+                        Reply::Command(Some(result))
+                    } else {
+                        Reply::Error("invalid mount admission result".into())
                     }
-                    Reply::Command(Some(result))
                 }
-                Some(Some(_)) => Reply::Error("invalid mount admission result".into()),
                 None => Reply::Error("unknown mount operation".into()),
             },
             Command::AcknowledgeSync { operation_id } if fd.is_none() => {

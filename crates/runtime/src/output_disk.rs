@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::Runtime;
 use firemage_wire::{ExtractionIsolation, IsolationMode};
 use std::{
@@ -41,10 +42,39 @@ impl Runtime {
         disk: &Path,
         guest_path: &str,
     ) -> anyhow::Result<Vec<u8>> {
-        let _claimed = (mode == IsolationMode::Jailed)
-            .then(|| claim_stopped_disk(disk))
-            .transpose()?;
-        firemage_assets::extract_bytes(disk, guest_path, self.extraction_isolation(vm)).await
+        let result = async {
+            let _claimed = (mode == IsolationMode::Jailed)
+                .then(|| claim_stopped_disk(disk))
+                .transpose()?;
+            firemage_assets::extract_bytes(disk, guest_path, self.extraction_isolation(vm)).await
+        }
+        .await;
+        let disk = disk.file_name().unwrap_or_default().to_string_lossy();
+        match &result {
+            Ok(bytes) => tracing::debug!(
+                vm,
+                log_source = "disk",
+                %disk,
+                path = guest_path,
+                bytes = bytes.len(),
+                "guest file read from a stopped disk"
+            ),
+            Err(error) => {
+                log_reader_failure(vm, "guest file read from a stopped disk failed", error)
+            }
+        }
+        result
+    }
+}
+
+/// A guest disk read's failure in the VM's log: ERROR when the host's reader (debugfs, its
+/// sandbox) failed, WARN when debugfs reported the guest's own disk or path as the cause.
+pub(crate) fn log_reader_failure(vm: &str, message: &str, error: &anyhow::Error) {
+    let error_text = format!("{error:#}");
+    if firemage_errors::Expected::kind_of(error).is_none() {
+        tracing::error!(vm, log_source = "disk", error = %error_text, "{message}");
+    } else {
+        tracing::warn!(vm, log_source = "disk", error = %error_text, "{message}");
     }
 }
 

@@ -1,5 +1,6 @@
 use crate::Runtime;
 use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_guest_control_protocol::{Command, Status};
 use firemage_mount_types::MountRunPhase;
 use firemage_orm::vms;
@@ -11,9 +12,10 @@ impl Runtime {
         row: &vms::Model,
         spec: &VmSpec,
     ) -> anyhow::Result<Status> {
-        let run = self
-            .guest_mount_run_identity(row)?
-            .context("compatible mount run is unavailable")?;
+        let run = self.guest_mount_run_identity(row)?.expected(
+            firemage_errors::Kind::Conflict,
+            "compatible mount run is unavailable",
+        )?;
         let owner = self
             .guest_mount_freeze_owner(row)?
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
@@ -37,9 +39,10 @@ impl Runtime {
         row: &vms::Model,
         spec: &VmSpec,
     ) -> anyhow::Result<()> {
-        let run = self
-            .guest_mount_run_identity(row)?
-            .context("compatible mount run is unavailable")?;
+        let run = self.guest_mount_run_identity(row)?.expected(
+            firemage_errors::Kind::Conflict,
+            "compatible mount run is unavailable",
+        )?;
         if self.guest_mount_freeze_owner(row)?.is_none()
             && let Ok(progress) = self.guest_mount_progress(row, spec).await
             && progress.run_token.as_deref() == Some(run.run_token.as_str())
@@ -56,9 +59,10 @@ impl Runtime {
         row: &vms::Model,
         spec: &VmSpec,
     ) -> anyhow::Result<Status> {
-        let run = self
-            .guest_mount_run_identity(row)?
-            .context("compatible mount run is unavailable")?;
+        let run = self.guest_mount_run_identity(row)?.expected(
+            firemage_errors::Kind::Conflict,
+            "compatible mount run is unavailable",
+        )?;
         let owner = self
             .guest_mount_freeze_owner(row)?
             .context("mount suspension has no owner")?;
@@ -83,9 +87,10 @@ impl Runtime {
         row: &vms::Model,
         spec: &VmSpec,
     ) -> anyhow::Result<()> {
-        let before = self
-            .guest_mount_run_identity(row)?
-            .context("compatible mount run is unavailable")?;
+        let before = self.guest_mount_run_identity(row)?.expected(
+            firemage_errors::Kind::Conflict,
+            "compatible mount run is unavailable",
+        )?;
         let owner = self
             .guest_mount_freeze_owner(row)?
             .context("mount suspension has no owner")?;

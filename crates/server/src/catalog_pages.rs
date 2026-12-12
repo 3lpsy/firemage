@@ -50,7 +50,7 @@ pub async fn vms(
         },
         &query.state,
         &query.kind,
-        &app.runtime.pending_stop_ids(),
+        &app.runtime.pending_stop_ids()?,
     )
     .await?;
     let items = page
@@ -76,6 +76,7 @@ pub async fn assets(
 ) -> Result<Json<Page<FileAsset>>> {
     Ok(Json(
         app.runtime
+            .assets()
             .file_assets_page(&identity.user.id, &query)
             .await?,
     ))

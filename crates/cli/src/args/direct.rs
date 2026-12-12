@@ -6,7 +6,7 @@ use std::path::PathBuf;
 #[derive(Args)]
 pub struct Direct {
     #[command(flatten)]
-    pub server: Box<firemage_config::Server>,
+    pub server: Box<firemage_cli_config::ServerArgs>,
     #[command(subcommand)]
     pub command: DirectCommand,
 }
@@ -34,6 +34,10 @@ pub enum DirectCommand {
         from: Option<String>,
         #[arg(long)]
         quiet: bool,
+        /// Rebuild the root disk of each existing VM whose document names a different root
+        /// image; volumes are kept and root data is lost.
+        #[arg(long)]
+        rebuild: bool,
     },
     /// Stop everything, remove host state and delete the data directory.
     Dispose {

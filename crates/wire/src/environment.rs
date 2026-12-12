@@ -21,12 +21,12 @@ impl std::fmt::Debug for EnvironmentValue {
     }
 }
 pub fn validate_environment(values: &BTreeMap<String, EnvironmentValue>) -> anyhow::Result<()> {
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         values.len() <= 256,
         "at most 256 environment variables are allowed"
     );
     for (name, value) in values {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !name.is_empty()
                 && name.len() <= 128
                 && name.bytes().enumerate().all(|(i, b)| b == b'_'
@@ -35,7 +35,7 @@ pub fn validate_environment(values: &BTreeMap<String, EnvironmentValue>) -> anyh
             "invalid environment variable name"
         );
         match value {
-            EnvironmentValue::Plain(value) => anyhow::ensure!(
+            EnvironmentValue::Plain(value) => firemage_errors::ensure_valid!(
                 value.len() <= 65536 && !value.contains('\0'),
                 "invalid environment variable value"
             ),

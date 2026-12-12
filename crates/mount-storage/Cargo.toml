@@ -1,29 +1,35 @@
 [package]
 name = "firemage-mount-storage"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-tokio.workspace = true
-reqwest.workspace = true
-url.workspace = true
-sha2.workspace = true
-hex.workspace = true
-uuid.workspace = true
-base64 = "0.22"
-quick-xml = { version = "0.37", features = ["serialize"] }
-async-trait = "0.1"
-firemage-mount-types = { path = "../mount-types" }
-firemage-mount-sync = { path = "../mount-sync" }
-firemage-credentials = { path = "../credentials" }
-firemage-outbound = { path = "../outbound" }
-firemage-request-signing = { path = "../request-signing" }
+firemage-trace-context = { workspace = true }
+firemage-errors = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+reqwest = { workspace = true }
+url = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+uuid = { workspace = true }
+base64 = { workspace = true }
+quick-xml = { workspace = true, features = ["serialize"] }
+async-trait = { workspace = true }
+firemage-mount-types = { workspace = true }
+firemage-mount-sync = { workspace = true }
+firemage-credentials = { workspace = true }
+firemage-outbound = { workspace = true }
+firemage-request-signing = { workspace = true, features = ["runtime"] }
 
 [dev-dependencies]
-axum.workspace = true
-tempfile.workspace = true
-firemage-mount-fs = { path = "../mount-fs" }
+axum = { workspace = true }
+tempfile = { workspace = true }
+firemage-mount-fs = { workspace = true }
+
+[lints]
+workspace = true

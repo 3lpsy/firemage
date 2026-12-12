@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use anyhow::{Result, ensure};
 use firemage_hardware_usbmuxd::plist::{self, Value};
 use std::{
@@ -55,5 +56,4 @@ pub fn read_bytes(fd: OwnedFd, length: u32) -> Result<Vec<u8>> {
 }
 
 #[cfg(test)]
-#[path = "tests/payload_tests.rs"]
 mod tests;

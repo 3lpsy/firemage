@@ -18,16 +18,12 @@ curl --fail --silent --show-error --location --proto '=https' --proto-redir '=ht
     "${GOPROXY%/}/github.com/danielpaulus/go-ios/@v/v1.3.2.zip" -o "$archive"
 printf '669fd80ac8908792c0c5715680391f0f77149af7afa7ebc8361fd2d54ce50478  %s\n' "$archive" | sha256sum --check --status
 printf '748350c289b9eecfa139a2ebfe51083eae529a04030b2a74b425483d66d765f4  %s\n' "$inputs/go-ios-nullable-xctest.patch" | sha256sum --check --status
-python3 - "$archive" "$state" <<'PY'
-import pathlib
-import sys
-import zipfile
-with zipfile.ZipFile(sys.argv[1]) as source:
-    for entry in source.infolist():
-        path = pathlib.PurePosixPath(entry.filename)
-        assert not path.is_absolute() and '..' not in path.parts
-    source.extractall(sys.argv[2])
-PY
+# Go module zips hold only relative regular files; refuse any absolute or parent path before unpacking.
+entries="$(unzip -Z1 "$archive")"
+while IFS= read -r entry; do
+    [[ "$entry" != /* && "/$entry/" != */../* ]] || { echo "Unsafe go-ios archive entry: $entry" >&2; exit 1; }
+done <<< "$entries"
+unzip -q "$archive" -d "$state"
 cd "$state/github.com/danielpaulus/go-ios@v1.3.2"
 git apply "$inputs/go-ios-nullable-xctest.patch"
 "$go_bin" test -mod=readonly -p 2 ./ios/nskeyedarchiver

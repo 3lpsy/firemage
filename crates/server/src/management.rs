@@ -8,16 +8,7 @@ impl App {
         action: &str,
         resource: &str,
     ) -> anyhow::Result<()> {
-        // The request line carries the change at info; the resource may be a user-chosen name.
-        tracing::debug!(user = %identity.user.id, action, "activity recorded");
-        firemage_queries::record_activity(
-            &self.runtime.db,
-            &identity.user.id,
-            &identity.user.username,
-            action,
-            resource,
-        )
-        .await
+        identity.record(&self.runtime, action, resource).await
     }
 }
 pub async fn configuration(
@@ -114,7 +105,7 @@ async fn preflight(
     .flatten()
     {
         if Some(candidate) != old.oidc_outbound.as_ref() && Some(candidate) != old_active.as_ref() {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 candidate
                     .owner
                     .as_deref()
@@ -132,7 +123,7 @@ async fn preflight(
         serde_json::from_value(preview.effective_after_restart["updater"].clone())?;
     for candidate in [&next_updater.outbound, &pending_updater.outbound] {
         if candidate != &old_updater.outbound && candidate != &active_updater.outbound {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 candidate
                     .owner
                     .as_deref()
@@ -149,5 +140,4 @@ async fn preflight(
 }
 
 #[cfg(test)]
-#[path = "tests/managed_oidc_tests.rs"]
 mod tests;

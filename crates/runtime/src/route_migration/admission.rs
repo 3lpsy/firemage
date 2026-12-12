@@ -8,7 +8,7 @@ impl Runtime {
     ) -> anyhow::Result<()> {
         for (index, rule) in policy.http.iter().flat_map(|http| &http.rules).enumerate() {
             if rule.action == RuleAction::Allow {
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     rule.connection.is_some() && rule.upstream.is_none(),
                     "http.rules[{index}].connection must explicitly select Direct or an owned proxy; legacy upstream/default routes require migration"
                 );
@@ -21,7 +21,7 @@ impl Runtime {
             ) {
                 continue;
             }
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 tunnel.connection.is_some() && tunnel.upstream.is_none(),
                 "tunnels[{index}].connection must explicitly select Direct or an owned proxy; legacy upstream/default routes require migration"
             );
@@ -51,9 +51,9 @@ impl Runtime {
                     ..
                 }
             ) {
-                anyhow::bail!(
+                return Err(firemage_errors::invalid!(
                     "{field}.connection must explicitly select Direct or an owned proxy; legacy source definitions require migration"
-                );
+                ));
             }
         }
         if let Some(policy) = &spec.egress {
@@ -65,17 +65,6 @@ impl Runtime {
         &self,
         configuration: &TrustConfiguration,
     ) -> anyhow::Result<()> {
-        if let TrustConfiguration::Ssh {
-            connection,
-            upstream_proxy_id,
-            ..
-        } = configuration
-        {
-            anyhow::ensure!(
-                connection.is_some() && upstream_proxy_id.is_none(),
-                "SSH trust connection must explicitly select Direct or an owned proxy; upstream_proxy_id requires migration"
-            );
-        }
-        Ok(())
+        firemage_runtime_credentials::ensure_explicit_trust_route(configuration)
     }
 }

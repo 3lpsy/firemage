@@ -183,5 +183,4 @@ fn heredoc_delimiter(tail: &str) -> Option<(String, bool)> {
 }
 
 #[cfg(test)]
-#[path = "../tests/shell_tests.rs"]
 mod tests;

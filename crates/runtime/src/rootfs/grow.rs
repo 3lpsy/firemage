@@ -1,5 +1,7 @@
 use crate::Runtime;
+use firemage_vm_log_layer::vm_span;
 use firemage_wire::{Asset, VmSpec};
+use tracing::Instrument;
 
 impl Runtime {
     pub(crate) fn is_rootfs_growth_required(
@@ -36,8 +38,29 @@ impl Runtime {
         let Some(Asset::Oci { size_mib, .. }) = spec.rootfs else {
             unreachable!()
         };
-        self.invalidate_raw_snapshots(&row.id)?;
-        firemage_assets::grow_ext4(&self.directory(&row.id).join("rootfs.ext4"), size_mib).await
+        async {
+            tracing::info!(size_mib, "growing the root disk");
+            let started = std::time::Instant::now();
+            let result = async {
+                self.invalidate_raw_snapshots(&row.id)?;
+                firemage_assets::grow_ext4(&self.directory(&row.id).join("rootfs.ext4"), size_mib)
+                    .await
+            }
+            .await;
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            match &result {
+                Ok(()) => tracing::info!(size_mib, elapsed_ms, "root disk grown"),
+                Err(error) => tracing::error!(
+                    size_mib,
+                    elapsed_ms,
+                    error = %format_args!("{error:#}"),
+                    "root disk growth failed"
+                ),
+            }
+            result
+        }
+        .instrument(vm_span!(row.id, Disk))
+        .await
     }
 
     pub(crate) fn ensure_rootfs_size_limit(&self, spec: &VmSpec) -> anyhow::Result<()> {
@@ -79,6 +102,12 @@ impl Runtime {
         crate::edit::durable_write(
             &self.directory(id).join("rootfs-generation"),
             uuid::Uuid::new_v4().to_string().as_bytes(),
-        )
+        )?;
+        tracing::debug!(
+            vm = id,
+            log_source = "snapshot",
+            "memory snapshots invalidated by a disk change"
+        );
+        Ok(())
     }
 }

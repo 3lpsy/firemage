@@ -1,17 +1,14 @@
-use crate::Directory;
+use crate::hop::note_hop;
+use crate::{Directory, Staged, stage::Stage};
 use firemage_outbound::{ClientPolicy, PublicResolver};
-use sha2::{Digest, Sha256};
-use tokio::io::AsyncWriteExt;
+use firemage_trace_context::{Operation, Unit, note_status};
 
-pub struct Download {
-    pub file: tempfile::NamedTempFile,
-    pub size_bytes: u64,
-    pub sha256: String,
-}
+/// The closing line of a failed download: its error can name a URL that carries a token.
+const DOWNLOAD_FAILED: &str = "download failed";
 
 impl Directory {
     /// Direct download that may reach public destinations only.
-    pub async fn download(&self, url: &str, sha256: Option<&str>) -> anyhow::Result<Download> {
+    pub async fn download(&self, url: &str, sha256: Option<&str>) -> anyhow::Result<Staged> {
         self.download_with_policy(
             url,
             sha256,
@@ -29,19 +26,22 @@ impl Directory {
         policy: &ClientPolicy,
         destinations: &PublicResolver,
         secrets: &dyn firemage_request_signing::SecretResolver,
-    ) -> anyhow::Result<Download> {
+    ) -> anyhow::Result<Staged> {
         if let Some(hash) = sha256 {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
                 "invalid SHA-256 digest"
             );
         }
         tokio::time::timeout(
             std::time::Duration::from_secs(300),
-            fetch_inner(self, url, sha256, policy, destinations, secrets),
+            Unit::new(Operation::HttpDownload).run_reported(
+                fetch_inner(self, url, sha256, policy, destinations, secrets),
+                |_| DOWNLOAD_FAILED,
+            ),
         )
         .await
-        .map_err(|_| anyhow::anyhow!("catalog download exceeded 300 seconds"))?
+        .map_err(|_| firemage_errors::upstream!("catalog download exceeded 300 seconds"))?
     }
 }
 
@@ -52,13 +52,14 @@ async fn fetch_inner(
     policy: &ClientPolicy,
     destinations: &PublicResolver,
     secrets: &dyn firemage_request_signing::SecretResolver,
-) -> anyhow::Result<Download> {
-    anyhow::ensure!(source.len() <= 4096, "catalog URL is too long");
+) -> anyhow::Result<Staged> {
+    firemage_errors::ensure_valid!(source.len() <= 4096, "catalog URL is too long");
     let mut url = reqwest::Url::parse(source)?;
     ensure_url(&url, destinations)?;
     let mut redirects = 0;
     let response = loop {
         let routing = pinned_policy(&url, policy, destinations).await?;
+        note_hop(&url, redirects);
         let response = firemage_outbound::send_pinned(
             &url,
             reqwest::Method::GET,
@@ -68,21 +69,23 @@ async fn fetch_inner(
             secrets,
         )
         .await?;
+        note_status(response.status().as_u16());
         if matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
             let location = response
                 .headers()
                 .get(reqwest::header::LOCATION)
-                .ok_or_else(|| anyhow::anyhow!("catalog redirect is missing Location"))?
+                .ok_or_else(|| firemage_errors::upstream!("catalog redirect is missing Location"))?
                 .to_str()?;
             url = redirect_target(&url, location, redirects, destinations)?;
             redirects += 1;
             continue;
         }
-        anyhow::ensure!(
-            response.status().is_success(),
-            "catalog download failed with HTTP {}",
-            response.status()
-        );
+        if !(response.status().is_success()) {
+            return Err(firemage_errors::upstream!(
+                "catalog download failed with HTTP {}",
+                response.status()
+            ));
+        };
         break response;
     };
     save_response(catalog, response, sha256).await
@@ -92,36 +95,17 @@ pub(crate) async fn save_response(
     catalog: &Directory,
     mut response: reqwest::Response,
     sha256: Option<&str>,
-) -> anyhow::Result<Download> {
+) -> anyhow::Result<Staged> {
     let maximum = catalog.maximum();
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         response.content_length().is_none_or(|size| size <= maximum),
         "download exceeds {maximum} bytes"
     );
-    let temporary = catalog.temporary()?;
-    let mut file = tokio::fs::File::from_std(temporary.as_file().try_clone()?);
-    let mut hash = Sha256::new();
-    let mut size = 0u64;
+    let mut stage = Stage::new(catalog)?;
     while let Some(chunk) = response.chunk().await? {
-        size = size
-            .checked_add(chunk.len() as u64)
-            .ok_or_else(|| anyhow::anyhow!("download size overflow"))?;
-        anyhow::ensure!(size <= maximum, "download exceeds {maximum} bytes");
-        hash.update(&chunk);
-        file.write_all(&chunk).await?;
+        stage.write(&chunk).await?;
     }
-    let actual = hex::encode(hash.finalize());
-    anyhow::ensure!(
-        sha256.is_none_or(|expected| actual.eq_ignore_ascii_case(expected)),
-        "download SHA-256 does not match"
-    );
-    file.sync_all().await?;
-    drop(file);
-    Ok(Download {
-        file: temporary,
-        size_bytes: size,
-        sha256: actual,
-    })
+    stage.finish(sha256).await
 }
 // Recheck each redirect before resolving it, including HTTPS downgrade and literal IP targets.
 pub(crate) fn redirect_target(
@@ -130,8 +114,16 @@ pub(crate) fn redirect_target(
     followed: usize,
     destinations: &PublicResolver,
 ) -> anyhow::Result<reqwest::Url> {
-    anyhow::ensure!(followed < 5, "catalog download exceeded five redirects");
-    anyhow::ensure!(location.len() <= 4096, "catalog redirect URL is too long");
+    if !(followed < 5) {
+        return Err(firemage_errors::upstream!(
+            "catalog download exceeded five redirects"
+        ));
+    };
+    if !(location.len() <= 4096) {
+        return Err(firemage_errors::upstream!(
+            "catalog redirect URL is too long"
+        ));
+    };
     let target = base.join(location)?;
     ensure_url(&target, destinations)?;
     Ok(target)
@@ -141,15 +133,15 @@ fn ensure_url(url: &reqwest::Url, destinations: &PublicResolver) -> anyhow::Resu
     destinations.ensure_url(url)
 }
 fn validate_url(url: &reqwest::Url) -> anyhow::Result<()> {
-    anyhow::ensure!(url.as_str().len() <= 4096, "catalog URL is too long");
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(url.as_str().len() <= 4096, "catalog URL is too long");
+    firemage_errors::ensure_valid!(
         url.scheme() == "https"
             && url.username().is_empty()
             && url.password().is_none()
             && url.fragment().is_none(),
         "catalog URL must use HTTPS without credentials or fragment"
     );
-    anyhow::ensure!(url.host_str().is_some(), "catalog URL requires a host");
+    firemage_errors::ensure_valid!(url.host_str().is_some(), "catalog URL requires a host");
     Ok(())
 }
 // Resolves the hop once and pins its vetted addresses so the connection cannot be rebound.
@@ -181,7 +173,7 @@ impl Directory {
         source: &str,
         sha256: Option<&str>,
         client: &firemage_outbound::RoutedClient,
-    ) -> anyhow::Result<Download> {
+    ) -> anyhow::Result<Staged> {
         self.download_authenticated(source, sha256, client, None)
             .await
     }
@@ -192,42 +184,64 @@ impl Directory {
         sha256: Option<&str>,
         client: &firemage_outbound::RoutedClient,
         auth: Option<&firemage_asset_http::AssetRequestAuth>,
-    ) -> anyhow::Result<Download> {
+    ) -> anyhow::Result<Staged> {
         if let Some(hash) = sha256 {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()),
                 "invalid SHA-256 digest"
             );
         }
-        let mut url = reqwest::Url::parse(source)?;
+        let url = reqwest::Url::parse(source)?;
         validate_url(&url)?;
+        Unit::new(Operation::HttpDownload)
+            .run_reported(self.fetch_routed(url, sha256, client, auth), |_| {
+                DOWNLOAD_FAILED
+            })
+            .await
+    }
+
+    async fn fetch_routed(
+        &self,
+        mut url: reqwest::Url,
+        sha256: Option<&str>,
+        client: &firemage_outbound::RoutedClient,
+        auth: Option<&firemage_asset_http::AssetRequestAuth>,
+    ) -> anyhow::Result<Staged> {
         for followed in 0..=5 {
             let mut request = reqwest::Request::new(reqwest::Method::GET, url.clone());
             if let Some(auth) = auth {
                 auth.apply(&mut request, &[]).await?;
             }
+            note_hop(&url, followed);
             let response = client.execute(request).await?;
+            note_status(response.status().as_u16());
             if matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
                 let location = response
                     .headers()
                     .get(reqwest::header::LOCATION)
-                    .ok_or_else(|| anyhow::anyhow!("catalog redirect is missing Location"))?
+                    .ok_or_else(|| {
+                        firemage_errors::upstream!("catalog redirect is missing Location")
+                    })?
                     .to_str()?;
-                anyhow::ensure!(
-                    followed < 5 && location.len() <= 4096,
-                    "catalog redirect limit exceeded"
-                );
+                if !(followed < 5 && location.len() <= 4096) {
+                    return Err(firemage_errors::upstream!(
+                        "catalog redirect limit exceeded"
+                    ));
+                };
                 url = url.join(location)?;
                 validate_url(&url)?;
                 continue;
             }
-            anyhow::ensure!(
-                response.status().is_success(),
-                "catalog download failed with HTTP {}",
-                response.status()
-            );
+            if !(response.status().is_success()) {
+                return Err(firemage_errors::upstream!(
+                    "catalog download failed with HTTP {}",
+                    response.status()
+                ));
+            };
             return save_response(self, response, sha256).await;
         }
-        anyhow::bail!("catalog download exceeded five redirects")
+        Err(firemage_errors::upstream!(
+            "catalog download exceeded five redirects"
+        ))
     }
 }

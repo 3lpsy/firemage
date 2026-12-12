@@ -49,8 +49,9 @@ fn ensure_domain(host: &str) -> Result<()> {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')),
         "invalid SOCKS5 domain"
     );
+    // A trailing dot names the same host yet misses host rules; HTTP authorities reject it too.
     ensure!(
-        host != "." && !host.starts_with('.') && !host.contains(".."),
+        !host.starts_with('.') && !host.ends_with('.') && !host.contains(".."),
         "invalid SOCKS5 domain"
     );
     Ok(())

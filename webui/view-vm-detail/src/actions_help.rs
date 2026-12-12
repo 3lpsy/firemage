@@ -24,6 +24,8 @@ pub fn ActionsHelp() -> Element {
                 dd { "Force-stops Firecracker. Unsaved guest data may be lost." }
                 dt { "Refresh" }
                 dd { "Checks Firecracker and its process to update the displayed VM state." }
+                dt { "Rebuild root disk / Refresh base image" }
+                dd { "Storage → Root Disk repulls the configured OCI tag or selects another image. Persistent root data is lost; volumes are kept. A Job refresh keeps existing runs and affects future runs." }
                 dt { "Duplicate VM" }
                 dd { "Copies configuration into a new VM, with fresh addresses if networked. Disks and outputs are not copied." }
                 dt { "Delete VM" }

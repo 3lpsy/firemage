@@ -78,11 +78,15 @@ fn rotation_moves_the_live_file_into_ascending_segments_and_keeps_every_byte() {
     let directory = tempfile::tempdir().unwrap();
     let dir = directory.path();
     let mut writer = ProcessLogs::open(dir).unwrap().serial;
-    assert_eq!(rotate(dir, 16).unwrap(), None, "missing log is left alone");
+    assert_eq!(
+        rotate(dir, 16, 8).unwrap(),
+        None,
+        "missing log is left alone"
+    );
     writer.write_all(b"first boot ").unwrap();
-    assert_eq!(rotate(dir, 16).unwrap(), None, "under the cap");
+    assert_eq!(rotate(dir, 16, 8).unwrap(), None, "under the cap");
     writer.write_all(b"grows past cap").unwrap();
-    assert_eq!(rotate(dir, 16).unwrap(), Some(1));
+    assert_eq!(rotate(dir, 16, 8).unwrap(), Some(1));
     writer.write_all(b"after rotation").unwrap();
     assert_eq!(
         std::fs::read_to_string(dir.join("serial.log.1")).unwrap(),
@@ -101,7 +105,7 @@ fn rotation_moves_the_live_file_into_ascending_segments_and_keeps_every_byte() {
         0o600
     );
     writer.write_all(b" and more").unwrap();
-    assert_eq!(rotate(dir, 16).unwrap(), Some(2));
+    assert_eq!(rotate(dir, 16, 8).unwrap(), Some(2));
     assert_eq!(
         std::fs::read_to_string(dir.join("serial.log.2")).unwrap(),
         "after rotation and more"
@@ -113,10 +117,37 @@ fn rotation_moves_the_live_file_into_ascending_segments_and_keeps_every_byte() {
     assert_eq!(segments(dir, LogStream::Firecracker), 0);
     std::fs::remove_file(dir.join("serial.log")).unwrap();
     std::os::unix::fs::symlink(dir.join("serial.log.1"), dir.join("serial.log")).unwrap();
-    assert!(rotate(dir, 16).is_err(), "symlinked live log is refused");
+    assert!(rotate(dir, 16, 8).is_err(), "symlinked live log is refused");
     assert_eq!(
         std::fs::read_to_string(dir.join("serial.log.1")).unwrap(),
         "first boot grows past cap"
+    );
+}
+
+/// Rotation keeps only the newest `keep` segments, so console output cannot fill the disk.
+#[test]
+fn rotation_deletes_segments_older_than_the_newest_kept() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    for boot in 1..=4u64 {
+        std::fs::write(dir.join("serial.log"), format!("boot {boot} output")).unwrap();
+        assert_eq!(rotate(dir, 4, 2).unwrap(), Some(boot));
+    }
+    assert!(!dir.join("serial.log.1").exists() && !dir.join("serial.log.2").exists());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("serial.log.3")).unwrap(),
+        "boot 3 output"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("serial.log.4")).unwrap(),
+        "boot 4 output"
+    );
+    assert_eq!(
+        (
+            first_segment(dir, LogStream::Serial),
+            segments(dir, LogStream::Serial)
+        ),
+        (3, 4)
     );
 }
 
@@ -212,7 +243,10 @@ async fn read_log_reports_a_rotation_as_reset_and_serves_segments() {
         .read_log(&user, &vm, None, None, Some(13), None)
         .await
         .unwrap();
-    assert_eq!((page.reset, page.segments), (true, 1));
+    assert_eq!(
+        (page.reset, page.segments, page.first_segment),
+        (true, 1, 1)
+    );
     let page = runtime
         .read_log(&user, &vm, None, None, Some(0), None)
         .await

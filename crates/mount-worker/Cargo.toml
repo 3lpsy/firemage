@@ -1,27 +1,32 @@
 [package]
 name = "firemage-mount-worker"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-libc.workspace = true
-uuid.workspace = true
-tracing.workspace = true
-firemage-logging = { path = "../logging" }
-serde.workspace = true
-serde_json.workspace = true
-firemage-mount-types = { path = "../mount-types" }
-firemage-mount-sync = { path = "../mount-sync" }
-firemage-mount-fs = { path = "../mount-fs" }
-firemage-mount-protocol = { path = "../mount-protocol" }
-firemage-worker-sandbox = { path = "../worker-sandbox" }
-tempfile.workspace = true
+libc = { workspace = true }
+uuid = { workspace = true }
+tracing = { workspace = true }
+firemage-logging = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+firemage-mount-types = { workspace = true }
+firemage-mount-sync = { workspace = true }
+firemage-mount-fs = { workspace = true }
+firemage-mount-protocol = { workspace = true }
+firemage-worker-sandbox = { workspace = true }
+tempfile = { workspace = true }
 
 [dev-dependencies]
-libtest-mimic = "0.8"
-tokio.workspace = true
+libtest-mimic = { workspace = true }
+tokio = { workspace = true }
 
 [[test]]
 name = "worker_lifetime"
+path = "tests/worker_lifetime.rs"
 harness = false
+
+[lints]
+workspace = true

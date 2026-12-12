@@ -20,7 +20,7 @@ pub async fn set_socks_udp_connection(
         let _guard = guard;
         let mutation = crate::routing::Mutation::acquire().await?;
         let context = {
-            let mut states = states().lock().expect("service network state");
+            let mut states = lock_states()?;
             let state = states
                 .get_mut(&id)
                 .ok_or_else(|| anyhow::anyhow!("SOCKS network is not active"))?;
@@ -80,7 +80,7 @@ pub async fn set_socks_udp_connection(
         }
         .await;
         if result.is_err() {
-            if let Some(state) = states().lock().expect("service network state").get_mut(&id) {
+            if let Some(state) = lock_states()?.get_mut(&id) {
                 state.grants.remove(&connection);
             }
             let _ = crate::routing::suspend_locked(&mutation, &context.routing, &id).await;

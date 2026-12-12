@@ -1,6 +1,6 @@
 /// Inspect committed bytes before checkout can pass .gitmodules to libgit2's file config parser.
 pub(crate) fn validate(contents: &[u8]) -> anyhow::Result<()> {
-    anyhow::ensure!(!contents.contains(&0), "invalid Git .gitmodules content");
+    firemage_errors::ensure_valid!(!contents.contains(&0), "invalid Git .gitmodules content");
     let contents = contents.strip_prefix(b"\xef\xbb\xbf").unwrap_or(contents);
     for line in contents.split(|byte| *byte == b'\n') {
         let mut line = line.trim_ascii_start();
@@ -9,7 +9,7 @@ pub(crate) fn validate(contents: &[u8]) -> anyhow::Result<()> {
                 .split(|byte| byte.is_ascii_whitespace() || matches!(byte, b'.' | b']'))
                 .next()
                 .unwrap_or_default();
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 !name.eq_ignore_ascii_case(b"include") && !name.eq_ignore_ascii_case(b"includeif"),
                 "Git .gitmodules includes are not allowed"
             );
@@ -27,7 +27,8 @@ pub(crate) fn validate(contents: &[u8]) -> anyhow::Result<()> {
                 }
                 false
             });
-            let end = end.ok_or_else(|| anyhow::anyhow!("invalid Git .gitmodules section"))?;
+            let end =
+                end.ok_or_else(|| firemage_errors::invalid!("invalid Git .gitmodules section"))?;
             // libgit2 accepts multiple sections on one line, including after a quoted subsection.
             line = header[end + 1..].trim_ascii_start();
         }
@@ -36,5 +37,4 @@ pub(crate) fn validate(contents: &[u8]) -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
-#[path = "tests/gitmodules_tests.rs"]
 mod tests;

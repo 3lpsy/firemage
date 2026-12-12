@@ -27,13 +27,13 @@ impl DescriptorLayout {
         configuration: u8,
         alternates: &[(u8, u8)],
     ) -> Result<LayoutObservation> {
-        Ok(self.activate(configuration, alternates)?.observation())
+        self.activate(configuration, alternates)?.observation()
     }
 }
 
 impl ActiveLayout {
-    pub(crate) fn observation(&self) -> LayoutObservation {
-        LayoutObservation {
+    pub(crate) fn observation(&self) -> Result<LayoutObservation> {
+        Ok(LayoutObservation {
             configuration: self.configuration,
             alternates: self
                 .alternates
@@ -43,18 +43,20 @@ impl ActiveLayout {
             endpoints: self
                 .endpoints
                 .iter()
-                .filter_map(|(&address, endpoint)| {
-                    if endpoint.transfer_type == TransferType::Control && address & 0x80 != 0 {
-                        return None;
-                    }
-                    Some(EndpointObservation {
-                        interface: endpoint.interface.expect("nondefault endpoint"),
+                .filter(|(address, endpoint)| {
+                    endpoint.transfer_type != TransferType::Control || *address & 0x80 == 0
+                })
+                .map(|(&address, endpoint)| {
+                    Ok(EndpointObservation {
+                        interface: endpoint.interface.ok_or_else(|| {
+                            anyhow::anyhow!("active USB endpoint lacks an interface")
+                        })?,
                         address,
                         transfer_type: endpoint.transfer_type,
                     })
                 })
-                .collect(),
-        }
+                .collect::<Result<_>>()?,
+        })
     }
 }
 

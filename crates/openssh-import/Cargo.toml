@@ -1,14 +1,18 @@
 [package]
 name = "firemage-openssh-import"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow.workspace = true
-ssh-key = { version = "0.6.7", features = ["crypto", "encryption"] }
-ssh-encoding = { version = "0.2", features = ["alloc"] }
-zeroize = "1"
+anyhow = { workspace = true }
+ssh-key = { workspace = true, features = ["encryption"] }
+ssh-encoding = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
-rand.workspace = true
+rand = { workspace = true }
+
+[lints]
+workspace = true

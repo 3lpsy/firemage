@@ -30,20 +30,24 @@ pub struct Capabilities {
 }
 impl StorageGrant {
     pub fn ensure_valid(&self) -> anyhow::Result<()> {
-        self.provider.ensure_valid().map_err(anyhow::Error::msg)?;
-        anyhow::ensure!(
+        self.provider
+            .ensure_valid()
+            .map_err(|error| firemage_errors::invalid!("{error}"))?;
+        firemage_errors::ensure_valid!(
             self.provider.is_aws_provider(),
             "object storage requires an AWS credential provider"
         );
-        self.limits.ensure_valid().map_err(anyhow::Error::msg)?;
+        self.limits
+            .ensure_valid()
+            .map_err(|error| firemage_errors::invalid!("{error}"))?;
         firemage_mount_sync::FilterRules::new(&self.include, &self.ignore)?;
-        let endpoint =
-            url::Url::parse(&self.endpoint).map_err(|_| anyhow::anyhow!("invalid S3 endpoint"))?;
-        anyhow::ensure!(
+        let endpoint = url::Url::parse(&self.endpoint)
+            .map_err(|_| firemage_errors::invalid!("invalid S3 endpoint"))?;
+        firemage_errors::ensure_valid!(
             endpoint.scheme() == "https" || self.allow_http && endpoint.scheme() == "http",
             "S3 endpoint requires HTTPS"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             endpoint.host_str().is_some()
                 && endpoint.username().is_empty()
                 && endpoint.password().is_none()
@@ -52,11 +56,11 @@ impl StorageGrant {
                 && endpoint.path() == "/",
             "invalid S3 endpoint"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             uuid::Uuid::parse_str(&self.mount_id).is_ok() && self.epoch > 0,
             "invalid storage grant identity"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !self.region.is_empty()
                 && self.region.len() <= 64
                 && self
@@ -65,7 +69,7 @@ impl StorageGrant {
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-'),
             "invalid S3 region"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !self.bucket.is_empty()
                 && self.bucket.len() <= 63
                 && self
@@ -78,9 +82,9 @@ impl StorageGrant {
         );
         if !self.prefix.is_empty() {
             RelativePath::new(self.prefix.trim_end_matches('/').as_bytes())
-                .map_err(anyhow::Error::msg)?;
+                .map_err(|error| firemage_errors::invalid!("{error}"))?;
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !self.prefix.split('/').any(|p| p == PRIVATE),
             "reserved S3 prefix"
         );
@@ -88,13 +92,13 @@ impl StorageGrant {
     }
     pub(crate) fn key(&self, path: &RelativePath) -> anyhow::Result<String> {
         let path = std::str::from_utf8(path.as_bytes())
-            .map_err(|_| anyhow::anyhow!("S3 object names require UTF-8"))?;
-        anyhow::ensure!(
+            .map_err(|_| firemage_errors::invalid!("S3 object names require UTF-8"))?;
+        firemage_errors::ensure_valid!(
             path.split('/').all(|p| p != PRIVATE),
             "reserved mount namespace"
         );
         let key = format!("{}{}", self.root_prefix(), path);
-        anyhow::ensure!(key.len() <= 1024, "S3 object key too long");
+        firemage_errors::ensure_valid!(key.len() <= 1024, "S3 object key too long");
         Ok(key)
     }
     pub(crate) fn root_prefix(&self) -> String {
@@ -108,14 +112,14 @@ impl StorageGrant {
         format!("{}{PRIVATE}/{}/{suffix}", self.root_prefix(), self.mount_id)
     }
     pub(crate) fn url(&self, key: &str) -> anyhow::Result<url::Url> {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             key.is_empty() || key.starts_with(&self.root_prefix()),
             "object key outside mount"
         );
         let mut url = url::Url::parse(&self.endpoint)?;
         let mut segments = url
             .path_segments_mut()
-            .map_err(|_| anyhow::anyhow!("invalid S3 endpoint"))?;
+            .map_err(|_| firemage_errors::invalid!("invalid S3 endpoint"))?;
         segments.pop_if_empty().push(&self.bucket);
         if !key.is_empty() {
             for part in key.split('/') {
@@ -128,46 +132,4 @@ impl StorageGrant {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    pub(super) fn grant() -> StorageGrant {
-        StorageGrant {
-            include: firemage_mount_types::default_include_patterns(),
-            mount_id: uuid::Uuid::new_v4().to_string(),
-            epoch: 1,
-            backend: S3Backend::Garage,
-            endpoint: "https://storage.example".into(),
-            region: "garage".into(),
-            bucket: "files".into(),
-            prefix: "shared".into(),
-            provider: ProviderSource::StoredAws {
-                access_key_secret: "key".into(),
-                secret_key_secret: "secret".into(),
-                session_token_secret: None,
-            },
-            limits: Limits::default(),
-            ignore: Vec::new(),
-            allow_private: false,
-            allow_http: false,
-            allow_uncoordinated_writes: false,
-        }
-    }
-    #[test]
-    fn object_paths_preserve_encoded_characters() {
-        let grant = grant();
-        grant.ensure_valid().unwrap();
-        let key = grant
-            .key(&RelativePath::new("space %/é".as_bytes()).unwrap())
-            .unwrap();
-        assert_eq!(
-            grant.url(&key).unwrap().as_str(),
-            "https://storage.example/files/shared/space%20%25/%C3%A9"
-        );
-        assert!(
-            grant
-                .key(&RelativePath::new(b".firemage-mount/secret".as_slice()).unwrap())
-                .is_err()
-        );
-        assert!(grant.url("shared-elsewhere/file").is_err());
-    }
-}
+mod tests;

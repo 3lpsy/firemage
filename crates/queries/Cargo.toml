@@ -1,21 +1,27 @@
 [package]
 name = "firemage-queries"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-libc = "0.2"
-firemage-mount-types = { path = "../mount-types" }
-serde_json.workspace = true
-serde.workspace = true
-firemage-wire = { path = "../wire" }
-anyhow.workspace = true
-sea-orm.workspace = true
-firemage-orm = { path = "../orm" }
-firemage-migrations = { path = "../migrations" }
-uuid.workspace = true
+firemage-trace-context = { workspace = true }
+firemage-errors = { workspace = true }
+libc = { workspace = true }
+firemage-mount-types = { workspace = true }
+serde_json = { workspace = true }
+serde = { workspace = true }
+firemage-wire = { workspace = true }
+anyhow = { workspace = true }
+sea-orm = { workspace = true }
+firemage-orm = { workspace = true }
+firemage-migrations = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
-tokio.workspace = true
-tempfile.workspace = true
+tokio = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

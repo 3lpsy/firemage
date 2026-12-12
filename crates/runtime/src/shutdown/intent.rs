@@ -137,7 +137,7 @@ impl Runtime {
     }
 
     pub(crate) fn ensure_shutdown_not_pending(&self, row: &vms::Model) -> anyhow::Result<()> {
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             self.shutdown_operation(row)?.is_none(),
             "VM is shutting down; wait for it to exit or use Force Stop"
         );
@@ -157,5 +157,4 @@ impl Runtime {
 }
 
 #[cfg(test)]
-#[path = "../tests/shutdown_intent_tests.rs"]
 mod tests;

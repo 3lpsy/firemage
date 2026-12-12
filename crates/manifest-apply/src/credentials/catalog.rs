@@ -1,5 +1,5 @@
-use anyhow::Context;
 use base64::{Engine, engine::general_purpose::STANDARD};
+use firemage_errors::ExpectedContext;
 use firemage_runtime::Runtime;
 use firemage_wire::*;
 use sha2::{Digest, Sha256};
@@ -16,13 +16,13 @@ pub(super) async fn key_ids(
         let row = existing
             .iter()
             .find(|row| row.alias == reference.alias)
-            .with_context(|| {
+            .context_invalid({
                 format!(
                     "import credential {:?} separately before applying this manifest",
                     reference.alias
                 )
             })?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             row.purpose == reference.purpose && row.active.fingerprint == reference.fingerprint,
             "credential {:?} does not match the manifest purpose and fingerprint",
             reference.alias
@@ -40,7 +40,7 @@ pub(super) fn trust_input(
     if let Some(proxy) = input.configuration.proxy_id_mut() {
         *proxy = proxies
             .get(proxy)
-            .context("server trust references an unknown upstream proxy")?
+            .context_invalid("server trust references an unknown upstream proxy")?
             .clone();
     }
     input.validate()?;
@@ -49,7 +49,7 @@ pub(super) fn trust_input(
         .as_ref()
         .map(|text| STANDARD.decode(text))
         .transpose()
-        .context("invalid server trust material encoding")?
+        .context_invalid("invalid server trust material encoding")?
         .unwrap_or_default();
     let validated = firemage_identity_trust::validate_trust(&input.configuration, &bytes)?;
     input.public_material_base64 = if validated.canonical.is_empty() {
@@ -61,7 +61,7 @@ pub(super) fn trust_input(
     let mut expected = reference.fingerprints.clone();
     actual.sort();
     expected.sort();
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         actual == expected,
         "server trust {:?} material does not match its fingerprints",
         input.alias
@@ -88,7 +88,7 @@ fn is_same_endpoint(stored: &TrustConfiguration, input: &TrustConfiguration) -> 
 }
 
 pub(super) fn trust_differs(alias: &str) -> anyhow::Error {
-    anyhow::anyhow!(
+    firemage_errors::conflict!(
         "server trust {alias:?} differs from this manifest; export its current pins or update trust explicitly before applying"
     )
 }
@@ -118,7 +118,7 @@ pub(super) fn ensure_existing_trust(
         .iter()
         .find(|asset| asset.role == "server-trust")
         .map(|asset| asset.sha256.as_str());
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         expected_hash.as_deref() == actual_hash,
         "server trust {:?} has different public key or certificate authority material; update trust explicitly before applying",
         input.alias

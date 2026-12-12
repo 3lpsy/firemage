@@ -73,24 +73,24 @@ impl Default for VmSecurity {
 }
 impl VmSecurity {
     pub fn validate(&self, vcpus: u8) -> anyhow::Result<()> {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             (64..=65536).contains(&self.memory_overhead_mib),
             "memory_overhead_mib must be 64-65536"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             (64..=4096).contains(&self.pids_max),
             "pids_max must be 64-4096"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             (64..=4096).contains(&self.open_files),
             "open_files must be 64-4096"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.cpu_percent
                 .is_none_or(|v| (1..=u32::from(vcpus) * 100).contains(&v)),
             "cpu_percent must be 1 through vcpus * 100"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.file_size_mib
                 .is_none_or(|v| (64..=16_777_216).contains(&v)),
             "file_size_mib must be 64-16777216"

@@ -1,0 +1,32 @@
+[package]
+name = "firemage-runtime-host"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+firemage-trace-context = { workspace = true }
+firemage-errors = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+firemage-config = { workspace = true }
+firemage-egress-proxy = { workspace = true }
+firemage-guest-control-protocol = { workspace = true }
+firemage-network = { workspace = true }
+firemage-orm = { workspace = true }
+firemage-outbound = { workspace = true }
+firemage-queries = { workspace = true }
+firemage-request-signing = { workspace = true, features = ["runtime"] }
+firemage-wire = { workspace = true }
+sea-orm = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+firemage-vm-log-layer = { workspace = true, features = ["testing"] }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

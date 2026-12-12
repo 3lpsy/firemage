@@ -122,6 +122,73 @@ async fn stopped_size_edits_preserve_disk_and_enforce_owner_revision_image_and_r
 }
 
 #[tokio::test]
+async fn stopped_rootfs_auth_rotation_preserves_disk_and_rejects_a_simultaneous_shrink() {
+    let (_dir, runtime, owner, row) = fixture().await;
+    let before: VmSpec = serde_json::from_str(&row.spec).unwrap();
+    let disk = runtime.directory(&row.id).join("rootfs.ext4");
+    let mut authenticated = before.clone();
+    runtime
+        .secrets()
+        .await
+        .unwrap()
+        .put(&owner, "pull-key", "fixture")
+        .await
+        .unwrap();
+    let Some(Asset::Oci { registry, .. }) = &mut authenticated.rootfs else {
+        unreachable!()
+    };
+    *registry = Some(firemage_wire::RegistryAccess {
+        auth: Some(firemage_wire::RegistryAuth::Basic {
+            username: "reader".into(),
+            password_secret: "pull-key".into(),
+        }),
+        ..Default::default()
+    });
+    let result = runtime
+        .converge(&owner, &row.id, authenticated.clone())
+        .await
+        .unwrap();
+    assert_eq!(result.fields, ["rootfs.registry.auth"]);
+    assert!(!result.live);
+    assert!(
+        runtime
+            .converge(&owner, &row.id, authenticated.clone())
+            .await
+            .unwrap()
+            .fields
+            .is_empty()
+    );
+
+    let mut replacement = before.clone();
+    let Some(Asset::Oci { size_mib, .. }) = &mut replacement.rootfs else {
+        unreachable!()
+    };
+    *size_mib -= 1;
+    assert!(
+        runtime
+            .converge(&owner, &row.id, replacement)
+            .await
+            .is_err()
+    );
+    let row = firemage_queries::vm(&runtime.db, &owner, &row.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<VmSpec>(&row.spec).unwrap().rootfs,
+        authenticated.rootfs
+    );
+    assert_eq!(
+        runtime
+            .converge(&owner, &row.id, before)
+            .await
+            .unwrap()
+            .fields,
+        ["rootfs.registry.auth"]
+    );
+    assert_eq!(std::fs::read(disk).unwrap(), b"unchanged");
+}
+
+#[tokio::test]
 async fn growth_admission_rejects_live_states_active_sockets_and_nonregular_disks() {
     let (_dir, runtime, _owner, mut row) = fixture().await;
     let before: VmSpec = serde_json::from_str(&row.spec).unwrap();

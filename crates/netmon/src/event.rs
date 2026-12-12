@@ -1,5 +1,5 @@
 //! Builders for the `NetworkEvent` shapes this crate emits.
-use firemage_wire::{NetworkEvent, NetworkEventKind, Verdict};
+use firemage_wire_network::{NetworkEvent, NetworkEventKind, Verdict};
 use serde_json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};
 

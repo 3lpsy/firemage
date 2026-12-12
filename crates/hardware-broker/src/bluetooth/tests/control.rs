@@ -541,5 +541,4 @@ async fn removed_objects_and_owner_changes_never_receive_retired_cleanup() -> an
     Ok(())
 }
 
-#[path = "notifications.rs"]
 mod notifications;

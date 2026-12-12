@@ -13,9 +13,9 @@ pub async fn insert_identity_material(
     firemage_wire::ensure_asset_id(owner)?;
     firemage_wire::ensure_asset_id(identity)?;
     let revision = i64::try_from(revision)?;
-    anyhow::ensure!(revision > 0, "invalid credential revision");
+    firemage_errors::ensure_valid!(revision > 0, "invalid credential revision");
     let identity_row = super::managed_identity(db, owner, identity).await?;
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         identity_row.purpose == purpose.as_str(),
         "credential purpose cannot change"
     );

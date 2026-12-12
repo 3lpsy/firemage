@@ -25,6 +25,9 @@ pub struct VmSpec {
     #[serde(default)]
     pub security: crate::VmSecurity,
     pub name: String,
+    /// One line of plain text shown beside the name; omitted when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     /// Persistent or Job; `None` in older documents, resolved by `kind()` and stored explicitly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<VmKind>,

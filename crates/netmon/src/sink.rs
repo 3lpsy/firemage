@@ -1,4 +1,4 @@
-use firemage_wire::NetworkEvent;
+use firemage_wire_network::NetworkEvent;
 use tokio::sync::mpsc::Sender;
 
 /// Receives events on the reader threads, so it must never block; `false` means dropped.

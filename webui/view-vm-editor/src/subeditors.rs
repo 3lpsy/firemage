@@ -17,13 +17,13 @@ pub fn Subeditors(
     vm["spec"] = spec;
     match kind.as_str() {
         "environment" => {
-            rsx! { firemage_webui_view_environment::EnvironmentEditor { vm, onclose, onapply, onsaved: |_| {} } }
+            rsx! { firemage_webui_component_environment::EnvironmentEditor { vm, onclose, onapply, onsaved: |_| {} } }
         }
         "security" => {
-            rsx! { firemage_webui_view_security::LimitsEditor { vm, onclose, onapply, onsaved: |_| {} } }
+            rsx! { firemage_webui_component_security::LimitsEditor { vm, onclose, onapply, onsaved: |_| {} } }
         }
         "boot" => {
-            rsx! { firemage_webui_view_boot::BootEditor { vm, onclose, onapply, onsaved: |_| {} } }
+            rsx! { firemage_webui_component_boot::BootEditor { vm, onclose, onapply, onsaved: |_| {} } }
         }
         "storage" => {
             rsx! { crate::extra_editor::StorageEditor { spec: vm["spec"].clone(), owner, onclose, onapply } }

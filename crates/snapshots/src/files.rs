@@ -23,7 +23,7 @@ pub fn create_private(path: &Path) -> anyhow::Result<File> {
 }
 pub fn hash_file(path: &Path, limit: u64) -> anyhow::Result<(u64, String)> {
     let mut file = open_private(path)?;
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         file.metadata()?.len() <= limit,
         "snapshot exceeds configured size limit"
     );
@@ -36,7 +36,7 @@ pub fn hash_file(path: &Path, limit: u64) -> anyhow::Result<(u64, String)> {
             break;
         }
         count += read as u64;
-        anyhow::ensure!(count <= limit, "snapshot exceeds configured size limit");
+        firemage_errors::ensure_valid!(count <= limit, "snapshot exceeds configured size limit");
         hash.update(&bytes[..read]);
     }
     Ok((count, format!("{:x}", hash.finalize())))

@@ -15,6 +15,16 @@ pub async fn apply_credential_bootstrap(
     owner: &str,
     document: &ManifestDocument,
 ) -> Result<ManifestApplied, ApplyError> {
+    bootstrap(runtime, owner, document, crate::Mode::Apply).await
+}
+
+/// The bootstrap in `mode`; a plan stops at the first step that needs an earlier creation.
+pub(crate) async fn bootstrap(
+    runtime: &Runtime,
+    owner: &str,
+    document: &ManifestDocument,
+    mode: crate::Mode<'_>,
+) -> Result<ManifestApplied, ApplyError> {
     let mut applied = ManifestApplied::default();
     if let Err(error) = super::preflight(runtime, owner, document).await {
         return Err(Failure::from(error).into_error("credentials", applied));
@@ -34,28 +44,34 @@ pub async fn apply_credential_bootstrap(
                         .collect(),
                     ..Default::default()
                 };
-                let result = crate::egress::proxies(runtime, owner, &single, &mut applied)
+                let result = crate::egress::proxies(runtime, owner, &single, &mut applied, mode)
                     .await
                     .map(|_| ())
                     .map_err(|error| error.source);
                 ("upstream_proxies", alias, result)
             }
             CredentialBootstrapStep::Provider(name) => {
-                let input = document
+                let result = match document
                     .credential_providers
                     .iter()
                     .find(|row| row.name == name)
-                    .expect("bootstrap provider")
-                    .clone();
-                (
-                    "credential_providers",
-                    name,
-                    provider(runtime, owner, input, &mut applied).await,
-                )
+                {
+                    Some(input) => {
+                        provider(runtime, owner, input.clone(), &mut applied, mode).await
+                    }
+                    None => Err(firemage_errors::conflict!("bootstrap provider is missing")),
+                };
+                ("credential_providers", name, result)
             }
             CredentialBootstrapStep::SecretSource(name) => {
-                let source = document.secret_sources[&name].clone();
-                let result = secret(runtime, owner, &name, source, &mut applied).await;
+                let result = match document.secret_sources.get(&name) {
+                    Some(source) => {
+                        secret(runtime, owner, &name, source.clone(), &mut applied, mode).await
+                    }
+                    None => Err(firemage_errors::conflict!(
+                        "bootstrap secret source is missing"
+                    )),
+                };
                 ("secret_sources", name, result)
             }
         };
@@ -71,6 +87,7 @@ async fn provider(
     owner: &str,
     mut input: CredentialProviderInput,
     applied: &mut ManifestApplied,
+    mode: crate::Mode<'_>,
 ) -> anyhow::Result<()> {
     if let ProviderSource::VaultKv(vault) = &mut input.source
         && let OutboundRoute::Proxy { proxy } = &mut vault.connection.route
@@ -79,7 +96,7 @@ async fn provider(
             .await?
             .into_iter()
             .find(|row| row.alias == *proxy)
-            .ok_or_else(|| anyhow::anyhow!("manifest Vault proxy alias not found"))?
+            .ok_or_else(|| firemage_errors::invalid!("manifest Vault proxy alias not found"))?
             .id;
     }
     let previous = runtime
@@ -90,6 +107,15 @@ async fn provider(
     let (row, action) = match previous {
         Some(row) if row.input.name == input.name && row.input.source == input.source => {
             (row, AppliedAction::Unchanged)
+        }
+        Some(row) if mode.is_plan() => (row, AppliedAction::Updated),
+        None if mode.is_plan() => {
+            applied.credential_providers.push(AppliedResource::new(
+                &input.name,
+                None,
+                AppliedAction::Created,
+            ));
+            return Ok(());
         }
         Some(row) => (
             runtime
@@ -121,13 +147,14 @@ async fn secret(
     name: &str,
     mut source: firemage_wire::VaultKvSource,
     applied: &mut ManifestApplied,
+    mode: crate::Mode<'_>,
 ) -> anyhow::Result<()> {
     source.provider = runtime
         .catalog_credential_providers(owner)
         .await?
         .into_iter()
         .find(|row| row.input.name == source.provider)
-        .ok_or_else(|| anyhow::anyhow!("manifest Vault provider name not found"))?
+        .ok_or_else(|| firemage_errors::invalid!("manifest Vault provider name not found"))?
         .id;
     let store = runtime.secrets().await?;
     let current = store
@@ -140,6 +167,12 @@ async fn secret(
         .is_some_and(|row| row.source == SecretSource::VaultKv(source.clone()))
     {
         AppliedAction::Unchanged
+    } else if mode.is_plan() {
+        if current.is_some() {
+            AppliedAction::Updated
+        } else {
+            AppliedAction::Created
+        }
     } else {
         store
             .put_source(

@@ -1,0 +1,15 @@
+[package]
+name = "firemage-webui-component-asset-attachments"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dioxus = { workspace = true }
+serde_json = { workspace = true }
+firemage-wire = { workspace = true }
+firemage-webui-component-controls = { workspace = true }
+firemage-webui-provider-api = { workspace = true }
+
+[lints]
+workspace = true

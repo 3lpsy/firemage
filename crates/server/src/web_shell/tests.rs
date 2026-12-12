@@ -56,6 +56,7 @@ fn clients_cannot_open_sessions_or_send_unbounded_input() {
                 session: None,
                 command: vec!["/bin/sh".into()],
                 user: Some("root".into()),
+                cwd: None,
                 rows: 24,
                 cols: 80
             },
@@ -152,7 +153,7 @@ async fn creation_requires_browser_admin_csrf_ownership_and_enabled_running_vm()
             .uri(&uri)
             .header("origin", "https://console.example.test");
         if let Some(token) = token {
-            builder = builder.header("cookie", format!("firemage_session={token}"));
+            builder = builder.header("cookie", format!("__Host-firemage_session={token}"));
             if csrf {
                 builder = builder.header(
                     "x-csrf-token",
@@ -330,7 +331,7 @@ fn terminal(user: Option<&str>) -> firemage_wire::WebTerminal {
 }
 
 fn open(terminal: &firemage_wire::WebTerminal, request: &ShellAttachRequest) -> ClientMessage {
-    opening(request, terminal.launch(request).unwrap())
+    opening(request, terminal.launch(request, &[]).unwrap())
 }
 
 #[test]
@@ -360,6 +361,7 @@ fn opening_keeps_v1_unless_the_launch_needs_attach() {
             session: Some("work".into()),
             command: vec!["id".into()],
             user: Some("nobody".into()),
+            cwd: None,
             rows: 40,
             cols: 120
         }
@@ -372,6 +374,7 @@ fn opening_keeps_v1_unless_the_launch_needs_attach() {
             session: None,
             command: spec.command,
             user: Some("agent".into()),
+            cwd: None,
             rows: 24,
             cols: 80
         }
@@ -404,6 +407,7 @@ fn attach_opening(session: Option<&str>) -> ClientMessage {
         session: session.map(Into::into),
         command: vec!["/bin/sh".into()],
         user: None,
+        cwd: None,
         rows: 24,
         cols: 80,
     }
@@ -524,7 +528,7 @@ async fn bearer_tickets_skip_origin_and_only_bearer_callers_may_override() {
         } else {
             builder
                 .header("origin", "https://console.example.test")
-                .header("cookie", format!("firemage_session={token}"))
+                .header("cookie", format!("__Host-firemage_session={token}"))
                 .header(
                     "x-csrf-token",
                     firemage_auth::token_hash(&format!("firemage-browser-csrf:{token}")),
@@ -656,7 +660,7 @@ async fn session_list_and_kill_need_admin_csrf_valid_names_and_a_running_vm() {
         let builder = if browser {
             let builder = builder
                 .header("origin", "https://console.example.test")
-                .header("cookie", format!("firemage_session={token}"));
+                .header("cookie", format!("__Host-firemage_session={token}"));
             if csrf {
                 let value = firemage_auth::token_hash(&format!("firemage-browser-csrf:{token}"));
                 builder.header("x-csrf-token", value)
@@ -671,7 +675,7 @@ async fn session_list_and_kill_need_admin_csrf_valid_names_and_a_running_vm() {
         async move { router.oneshot(request).await.unwrap().status() }
     };
     // Not running yet: authorization passes and the running check refuses.
-    assert_eq!(call("GET", "", 0, false).await, StatusCode::BAD_REQUEST);
+    assert_eq!(call("GET", "", 0, false).await, StatusCode::CONFLICT);
     firemage_queries::set_vm_state(&db, vm.clone(), "running", None, None)
         .await
         .unwrap();

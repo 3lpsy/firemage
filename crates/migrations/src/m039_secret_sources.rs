@@ -29,7 +29,7 @@ impl MigrationTrait for Migration {
                 .await?;
         }
         let db = manager.get_connection();
-        db.execute(
+        db.execute_raw(
             db.get_database_backend().build(
                 Query::update()
                     .table(Alias::new("secrets"))

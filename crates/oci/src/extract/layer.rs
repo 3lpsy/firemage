@@ -5,7 +5,8 @@ use super::{
     paths::{archive_path, link_components},
     whiteouts,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::Result;
+use firemage_errors::ExpectedContext;
 use rustix::{
     fs::{self, AtFlags, FileType, Mode, OFlags},
     io::Errno,
@@ -35,19 +36,22 @@ pub(crate) fn apply_layer(
         let mut entry = item?;
         let path = validate(&mut entry)?;
         path_bytes += path.as_os_str().len() * 2 + 256;
-        ensure!(
-            path_bytes <= 128 * 1024 * 1024,
-            "OCI layer path metadata exceeds 128 MiB"
-        );
-        ensure!(
-            paths.insert(path.clone()),
-            "OCI layer contains duplicate normalized paths"
-        );
+        if !(path_bytes <= 128 * 1024 * 1024) {
+            return Err(firemage_errors::upstream!(
+                "OCI layer path metadata exceeds 128 MiB"
+            ));
+        };
+        if !(paths.insert(path.clone())) {
+            return Err(firemage_errors::upstream!(
+                "OCI layer contains duplicate normalized paths"
+            ));
+        };
         if let Some(whiteout) = whiteouts::parse(&path)? {
-            ensure!(
-                entry.header().entry_type().is_file() && entry.size() == 0,
-                "OCI whiteouts must be empty regular files"
-            );
+            if !(entry.header().entry_type().is_file() && entry.size() == 0) {
+                return Err(firemage_errors::upstream!(
+                    "OCI whiteouts must be empty regular files"
+                ));
+            };
             whiteouts.push(whiteout);
         }
     }
@@ -69,7 +73,11 @@ pub(crate) fn apply_layer(
     let mut rounds = 0;
     while !pending.is_empty() {
         rounds += 1;
-        ensure!(rounds <= 40, "OCI hardlink chain exceeds 40 links");
+        if !(rounds <= 40) {
+            return Err(firemage_errors::upstream!(
+                "OCI hardlink chain exceeds 40 links"
+            ));
+        };
         let before = pending.len();
         let mut remaining = BTreeMap::new();
         for (path, target) in pending {
@@ -77,10 +85,11 @@ pub(crate) fn apply_layer(
                 remaining.insert(path, target);
             }
         }
-        ensure!(
-            remaining.len() < before,
-            "OCI hardlink target is missing or cyclic"
-        );
+        if !(remaining.len() < before) {
+            return Err(firemage_errors::upstream!(
+                "OCI hardlink target is missing or cyclic"
+            ));
+        };
         pending = remaining;
     }
     budget.nodes = root.nodes.get();
@@ -90,34 +99,44 @@ pub(crate) fn apply_layer(
 fn validate<R: io::Read>(entry: &mut tar::Entry<'_, R>) -> Result<PathBuf> {
     let path = archive_path(&entry.path()?)?;
     let kind = entry.header().entry_type();
-    ensure!(
-        kind.is_file() || kind.is_dir() || kind.is_symlink() || kind.is_hard_link(),
-        "OCI archive contains unsupported special entry"
-    );
-    ensure!(
-        !path.as_os_str().is_empty() || kind.is_dir(),
-        "OCI entry cannot replace guest root"
-    );
+    if !(kind.is_file() || kind.is_dir() || kind.is_symlink() || kind.is_hard_link()) {
+        return Err(firemage_errors::upstream!(
+            "OCI archive contains unsupported special entry"
+        ));
+    };
+    if !(!path.as_os_str().is_empty() || kind.is_dir()) {
+        return Err(firemage_errors::upstream!(
+            "OCI entry cannot replace guest root"
+        ));
+    };
     Metadata::entry(entry)?;
     if kind.is_symlink() || kind.is_hard_link() {
-        let target = entry.link_name()?.context("OCI link has no target")?;
+        let target = entry
+            .link_name()?
+            .expected(firemage_errors::Kind::Upstream, "OCI link has no target")?;
         if kind.is_hard_link() {
-            ensure!(
-                !archive_path(&target)?.as_os_str().is_empty(),
-                "OCI hardlink target is guest root"
-            );
+            if !(!archive_path(&target)?.as_os_str().is_empty()) {
+                return Err(firemage_errors::upstream!(
+                    "OCI hardlink target is guest root"
+                ));
+            };
         } else {
             link_components(&target)?;
         }
-        ensure!(entry.size() == 0, "OCI link cannot contain file data");
+        if !(entry.size() == 0) {
+            return Err(firemage_errors::upstream!(
+                "OCI link cannot contain file data"
+            ));
+        };
     }
     if let Some(extensions) = entry.pax_extensions()? {
         for extension in extensions {
             let extension = extension?;
-            ensure!(
-                !extension.key_bytes().starts_with(b"GNU.sparse"),
-                "OCI sparse archives are not supported"
-            );
+            if !(!extension.key_bytes().starts_with(b"GNU.sparse")) {
+                return Err(firemage_errors::upstream!(
+                    "OCI sparse archives are not supported"
+                ));
+            };
         }
     }
     Ok(path)
@@ -167,19 +186,27 @@ fn install(
             Mode::from_raw_mode(0o600),
         )?;
         let copied = io::copy(&mut *entry, &mut File::from(fd))?;
-        ensure!(copied == entry.size(), "OCI regular file was truncated");
+        if !(copied == entry.size()) {
+            return Err(firemage_errors::upstream!("OCI regular file was truncated"));
+        };
     } else if kind.is_symlink() {
-        let target = entry.link_name()?.context("OCI symlink has no target")?;
+        let target = entry
+            .link_name()?
+            .expected(firemage_errors::Kind::Upstream, "OCI symlink has no target")?;
         validate_symlink(&location.path, &target)?;
         root.reserve_node()?;
         fs::symlinkat(target.as_ref(), &location.parent, &location.name)?;
     } else {
-        let target = archive_path(&entry.link_name()?.context("OCI hardlink has no target")?)?;
+        let target = archive_path(&entry.link_name()?.expected(
+            firemage_errors::Kind::Upstream,
+            "OCI hardlink has no target",
+        )?)?;
         if !hardlink(root, &location.path, &target, budget)? {
-            ensure!(
-                pending.len() < 65536,
-                "OCI layer exceeds 65536 unresolved hardlinks"
-            );
+            if !(pending.len() < 65536) {
+                return Err(firemage_errors::upstream!(
+                    "OCI layer exceeds 65536 unresolved hardlinks"
+                ));
+            };
             pending.insert(location.path, target);
         }
         return Ok(());
@@ -196,7 +223,11 @@ fn validate_symlink(path: &Path, target: &Path) -> Result<()> {
     };
     for part in link_components(target)? {
         if part == ".." {
-            ensure!(depth > 0, "OCI symlink traverses outside guest root");
+            if !(depth > 0) {
+                return Err(firemage_errors::upstream!(
+                    "OCI symlink traverses outside guest root"
+                ));
+            };
             depth -= 1;
         } else {
             depth += 1;
@@ -220,10 +251,11 @@ fn hardlink(
         Err(Errno::NOENT) => return Ok(false),
         Err(error) => return Err(error.into()),
     };
-    ensure!(
-        FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile,
-        "OCI hardlink target must be a regular file"
-    );
+    if !(FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile) {
+        return Err(firemage_errors::upstream!(
+            "OCI hardlink target must be a regular file"
+        ));
+    };
     let destination = root.location(path, true)?;
     root.reserve_node()?;
     fs::linkat(

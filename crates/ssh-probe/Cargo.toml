@@ -1,24 +1,29 @@
 [package]
 name = "firemage-ssh-probe"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow.workspace = true
-tokio.workspace = true
-sha2.workspace = true
-ring = "0.17"
-openssl = "0.10.81"
-ssh-key = { version = "0.6.7", features = ["crypto"] }
-ssh-encoding = { version = "0.2", features = ["alloc"] }
-signature = "2"
-rsa = "0.9"
-sha1 = { version = "0.10", features = ["oid"] }
-ml-kem = { version = "0.3", features = ["zeroize"] }
-rand10 = { package = "rand", version = "0.10" }
-zeroize = "1"
+anyhow = { workspace = true }
+tokio = { workspace = true }
+sha2 = { workspace = true }
+ring = { workspace = true }
+openssl = { workspace = true }
+ssh-key = { workspace = true }
+ssh-encoding = { workspace = true }
+signature = { workspace = true }
+rsa = { workspace = true }
+sha1 = { workspace = true, features = ["oid"] }
+ml-kem = { workspace = true }
+rand10 = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
-russh = { version = "=0.63.3", default-features = false, features = ["ring", "rsa"] }
-rand.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+russh = { workspace = true }
+rand = { workspace = true }
+
+[lints]
+workspace = true

@@ -9,5 +9,4 @@ pub use model::{UsbfsObserver, UsbfsWorkerConfig, UsbfsWorkerStatus};
 pub use parent::{UsbfsWorker, spawn_usbfs};
 
 #[cfg(test)]
-#[path = "../tests/usbfs_tests.rs"]
 mod tests;

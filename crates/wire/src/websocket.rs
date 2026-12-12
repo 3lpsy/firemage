@@ -49,14 +49,14 @@ impl WebSocketSession {
 
     pub fn validate(&self) -> anyhow::Result<()> {
         crate::ensure_asset_id(&self.session_id)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.revision > 0
                 && self.revision <= i64::MAX as u64
                 && self.started_at_ms >= 0
                 && self.updated_at_ms >= self.started_at_ms,
             "invalid WebSocket session revision or time"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.is_terminal() == self.termination.is_some(),
             "WebSocket termination must match session state"
         );
@@ -67,7 +67,7 @@ impl WebSocketSession {
         let Some(value) = detail.and_then(|value| value.get("websocket")) else {
             return Ok(None);
         };
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             detail
                 .and_then(|value| value.get("protocol"))
                 .and_then(|value| value.as_str())

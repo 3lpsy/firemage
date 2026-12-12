@@ -23,7 +23,7 @@ impl StorageFacts {
     pub fn gather(config: &Server, scope: &Scope) -> Self {
         let egress = config.data_dir().join("egress");
         Self {
-            sockets: firemage_runtime::ensure_socket_path_fits(&config.data_dir())
+            sockets: firemage_runtime_host_checks::ensure_socket_path_fits(&config.data_dir())
                 .map_err(|error| error.to_string()),
             is_egress_writable: scope.egress.then(|| {
                 nearest_existing(&egress).is_some_and(|dir| dir.is_dir() && is_writable(&dir))

@@ -1,25 +1,29 @@
 [package]
 name = "firemage-client"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-tokio.workspace = true
-uuid.workspace = true
-futures-util = "0.3"
-tokio-util = { version = "0.7", features = ["io"] }
-tokio-tungstenite = "0.29"
-firemage-outbound = { path = "../outbound" }
-firemage-request-signing = { path = "../request-signing" }
-anyhow.workspace = true
-reqwest.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-firemage-wire = { path = "../wire" }
-firemage-guest-protocol = { path = "../guest-protocol" }
+tokio = { workspace = true }
+uuid = { workspace = true }
+futures-util = { workspace = true }
+tokio-util = { workspace = true, features = ["io"] }
+tokio-tungstenite = { workspace = true }
+firemage-outbound = { workspace = true }
+firemage-request-signing = { workspace = true, features = ["runtime"] }
+anyhow = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+firemage-wire = { workspace = true }
+firemage-guest-protocol = { workspace = true }
 
 [dev-dependencies]
-tokio.workspace = true
+tokio = { workspace = true }
 axum = { workspace = true, features = ["ws"] }
-tempfile.workspace = true
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

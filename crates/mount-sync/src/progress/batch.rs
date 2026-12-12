@@ -15,7 +15,7 @@ impl Coordinator {
         {
             return Ok(Vec::new());
         }
-        let active = self.progress.active.as_ref().unwrap();
+        let active = self.progress.active()?;
         let first = &active.plan.operations[start];
         let mut entries = Vec::new();
         for operation in

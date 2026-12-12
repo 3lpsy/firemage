@@ -31,7 +31,9 @@ pub fn inspect(path: &Path) -> Result<Inspection> {
         .split(|b| *b == b'/')
         .skip(1)
         .collect();
-    let (leaf, directories) = parts.split_last().expect("validated socket path");
+    let (leaf, directories) = parts
+        .split_last()
+        .ok_or_else(|| anyhow::anyhow!("missing Unix socket name"))?;
     for part in directories {
         current.push(std::ffi::OsStr::from_bytes(part));
         parent = open(

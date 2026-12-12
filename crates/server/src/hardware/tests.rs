@@ -166,7 +166,7 @@ async fn hardware_routes_preserve_roles_vm_scope_and_browser_csrf() {
     let csrf = Request::builder()
         .method("POST")
         .uri("/v1/hardware/discovery")
-        .header("cookie", format!("firemage_session={}", tokens[0]))
+        .header("cookie", format!("__Host-firemage_session={}", tokens[0]))
         .header("origin", "https://console.example.test")
         .header("content-type", "application/json")
         .body(Body::from("{}"))

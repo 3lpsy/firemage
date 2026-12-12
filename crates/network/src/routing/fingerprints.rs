@@ -82,12 +82,12 @@ pub(crate) fn is_owned_rule(row: &Value, table: u32, priority: u32) -> bool {
         && is_empty_flags(row)
 }
 
-pub(crate) fn references_device(row: &Value, device: &str) -> bool {
+pub(crate) fn is_referencing_device(row: &Value, device: &str) -> bool {
     row["dev"].as_str() == Some(device)
         || row["nexthops"]
             .as_array()
-            .is_some_and(|hops| hops.iter().any(|hop| references_device(hop, device)))
+            .is_some_and(|hops| hops.iter().any(|hop| is_referencing_device(hop, device)))
         || row["multipath"]
             .as_array()
-            .is_some_and(|hops| hops.iter().any(|hop| references_device(hop, device)))
+            .is_some_and(|hops| hops.iter().any(|hop| is_referencing_device(hop, device)))
 }

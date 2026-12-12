@@ -9,7 +9,7 @@ impl Runtime {
             && !spec.kind().is_job()
             && self.directory(id).join("rootfs.ext4").try_exists()?
         {
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 self.prepared_init_version(id, spec).is_some_and(|version| {
                     matches!(
                         version.as_slice(),
@@ -52,5 +52,4 @@ pub(crate) fn script(kind: VmKind, command: Option<&[String]>, tty: bool) -> Str
 }
 
 #[cfg(test)]
-#[path = "tests/workload_tests.rs"]
 mod tests;

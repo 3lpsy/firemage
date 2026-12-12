@@ -1,3 +1,4 @@
+use super::lease::{ensure_current, next_epoch};
 use crate::{App, error::Result, identity::Identity};
 use axum::{
     extract::{
@@ -26,7 +27,7 @@ pub struct SourceQuery {
 
 #[derive(Clone)]
 pub(crate) struct RemoteMounts {
-    leases: Arc<Mutex<SourceLeases>>,
+    pub(super) leases: Arc<Mutex<SourceLeases>>,
     capacity: Arc<Semaphore>,
 }
 impl Default for RemoteMounts {
@@ -59,21 +60,21 @@ pub async fn connect(
     );
     let row = firemage_queries::mount_owned(&app.runtime.db, &identity.user.id, &id).await?;
     let expected = source.revision.ok_or_else(|| {
-        anyhow::anyhow!(
+        firemage_errors::invalid!(
             "mount source requires a catalog revision; upgrade the connecting Firemage client"
         )
     })?;
-    crate::ensure!(
+    firemage_errors::ensure_state!(
         expected > 0 && u64::try_from(row.revision).ok() == Some(expected),
         "mount definition changed; reload it and reconnect source"
     );
     let definition: firemage_wire::MountDefinition =
         serde_json::from_str(&row.spec).map_err(anyhow::Error::from)?;
-    crate::ensure!(
+    firemage_errors::ensure_state!(
         matches!(definition.source, firemage_wire::MountSource::Remote { .. }),
         "mount source is not a remote directory"
     );
-    crate::ensure!(
+    firemage_errors::ensure_permitted!(
         app.runtime.config.mount_policy().allow_remote,
         "remote mounts are disabled by host policy"
     );
@@ -83,12 +84,14 @@ pub async fn connect(
         .capacity
         .clone()
         .try_acquire_owned()
-        .map_err(|_| anyhow::anyhow!("remote mount connection limit reached"))?;
+        .map_err(|_| firemage_errors::unavailable!("remote mount connection limit reached"))?;
     let epoch = {
         let _leases = app.remote_mounts.leases.lock().await;
         next_epoch(&app.runtime, &id)?
     };
     let tracked = app.updates.session();
+    // The source's sync session runs in the upgrade's task, under the request's trace.
+    let parent = opentelemetry::Context::current();
     let mut response = ws
         .protocols(["firemage-mount"])
         .max_frame_size(65536)
@@ -98,7 +101,9 @@ pub async fn connect(
             let _permit = permit;
             let (user, mount) = (identity.user.id.clone(), id.clone());
             tracing::info!(%user, %mount, "remote mount connected");
-            match session(socket, &app, &identity, &id, epoch, revision, source).await {
+            let unit = firemage_trace_context::Unit::new(firemage_trace_context::Operation::MountSync);
+            let synced = unit.run_result(session(socket, &app, &identity, &id, epoch, revision, source));
+            match opentelemetry::context::FutureExt::with_context(synced, parent).await {
                 Ok(()) => tracing::info!(%user, %mount, "remote mount disconnected"),
                 Err(error) => tracing::info!(%user, %mount, error = %format_args!("{error:#}"), "remote mount disconnected"),
             }
@@ -156,6 +161,8 @@ async fn session(
         let mut heartbeat = tokio::time::interval(Duration::from_secs(1));
         let mut keepalive = tokio::time::interval(Duration::from_secs(20));
         let mut last_frame = std::time::Instant::now();
+        // Revocation is checked at most once a second, as the heartbeat does, not per 64 KiB frame.
+        let mut verified: Option<std::time::Instant> = None;
         loop {
             tokio::select! {
                 _ = app.updates.stopped() => break,
@@ -170,7 +177,10 @@ async fn session(
                     last_frame = std::time::Instant::now();
                     match message? {
                         Message::Binary(bytes) => {
-                            ensure_current(app, identity, id, epoch, revision).await?;
+                            if verified.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
+                                ensure_current(app, identity, id, epoch, revision).await?;
+                                verified = Some(std::time::Instant::now());
+                            }
                             tokio::time::timeout(Duration::from_secs(10), stream.write_all(&bytes)).await??;
                         }
                         Message::Close(_) => break,
@@ -180,6 +190,7 @@ async fn session(
                 }
                 _ = heartbeat.tick() => {
                     ensure_current(app, identity, id, epoch, revision).await?;
+                    verified = Some(std::time::Instant::now());
                     anyhow::ensure!(last_frame.elapsed() < Duration::from_secs(90), "remote mount client stopped responding");
                 }
                 _ = keepalive.tick() => {
@@ -202,63 +213,4 @@ async fn session(
         leases.remove(id);
     }
     result.and(cleanup)
-}
-
-async fn ensure_current(
-    app: &App,
-    identity: &Identity,
-    id: &str,
-    epoch: u64,
-    revision: i64,
-) -> anyhow::Result<()> {
-    let (user, credential) =
-        firemage_queries::authenticate_id(&app.runtime.db, &identity.credential.id)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("mount credential expired or revoked"))?;
-    anyhow::ensure!(
-        user.id == identity.user.id && credential.id == identity.credential.id,
-        "mount credential changed"
-    );
-    let row = firemage_queries::mount_owned(&app.runtime.db, &user.id, id).await?;
-    anyhow::ensure!(
-        row.revision == revision,
-        "mount definition changed; reconnect source"
-    );
-    anyhow::ensure!(
-        app.remote_mounts
-            .leases
-            .lock()
-            .await
-            .get(id)
-            .is_some_and(|(current, _)| *current == epoch),
-        "mount source lease replaced"
-    );
-    Ok(())
-}
-
-fn next_epoch(runtime: &firemage_runtime::Runtime, id: &str) -> anyhow::Result<u64> {
-    firemage_wire::ensure_asset_id(id)?;
-    let directory = runtime.config.data_dir().join("mount-leases");
-    std::fs::create_dir_all(&directory)?;
-    let path = directory.join(id);
-    let previous = match read_epoch(&path) {
-        Ok(value) if value.len() <= 20 => value.parse::<u64>()?,
-        Ok(_) => anyhow::bail!("invalid mount lease epoch"),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
-        Err(error) => return Err(error.into()),
-    };
-    let next = previous
-        .checked_add(1)
-        .ok_or_else(|| anyhow::anyhow!("mount lease epoch exhausted"))?;
-    firemage_config::write_private(&path, next.to_string().as_bytes())?;
-    Ok(next)
-}
-
-fn read_epoch(path: &std::path::Path) -> std::io::Result<String> {
-    use std::io::Read;
-    let mut value = String::new();
-    std::fs::File::open(path)?
-        .take(21)
-        .read_to_string(&mut value)?;
-    Ok(value)
 }

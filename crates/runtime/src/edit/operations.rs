@@ -1,15 +1,10 @@
+use super::outcome::{VmRevisionConflict, log_edit};
 use super::{Defer, EditMode, VmEdit, VmUpdateDeferred};
 use crate::Runtime;
+use crate::state_lock::StateLock;
+use firemage_vm_log_layer::vm_span;
 use firemage_wire::{Vm, VmSpec};
-
-#[derive(Debug)]
-pub struct VmRevisionConflict;
-impl std::fmt::Display for VmRevisionConflict {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("VM configuration changed; reload before saving")
-    }
-}
-impl std::error::Error for VmRevisionConflict {}
+use tracing::Instrument;
 
 impl Runtime {
     pub async fn update(&self, owner: &str, id: &str, spec: VmSpec) -> anyhow::Result<Vm> {
@@ -37,8 +32,10 @@ impl Runtime {
     ) -> anyhow::Result<VmEdit> {
         // Client disconnects cannot abandon a frozen workload or release mutation locks early.
         let runtime = self.clone();
+        let unit = firemage_trace_context::Unit::new(firemage_trace_context::Operation::VmEdit)
+            .with_vm(id);
         let (owner, id, revision) = (owner.to_owned(), id.to_owned(), revision.map(str::to_owned));
-        crate::spawn_operation(async move {
+        crate::spawn_operation(unit.run_result(async move {
             let _credentials = runtime.lock("managed-identities").await;
             let _catalog = runtime.lock("egress-catalog").await;
             let _services = runtime.lock("service-maps").await;
@@ -47,7 +44,7 @@ impl Runtime {
             runtime
                 .update_checked(&owner, &id, spec, revision.as_deref(), mode)
                 .await
-        })
+        }))
         .await?
     }
     pub(crate) async fn update_locked(
@@ -82,8 +79,29 @@ impl Runtime {
         })
         .await?
     }
-    // Choose offline persistence or a journaled live update after ownership, revision and state checks.
+    /// Applies one configuration edit inside VM `id`'s log scope and logs how it ended.
     pub(crate) async fn update_checked(
+        &self,
+        owner: &str,
+        id: &str,
+        spec: VmSpec,
+        revision: Option<&str>,
+        mode: EditMode,
+    ) -> anyhow::Result<VmEdit> {
+        let span = vm_span!(id, Config, mode = ?mode);
+        async {
+            let started = std::time::Instant::now();
+            let result = self
+                .update_checked_inner(owner, id, spec, revision, mode)
+                .await;
+            log_edit(started, &result);
+            result
+        }
+        .instrument(span)
+        .await
+    }
+    // Choose offline persistence or a journaled live update after ownership, revision and state checks.
+    async fn update_checked_inner(
         &self,
         owner: &str,
         id: &str,
@@ -95,7 +113,7 @@ impl Runtime {
         let _admission = self.begin_live_update(id).or_defer(&[])?;
         self.ensure_no_pending_update(id).or_defer(&[])?;
         let previous: VmSpec = serde_json::from_str(&row.spec)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             previous.egress_policies.len() <= 1 || spec.egress_policies.is_explicit_list(),
             "this VM has multiple egress policies; use a client that sends egress_policies explicitly"
         );
@@ -107,6 +125,25 @@ impl Runtime {
         let row = self.refresh_for_edit(row).await?;
         self.ensure_live_update_active(id).or_defer(&[])?;
         let catalogs = self.normalize_vm_edit(owner, &row, &mut spec).await?;
+        let imported = catalogs.imported_egress.clone();
+        let saved = self
+            .save_edit(id, row, previous, spec, catalogs, mode)
+            .await;
+        if saved.is_err() {
+            self.discard_imported_egress(owner, imported).await;
+        }
+        saved
+    }
+    // Everything after normalization; a failure here leaves the edit unsaved.
+    async fn save_edit(
+        &self,
+        id: &str,
+        row: firemage_orm::vms::Model,
+        previous: VmSpec,
+        spec: VmSpec,
+        catalogs: super::validate::EditGuards,
+        mode: EditMode,
+    ) -> anyhow::Result<VmEdit> {
         self.ensure_live_update_active(id).or_defer(&[])?;
         let mut fields = firemage_wire::vm_changed_fields(&previous, &spec)?;
         if self.is_egress_recovery_pending(&row)
@@ -164,7 +201,7 @@ impl Runtime {
         if fields.iter().all(|field| {
             matches!(
                 field.field.as_str(),
-                "name" | "keep_latest" | "mounts.startup"
+                "name" | "description" | "keep_latest" | "mounts.startup" | "rootfs.registry.auth"
             )
         }) {
             self.ensure_live_update_active(id).or_defer(&fields)?;
@@ -177,7 +214,7 @@ impl Runtime {
             .await?;
             return Ok(edit(crate::view(row)?, true));
         }
-        self.live_mounts.lock().expect("live mount updates").insert(
+        self.live_mounts.lock_checked("live mount updates")?.insert(
             id.into(),
             previous
                 .mounts
@@ -198,10 +235,9 @@ impl Runtime {
             journal.force_monitoring = mode == EditMode::Monitoring;
             self.apply_live_edit(row, &previous, &spec, &mut journal).await
         }.await;
-        self.live_updates.lock().expect("live updates").remove(id);
+        self.live_updates.lock_checked("live updates")?.remove(id);
         self.live_mounts
-            .lock()
-            .expect("live mount updates")
+            .lock_checked("live mount updates")?
             .remove(id);
         Ok(edit(result?, true))
     }

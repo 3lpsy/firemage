@@ -51,7 +51,7 @@ administrator, then run `firemage serve`.
 - Running VMs: [VM](docs/VM.md), [Jobs](docs/JOBS.md), [Persistent VMs](docs/VMS.md), [Userdata](docs/USERDATA.md), [Guest agent](docs/GUEST_AGENT.md), [Snapshots](docs/SNAPSHOTS.md)
 - Networking: [Networks](docs/NETWORKS.md), [Egress](docs/EGRESS.md), [Monitoring](docs/MONITORING.md), [Hardware](docs/HARDWARE.md)
 - Catalog: [Assets](docs/ASSETS.md), [Kernels](docs/KERNELS.md), [Synchronized mounts](docs/MOUNTS.md), [Services](docs/SERVICES.md)
-- Operating: [CLI](docs/CLI.md), [Direct mode](docs/DIRECT.md), [Manifests](docs/MANIFESTS.md), [Configuration](docs/CONFIG.md), [Jailer](docs/JAILER.md), [Managed credentials](docs/CREDENTIALS.md)
+- Operating: [CLI](docs/CLI.md), [Direct mode](docs/DIRECT.md), [Manifests](docs/MANIFESTS.md), [Configuration](docs/CONFIG.md), [Jailer](docs/JAILER.md), [Managed credentials](docs/CREDENTIALS.md), [Browser RUM](docs/RUM.md)
 
 ## Web UI
 
@@ -62,12 +62,14 @@ take effect. VM tabs retain their selected subtab.
 
 ## Building
 
-Copy `.env.example` to `.env` and set `FIREMAGE_DEPENDENCY_INDEX` to a Cargo sparse index (crates.io or a proxy). With `just` and Docker or Podman installed:
+Export `DEPENDENCY_INDEX` as a Cargo sparse index (crates.io's or a proxy's). With `just`, cargo-nextest and the targets and `wasm-bindgen` CLI that `ci/public/tools.sh` installs:
 
 ```sh
-just docker-build      # debug binary in dist/firemage
-just docker-verify     # format, lint and tests
-just docker-release    # release binary with the embedded web UI
+just cargo-build           # debug binary in target/debug/firemage
+just cargo-check           # format, lint and tests
+just cargo-build-release   # release binary with the embedded web UI in target/release
 ```
 
-Native builds need static libc development libraries (`glibc-static` on Fedora) for the `firemage-guest` helper that the host embeds; `just` builds it first, and direct Cargo commands take it from `FIREMAGE_GUEST_BIN_PATH` after `just guest-build`.
+Native builds need static libc development libraries (`glibc-static` on Fedora) for the `firemage-guest` helper that the host embeds; `just` builds it first, and direct Cargo commands take it from `FIREMAGE_GUEST_BIN_PATH` after `just cargo-guest-build`.
+
+The unsigned public build needs no proxy: `bash ci/public/tools.sh && bash ci/public/build.sh` builds the release binaries from crates.io into `target/public/` ([ci/public](ci/public/README.md)).

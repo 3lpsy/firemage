@@ -1,9 +1,14 @@
 [package]
 name = "firemage-worker-sandbox"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-libc.workspace = true
-firemage-logging = { path = "../logging" }
+libc = { workspace = true }
+firemage-logging = { workspace = true }
+firemage-trace-context = { workspace = true }
+
+[lints]
+workspace = true

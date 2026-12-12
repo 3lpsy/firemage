@@ -1,8 +1,11 @@
 use crate::{RegistryCredentials, RegistryOptions, options::https_url};
-use anyhow::{Context, ensure};
+use firemage_errors::ExpectedContext;
 use oci_spec::distribution::Reference;
 use reqwest::{Client, Method, Response, header};
 use url::Url;
+
+/// The closing line of a failed registry call: its error can name the repository or a URL.
+pub(super) const REGISTRY_FAILED: &str = "registry request failed";
 
 pub(crate) struct Registry {
     pub(super) client: Client,
@@ -15,8 +18,10 @@ pub(crate) struct Registry {
 impl Registry {
     pub(crate) fn new(image: &str, options: &RegistryOptions) -> anyhow::Result<Self> {
         options.validate()?;
-        ensure!(image.len() <= 2048, "OCI image reference is too long");
-        let reference: Reference = image.parse().context("invalid OCI image reference")?;
+        firemage_errors::ensure_valid!(image.len() <= 2048, "OCI image reference is too long");
+        let reference: Reference = image
+            .parse()
+            .context_invalid("invalid OCI image reference")?;
         if let Some(digest) = reference.digest() {
             super::ensure_digest(digest)?;
         }
@@ -30,8 +35,8 @@ impl Registry {
             .user_agent(concat!("firemage/", env!("CARGO_PKG_VERSION")));
         if let Some(pem) = &options.ca_pem {
             let certificates = reqwest::Certificate::from_pem_bundle(pem.as_bytes())
-                .map_err(|_| anyhow::anyhow!("invalid registry CA certificate"))?;
-            ensure!(!certificates.is_empty(), "registry CA bundle is empty");
+                .map_err(|_| firemage_errors::invalid!("invalid registry CA certificate"))?;
+            firemage_errors::ensure_valid!(!certificates.is_empty(), "registry CA bundle is empty");
             for cert in certificates {
                 builder = builder.add_root_certificate(cert);
             }
@@ -61,7 +66,7 @@ impl Registry {
     }
 
     pub(super) fn tag_url(&self, tag: &str) -> anyhow::Result<Url> {
-        ensure!(
+        firemage_errors::ensure_valid!(
             !tag.is_empty()
                 && tag.len() <= 128
                 && (tag.as_bytes()[0].is_ascii_alphanumeric() || tag.starts_with('_'))
@@ -80,6 +85,7 @@ impl Registry {
         let mut response = self.request(Method::GET, &url, true).await?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             self.authenticate(response.headers()).await?;
+            firemage_trace_context::note_resends(1);
             response = self.request(Method::GET, &url, true).await?;
         }
         let mut current = url;
@@ -87,19 +93,23 @@ impl Registry {
             if !response.status().is_redirection() {
                 break;
             }
-            ensure!(
-                redirects,
-                "registry manifest and authentication redirects are not allowed"
-            );
+            if !(redirects) {
+                return Err(firemage_errors::upstream!(
+                    "registry manifest and authentication redirects are not allowed"
+                ));
+            };
             let location = response
                 .headers()
                 .get(header::LOCATION)
-                .context("registry redirect has no location")?
+                .expected(
+                    firemage_errors::Kind::Upstream,
+                    "registry redirect has no location",
+                )?
                 .to_str()
-                .context("invalid registry redirect")?;
+                .expected(firemage_errors::Kind::Upstream, "invalid registry redirect")?;
             let next = current
                 .join(location)
-                .map_err(|_| anyhow::anyhow!("invalid registry redirect"))?;
+                .map_err(|_| firemage_errors::upstream!("invalid registry redirect"))?;
             let next = https_url(next.as_str())?;
             self.options.ensure_destination(&next)?;
             // Signed CDN URLs are supported; credentials stay on the registry origin.
@@ -108,11 +118,12 @@ impl Registry {
                 .await?;
             current = next;
         }
-        ensure!(
-            response.status().is_success(),
-            "OCI registry request failed with HTTP {}",
-            response.status().as_u16()
-        );
+        if !(response.status().is_success()) {
+            return Err(firemage_errors::upstream!(
+                "OCI registry request failed with HTTP {}",
+                response.status().as_u16()
+            ));
+        };
         Ok(response)
     }
 
@@ -130,9 +141,16 @@ impl Registry {
         if authenticated && let Some(value) = &self.authorization {
             request = request.header(header::AUTHORIZATION, value.clone());
         }
-        self.options
+        // The host only: a registry path names a repository, which may be private.
+        if let Some(host) = url.host_str() {
+            firemage_trace_context::note_peer(host, None);
+        }
+        let response = self
+            .options
             .execute(&self.client, request.build()?)
             .await
-            .map_err(|_| anyhow::anyhow!("OCI registry connection failed"))
+            .map_err(|_| firemage_errors::upstream!("OCI registry connection failed"))?;
+        firemage_trace_context::note_status(response.status().as_u16());
+        Ok(response)
     }
 }

@@ -9,12 +9,6 @@ impl std::ops::Deref for UnixTunnelGrants {
         &self.0
     }
 }
-pub(crate) fn parse(value: &str) -> Result<UnixTunnelGrants, String> {
-    let grants: UnixTunnelGrants = serde_json::from_str(value)
-        .map_err(|_| "unix-tunnel-grants requires a JSON array of host grants".to_owned())?;
-    firemage_unix_tunnel::validate_grants(&grants).map_err(|e| e.to_string())?;
-    Ok(grants)
-}
 
 impl crate::Server {
     /// Identities a discovered socket peer may never be: the service-map worker and the

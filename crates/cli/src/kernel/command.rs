@@ -1,5 +1,6 @@
-use crate::backend::Backend;
 use anyhow::Context;
+use firemage_cli_support::backend::Backend;
+use firemage_cli_support::{outbound_args, print, upload};
 use firemage_wire::{KERNEL_MAX_BYTES, KernelAlias, KernelImport, ensure_kernel_name};
 use std::path::PathBuf;
 
@@ -29,14 +30,14 @@ pub enum Command {
     /// Fetch a kernel from a URL on the host, with optional SHA-256 verification.
     Import {
         #[command(flatten)]
-        connection: crate::outbound_args::OutboundArgs,
+        connection: outbound_args::OutboundArgs,
         name: String,
         url: String,
         #[arg(long, default_value = "")]
         sha256: String,
         #[arg(long)]
         alias: String,
-        /// Fetch again and update source settings; bytes must match the immutable kernel.
+        /// Fetch again, update source settings and replace the bytes if they changed.
         #[arg(long)]
         replace: bool,
     },
@@ -53,14 +54,14 @@ pub enum Command {
 
 pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
     match command {
-        Command::List => crate::print(&backend.kernels().await?),
+        Command::List => print(&backend.kernels().await?),
         Command::Source { name } => {
             ensure_kernel_name(&name)?;
-            crate::print(&backend.kernel_source(&name).await?)
+            print(&backend.kernel_source(&name).await?)
         }
         Command::Get { name } => {
             ensure_kernel_name(&name)?;
-            crate::print(&backend.kernel(&name).await?)
+            print(&backend.kernel(&name).await?)
         }
         Command::Upload {
             file,
@@ -77,12 +78,12 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
             }
             .validate()?;
             if replace && let Some(existing) = existing(backend, &name, &alias).await? {
-                return crate::print(&existing);
+                return print(&existing);
             }
             // Uploads only create; check the new alias before reading the file.
             firemage_wire::ensure_alias("kernel alias", &alias)?;
             let bytes = read_upload(&file)?;
-            crate::print(&backend.upload_kernel(&name, &alias, bytes).await?)
+            print(&backend.upload_kernel(&name, &alias, bytes).await?)
         }
         Command::Import {
             connection,
@@ -102,7 +103,7 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
                     || (sha256.len() == 64 && sha256.bytes().all(|byte| byte.is_ascii_hexdigit())),
                 "SHA-256 must contain 64 hexadecimal characters"
             );
-            crate::print(
+            print(
                 &backend
                     .import_kernel(KernelImport {
                         reimport: replace,
@@ -119,7 +120,7 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
             ensure_kernel_name(&name)?;
             let update = KernelAlias { alias: Some(alias) };
             update.validate()?;
-            crate::print(&backend.alias_kernel(&name, update).await?)
+            print(&backend.alias_kernel(&name, update).await?)
         }
         Command::Delete { name } => {
             ensure_kernel_name(&name)?;
@@ -129,7 +130,7 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
 }
 
 pub(super) fn read_upload(path: &std::path::Path) -> anyhow::Result<Vec<u8>> {
-    crate::upload::read(path, KERNEL_MAX_BYTES, false)
+    upload::read(path, KERNEL_MAX_BYTES, false)
 }
 
 /// The kernel already under `name`, with its alias aligned; kernels keep their bytes.

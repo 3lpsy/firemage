@@ -16,7 +16,7 @@ pub fn PolicyPage(id: String, duplicate: bool) -> Element {
     });
     // Members get the notice before any loader result, including a 404.
     if !auth.is_admin() {
-        return rsx! { AccessRequired { resource: "an egress policy", href: "#egress/policies", page: "Egress" } };
+        return rsx! { AccessRequired { resource: "an egress policy", href: "/egress/policies", page: "Egress" } };
     }
     rsx! {
         match row.read().as_ref() {
@@ -38,7 +38,7 @@ pub fn ProxyEditPage(id: String) -> Element {
         async move { get(&path).await }
     });
     if !auth.is_admin() {
-        return rsx! { AccessRequired { resource: "an upstream proxy", href: "#egress/proxies", page: "Egress" } };
+        return rsx! { AccessRequired { resource: "an upstream proxy", href: "/egress/proxies", page: "Egress" } };
     }
     rsx! {
         match row.read().as_ref() {

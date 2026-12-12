@@ -1,0 +1,30 @@
+[package]
+name = "firemage-runtime-svcmap"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+firemage-logging = { workspace = true }
+firemage-network = { workspace = true }
+firemage-queries = { workspace = true }
+firemage-runtime-process = { workspace = true }
+firemage-svcmap-worker = { workspace = true }
+firemage-wire = { workspace = true }
+libc = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true, features = ["rt"] }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+firemage-vm-log-layer = { workspace = true, features = ["testing"] }
+firemage-logging = { workspace = true, features = ["capture"] }
+firemage-test-support = { workspace = true }
+
+[lints]
+workspace = true

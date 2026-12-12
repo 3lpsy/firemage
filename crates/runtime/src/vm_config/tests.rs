@@ -45,10 +45,12 @@ async fn portable_roundtrip_resolves_owner_aliases_without_exporting_secret_valu
         filename: "source.tar.gz".into(),
     };
     let asset = runtime
+        .assets()
         .upload_file_asset(&owner, upload(), b"archive".to_vec())
         .await
         .unwrap();
     let other_asset = runtime
+        .assets()
         .upload_file_asset(&other, upload(), b"other archive".to_vec())
         .await
         .unwrap();
@@ -82,6 +84,7 @@ async fn portable_roundtrip_resolves_owner_aliases_without_exporting_secret_valu
         toml: encoded,
         name: Some("copy".into()),
         keep_address: false,
+        rebuild: false,
     };
     let (restored, preview) = runtime
         .resolve_vm_config(&owner, &input, None)
@@ -198,6 +201,7 @@ async fn imports_choose_free_addresses_and_edits_keep_their_own_reservation() {
             .unwrap(),
         name: Some("second".into()),
         keep_address: false,
+        rebuild: false,
     };
     let (imported, preview) = runtime
         .resolve_vm_config(&owner, &input, None)
@@ -298,6 +302,7 @@ async fn ipv6_only_metadata_is_rejected_before_definition_edit_import_or_raw_mut
         toml: toml::to_string(&document).unwrap(),
         name: Some("invalid-import".into()),
         keep_address: false,
+        rebuild: false,
     };
     assert_eq!(
         runtime

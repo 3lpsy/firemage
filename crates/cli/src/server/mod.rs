@@ -1,4 +1,5 @@
 mod commands;
+mod update;
 mod users;
 
 pub use commands::run;

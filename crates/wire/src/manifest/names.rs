@@ -22,7 +22,7 @@ impl ManifestDocument {
     /// Refuses the document when `new_legacy_names` finds any, listing every one.
     pub fn ensure_new_names(&self, library: &LibraryNames) -> anyhow::Result<()> {
         let names = self.new_legacy_names(library);
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             names.is_empty(),
             "new names {ALIAS_RULE}, and not look like an ID; rename {}",
             names.join(", ")

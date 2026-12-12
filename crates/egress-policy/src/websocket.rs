@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 pub const WEBSOCKET_IDLE_TIMEOUT_SECS: std::ops::RangeInclusive<u32> = 10..=86400;
@@ -26,15 +26,15 @@ impl crate::HttpRule {
         let Some(options) = &self.websocket else {
             return Ok(());
         };
-        ensure!(
+        firemage_errors::ensure_valid!(
             self.action.is_allow(),
             "deny rules cannot enable WebSockets"
         );
-        ensure!(
+        firemage_errors::ensure_valid!(
             self.methods.is_empty() || self.methods.iter().any(|m| crate::is_glob_match(m, "GET")),
             "WebSocket rules must allow GET"
         );
-        ensure!(
+        firemage_errors::ensure_valid!(
             WEBSOCKET_IDLE_TIMEOUT_SECS.contains(&options.idle_timeout_secs),
             "WebSocket idle timeout must be between 10 and 86400 seconds"
         );
@@ -46,7 +46,7 @@ impl crate::HttpRule {
             .chain(written.iter().map(|h| h.as_str()))
         {
             let name = name.to_ascii_lowercase();
-            ensure!(
+            firemage_errors::ensure_valid!(
                 !name.starts_with("sec-websocket-")
                     && !matches!(
                         name.as_str(),

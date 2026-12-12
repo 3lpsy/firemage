@@ -1,6 +1,7 @@
 use super::restore_files::DiskSwap;
 use crate::Runtime;
 use anyhow::Context;
+use firemage_vm_log_layer::vm_span;
 use std::{
     path::Path,
     time::{Duration, SystemTime},
@@ -14,7 +15,7 @@ impl Runtime {
     pub(crate) fn ensure_no_pending_restore(&self, id: &str) -> anyhow::Result<()> {
         let directory = self.directory(id);
         let work = entries(&directory)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !work
                 .iter()
                 .any(|(name, _)| name.starts_with("restore-backup-")),
@@ -48,6 +49,7 @@ impl Runtime {
     pub async fn recover_snapshot_work(&self) -> anyhow::Result<()> {
         let rows = firemage_queries::vms(&self.db, None).await?;
         for row in &rows {
+            let _span = vm_span!(row.id, Snapshot).entered();
             let directory = self.directory(&row.id);
             let work = entries(&directory)?;
             if work
@@ -66,7 +68,7 @@ impl Runtime {
                     let is_live = row
                         .pid
                         .zip(row.process_start.as_deref())
-                        .is_some_and(|(pid, start)| crate::process::is_alive(pid, start));
+                        .is_some_and(|(pid, start)| firemage_runtime_process::is_alive(pid, start));
                     if !is_live {
                         DiskSwap::recover(&directory, &path)?;
                     } else {

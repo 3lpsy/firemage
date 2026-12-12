@@ -2,13 +2,16 @@ use super::ManifestDocument;
 use serde::{Deserialize, Serialize};
 
 /// `POST /v1/manifests/apply`: the document plus the VMs to start afterwards, in order.
-/// `None` starts every VM in document order; `[]` only converges the catalog.
+/// `None` starts every VM in document order; `[]` only converges the catalog. `rebuild`
+/// rebuilds the root disk of each existing VM whose document names a different root image.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestApply {
     pub document: ManifestDocument,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rebuild: bool,
 }
 impl ManifestApply {
     /// The VM names to start, in order.
@@ -28,14 +31,14 @@ impl ManifestApply {
     pub fn validate(&self) -> anyhow::Result<()> {
         let mut seen = std::collections::BTreeSet::new();
         for name in self.start.iter().flatten() {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 self.document
                     .vms
                     .iter()
                     .any(|vm| &vm.config.vm.name == name),
                 "start names unknown VM {name:?}"
             );
-            anyhow::ensure!(seen.insert(name), "start names VM {name:?} twice");
+            firemage_errors::ensure_valid!(seen.insert(name), "start names VM {name:?} twice");
         }
         Ok(())
     }
@@ -89,17 +92,17 @@ impl AppliedResource {
             return Ok(());
         }
         // A Stop or an unfinished live update defers before any field is compared.
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !self.fields.is_empty(),
             "VM {} cannot take changes now ({}); apply again once it settles",
             self.key,
             self.reason.as_deref().unwrap_or("its state is changing")
         );
-        anyhow::bail!(
+        Err(firemage_errors::invalid!(
             "VM {} has changes waiting for a restart ({}); stop it and apply again",
             self.key,
             self.fields.join(", ")
-        )
+        ))
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]

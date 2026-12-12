@@ -64,5 +64,4 @@ impl Coordinator {
 }
 
 #[cfg(test)]
-#[path = "tests/renewal_tests.rs"]
 mod tests;

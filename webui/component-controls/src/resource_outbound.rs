@@ -44,10 +44,10 @@ pub fn ResourceSourceDetails(path: String, href: String) -> Element {
                 p { class: "small", "Source connection: "
                     match &value.connection.route {
                         firemage_wire::OutboundRoute::Direct => rsx! { "Direct" },
-                        firemage_wire::OutboundRoute::Proxy { proxy } => rsx! { a { href: "#egress/proxies/{proxy}", "Named proxy" } },
+                        firemage_wire::OutboundRoute::Proxy { proxy } => rsx! { Link { to: format!("/egress/proxies/{proxy}"), "Named proxy" } },
                     }
                     " · DNS: " if value.effective_dns == firemage_wire::DestinationDns::Server { "Server" } else { "Proxy" }
-                    " · " a { href, "Catalog source" }
+                    " · " Link { to: href, "Catalog source" }
                 }
             },
             Some(Err(message)) => rsx! { Notice { message: message.clone() } },
@@ -85,7 +85,7 @@ pub fn ConnectionDetails(value: Option<OutboundConnection>) -> Element {
     rsx! { p { class: "small", "Connection: "
         match value.route {
             firemage_wire::OutboundRoute::Direct=>rsx! {"Direct"},
-            firemage_wire::OutboundRoute::Proxy { proxy }=>rsx! { a { href: "#egress/proxies/{proxy}", "{selected.as_ref().map(|row|row.input.alias.as_str()).unwrap_or(\"Unavailable proxy\")}" } },
+            firemage_wire::OutboundRoute::Proxy { proxy }=>rsx! { Link { to: format!("/egress/proxies/{proxy}"), "{selected.as_ref().map(|row|row.input.alias.as_str()).unwrap_or(\"Unavailable proxy\")}" } },
         }
         " · DNS: {label}"
     } }

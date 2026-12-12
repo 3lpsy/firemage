@@ -40,7 +40,7 @@ fn check() -> anyhow::Result<()> {
         .clone()
         .unwrap_or_else(firemage_config::default_path);
     let stored = firemage_config::read(&path, cli.config.is_some())?;
-    let mut restarted = (*overrides).merge(stored.server);
+    let mut restarted = overrides.into_settings().merge(stored.server);
     restarted.validate()?;
     restarted.data_dir = Some(std::fs::canonicalize(restarted.data_dir())?);
     anyhow::ensure!(

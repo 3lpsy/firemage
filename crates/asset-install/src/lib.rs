@@ -25,5 +25,6 @@ pub use files::{install_files, run_file_manifest};
 #[cfg(target_os = "linux")]
 pub use install::{install, run_manifest};
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
+#[cfg(target_os = "linux")]
 mod tests;

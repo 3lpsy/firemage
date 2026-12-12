@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{
     AssetDirectoryMode, AssetInstallEntry, AssetInstallKind, AssetInstallManifest,
     AssetInstallPolicy, MAX_ENTRIES,

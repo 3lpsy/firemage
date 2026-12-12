@@ -63,12 +63,12 @@ impl SocksUdpRelayGrant {
             firemage_wire::ensure_asset_id(id)?;
         }
         crate::grants::ensure_subject_names(&self.owner, &self.proxy)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !self.relays.is_empty() && self.relays.len() <= 64,
             "SOCKS UDP relay grant requires 1-64 networks"
         );
         for network in &self.relays {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 network.addr() == network.network(),
                 "SOCKS UDP relay network must be canonical"
             );
@@ -79,12 +79,4 @@ impl SocksUdpRelayGrant {
     pub fn is_for(&self, owner: &OwnerRef, proxy: &ProxyRef) -> bool {
         self.owner.is_owner(owner) && self.proxy.is_proxy(proxy)
     }
-}
-
-pub(crate) fn parse(value: &str) -> Result<SocksUdpRelayGrant, String> {
-    let grant: SocksUdpRelayGrant = toml::from_str(value).map_err(|_| {
-        "SOCKS UDP relay grant requires owner or owner_username, proxy or proxy_alias, and relays TOML fields".to_owned()
-    })?;
-    grant.validate().map_err(|error| error.to_string())?;
-    Ok(grant)
 }

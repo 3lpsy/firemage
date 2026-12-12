@@ -17,14 +17,14 @@ pub(crate) fn segment_path(directory: &Path, stream: LogStream, n: u64) -> PathB
     directory.join(format!("{}.{n}", stream.file_name()))
 }
 
-/// Highest segment number of `stream` in `directory`; 0 when nothing has rotated yet.
-pub(crate) fn segments(directory: &Path, stream: LogStream) -> u64 {
+/// Rotated segment numbers of `stream` in `directory`, in directory order.
+fn segment_numbers(directory: &Path, stream: LogStream) -> impl Iterator<Item = u64> {
     let prefix = format!("{}.", stream.file_name());
     std::fs::read_dir(directory)
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|entry| {
+        .filter_map(move |entry| {
             entry
                 .file_name()
                 .to_str()?
@@ -33,16 +33,40 @@ pub(crate) fn segments(directory: &Path, stream: LogStream) -> u64 {
                 .ok()
         })
         .filter(|n| *n > 0)
-        .max()
-        .unwrap_or(0)
+}
+
+/// Highest segment number of `stream` in `directory`; 0 when nothing has rotated yet.
+pub(crate) fn segments(directory: &Path, stream: LogStream) -> u64 {
+    segment_numbers(directory, stream).max().unwrap_or(0)
+}
+
+/// Lowest segment number of `stream` still kept; 0 when nothing has rotated yet.
+pub(crate) fn first_segment(directory: &Path, stream: LogStream) -> u64 {
+    segment_numbers(directory, stream).min().unwrap_or(0)
+}
+
+/// Deletes the segments of `stream` numbered `last` or lower.
+fn prune(directory: &Path, stream: LogStream, last: u64) -> std::io::Result<()> {
+    let stale: Vec<u64> = segment_numbers(directory, stream)
+        .filter(|n| *n <= last)
+        .collect();
+    for n in stale {
+        if let Err(error) = std::fs::remove_file(segment_path(directory, stream, n))
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(error);
+        }
+    }
+    Ok(())
 }
 
 /// Moves `serial.log` into the next segment once it exceeds `cap` bytes; returns the number.
 /// The VMM holds the file as its O_APPEND stdout, so a rename would not redirect it: the
 /// bytes are copied out and the file is truncated in place, and the next write lands at 0.
 /// Copying repeats until the length is stable; only bytes written between the last pass
-/// and the truncate could be missed, a window of microseconds.
-pub(crate) fn rotate(directory: &Path, cap: u64) -> anyhow::Result<Option<u64>> {
+/// and the truncate could be missed, a window of microseconds. Only the newest `keep`
+/// segments survive, so a chatty guest cannot fill the host's data directory.
+pub(crate) fn rotate(directory: &Path, cap: u64, keep: u64) -> anyhow::Result<Option<u64>> {
     let live = directory.join(LogStream::Serial.file_name());
     let mut source = match OpenOptions::new()
         .read(true)
@@ -75,12 +99,13 @@ pub(crate) fn rotate(directory: &Path, cap: u64) -> anyhow::Result<Option<u64>> 
     }
     target.sync_all()?;
     source.set_len(0)?;
+    prune(directory, LogStream::Serial, n.saturating_sub(keep))?;
     Ok(Some(n))
 }
 
 impl Runtime {
     /// Directory of the log a VMM writes now: the VM directory, or the latest run of a Job.
-    async fn live_log_directory(&self, row: &vms::Model) -> anyhow::Result<PathBuf> {
+    pub(crate) async fn live_log_directory(&self, row: &vms::Model) -> anyhow::Result<PathBuf> {
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
         if !spec.kind().is_job() {
             return Ok(self.directory(&row.id));
@@ -104,6 +129,7 @@ impl Runtime {
     ) -> anyhow::Result<Option<u64>> {
         let directory = self.live_log_directory(row).await?;
         let cap = self.config.serial_max_bytes();
-        crate::spawn_blocking_operation(move || rotate(&directory, cap)).await?
+        let keep = self.config.serial_max_segments();
+        crate::spawn_blocking_operation(move || rotate(&directory, cap, keep)).await?
     }
 }

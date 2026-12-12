@@ -75,7 +75,7 @@ impl<T: Read + Write> BatchInput for Input<'_, '_, T> {
         }
         let entry = &self.entries[index];
         let EntryKind::File { size, .. } = entry.desired.kind else {
-            unreachable!()
+            return Err(io::Error::other("mount batch contains a non-file entry"));
         };
         if let Some(context) = &self.stream.context {
             context.observe_entry("apply", &entry.path, &entry.desired)?;
@@ -128,5 +128,4 @@ impl<T: Read> Read for Payload<'_, T> {
 }
 
 #[cfg(test)]
-#[path = "tests/server_batch_tests.rs"]
 mod tests;

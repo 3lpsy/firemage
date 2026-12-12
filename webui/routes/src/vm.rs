@@ -1,4 +1,4 @@
-use crate::{AdvancedTab, BootTab, EgressTab, NetworkTab, OverviewTab, StorageTab};
+use crate::{AdvancedTab, BootTab, EgressTab, LogsTab, NetworkTab, OverviewTab, StorageTab};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VmTab {
@@ -10,7 +10,7 @@ pub enum VmTab {
     Services,
     Hardware,
     Boot(BootTab),
-    Serial,
+    Logs(LogsTab),
     Network(NetworkTab),
     WebShell,
     Files,
@@ -27,7 +27,7 @@ impl VmTab {
     /// Top-level tab row; grouped entries carry their default sub tab.
     pub const ALL: [Self; 15] = [
         Self::Overview(OverviewTab::Resources),
-        Self::Serial,
+        Self::Logs(LogsTab::VmLogs),
         Self::Storage(StorageTab::Attachments),
         Self::Environment,
         Self::Credentials,
@@ -79,6 +79,7 @@ impl VmTab {
         Self::Advanced(AdvancedTab::FirecrackerLogs),
         Self::Advanced(AdvancedTab::FirecrackerApi),
     ];
+    const LOGS: [Self; 2] = [Self::Logs(LogsTab::VmLogs), Self::Logs(LogsTab::Serial)];
     /// Snapshots belong to Persistent VMs and History to Jobs; every other tab is shared.
     pub fn is_shown_for(self, is_job: bool) -> bool {
         match self {
@@ -96,6 +97,7 @@ impl VmTab {
             Self::Egress(_) => Self::Egress(EgressTab::default()),
             Self::Boot(_) => Self::Boot(BootTab::default()),
             Self::Advanced(_) => Self::Advanced(AdvancedTab::default()),
+            Self::Logs(_) => Self::Logs(LogsTab::default()),
             other => other,
         }
     }
@@ -107,6 +109,7 @@ impl VmTab {
             Self::Egress(_) => &Self::EGRESS,
             Self::Boot(_) => &Self::BOOT,
             Self::Advanced(_) => &Self::ADVANCED,
+            Self::Logs(_) => &Self::LOGS,
             _ => &[],
         }
     }
@@ -133,7 +136,8 @@ impl VmTab {
             Self::Boot(BootTab::SeedDisk) => "Seed Disk",
             Self::Boot(BootTab::Files) => "Boot files",
             Self::Boot(BootTab::MemoryManagement) => "Memory Management",
-            Self::Serial => "Serial",
+            Self::Logs(LogsTab::VmLogs) => "VM Logs",
+            Self::Logs(LogsTab::Serial) => "Serial Output",
             Self::Network(NetworkTab::Flows) => "Flows",
             Self::Network(NetworkTab::Proxy) => "Proxy",
             Self::Network(NetworkTab::Tunnels) => "Tunnels",
@@ -157,6 +161,7 @@ impl VmTab {
             Self::Egress(_) => "Egress",
             Self::Boot(_) => "Boot",
             Self::Advanced(_) => "Advanced",
+            Self::Logs(_) => "Logs",
             other => other.label(),
         }
     }
@@ -170,7 +175,7 @@ impl VmTab {
             Self::Services => "services",
             Self::Hardware => "hardware",
             Self::Boot(_) => "boot",
-            Self::Serial => "serial",
+            Self::Logs(_) => "logs",
             Self::Network(_) => "network",
             Self::WebShell => "web-shell",
             Self::Files => "files",
@@ -205,6 +210,7 @@ impl VmTab {
             Self::Boot(BootTab::MemoryManagement) => "memory-management",
             Self::Advanced(AdvancedTab::Metadata) => "metadata",
             Self::Advanced(AdvancedTab::FirecrackerLogs) => "firecracker-logs",
+            Self::Logs(LogsTab::Serial) => "serial",
             Self::Advanced(AdvancedTab::FirecrackerApi) => "firecracker-api",
             _ => return None,
         })
@@ -225,6 +231,7 @@ impl VmTab {
             "attachments" => Some(Self::Storage(StorageTab::Attachments)),
             "metadata" => Some(Self::Advanced(AdvancedTab::Metadata)),
             "firecracker-logs" => Some(Self::Advanced(AdvancedTab::FirecrackerLogs)),
+            "serial" => Some(Self::Logs(LogsTab::Serial)),
             "userdata" => Some(Self::Boot(BootTab::Userdata)),
             _ => None,
         };
@@ -245,5 +252,4 @@ impl VmTab {
 }
 
 #[cfg(test)]
-#[path = "tests/vm_tests.rs"]
 mod tests;

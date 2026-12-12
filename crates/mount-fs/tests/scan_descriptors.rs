@@ -1,3 +1,5 @@
+#![cfg(test)]
+#![allow(unsafe_code)]
 use firemage_mount_fs::FilesystemEndpoint;
 use firemage_mount_sync::Endpoint;
 use firemage_mount_types::{Limits, Permissions, RelativePath, ScanIssueCode};

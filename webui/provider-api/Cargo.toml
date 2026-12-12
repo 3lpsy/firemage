@@ -5,9 +5,13 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+firemage-apiclient = { workspace = true }
+firemage-webui-logging = { workspace = true }
 dioxus = { workspace = true }
 serde_json = { workspace = true }
-gloo-net = "0.6"
-web-sys = { version = "0.3", features = ["Window", "Location", "RequestCredentials", "Event", "EventTarget", "Blob"] }
-js-sys = "0.3"
-wasm-bindgen.workspace = true
+web-sys = { workspace = true, features = ["Blob", "Document", "Event", "EventTarget", "File", "FileList", "HtmlInputElement", "Location", "Window"] }
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+
+[lints]
+workspace = true

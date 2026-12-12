@@ -1,4 +1,5 @@
 use firemage_orm::vm_run_sequence as sequence;
+use sea_orm::sea_query::ExprTrait;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set,
     sea_query::{Expr, OnConflict},
@@ -26,7 +27,7 @@ pub(super) async fn allocate(db: &impl ConnectionTrait, vm_id: &str) -> anyhow::
         .filter(sequence::Column::Number.lt(i32::MAX))
         .exec(db)
         .await?;
-    anyhow::ensure!(changed.rows_affected == 1, "Job run number limit reached");
+    firemage_errors::ensure_state!(changed.rows_affected == 1, "Job run number limit reached");
     Ok(sequence::Entity::find_by_id(vm_id)
         .one(db)
         .await?

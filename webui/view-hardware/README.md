@@ -1,11 +1,9 @@
 # view-hardware
 
-Shared hardware access forms, VM status, and operation metadata.
+Optional host device inventory with Raw USB, usbmuxd and Bluetooth tabs at `#hardware/{raw-usb,usbmuxd,bluetooth}`. Bare and unknown tab routes open Raw USB.
 
-- `GrantEditor` uses typed hardware requests and saves a complete revisioned grant document. Administrators add authority; owners can withdraw or narrow it.
-- Raw USB grants use the VM's guest capability and need no network. usbmuxd grants disclose pairing credential access; temporary grants state their expiration conditions.
-- Forms distinguish live attachment from next-start kernel requirements. usbmuxd and Bluetooth require a managed network and use the guest's normal kernel.
-- `VmHardwareView` supports live recording and revocation, displays reserved client endpoints, and keeps older run views read-only.
-- `Events` filters VM, run, or device before paging and distinguishes raw transfer errors from stream failures. It never renders device contents, pairing records, or GATT values.
-- Grant updates do not mutate running process environments. Copyable client settings use the stable guest gateway name.
-- `labels` owns method names, inventory tab routes and per-method copy.
+- Administrators enroll observed identities, start bounded Bluetooth discovery, rename devices, and remove unused enrollments.
+- Owners see only authorized devices and VM references. The server enforces every permission and revision check.
+- `#hardware/devices/{id}` shows access, usage, and recorded operations. Grant links open the shared full-page editor.
+- Disabled backends show host prerequisites; configuration requires a host service restart.
+- Each tab shows only its method's capability, enrolled devices and observations. Device pages link back to their tab.

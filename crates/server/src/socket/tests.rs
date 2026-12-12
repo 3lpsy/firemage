@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use super::bind;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};

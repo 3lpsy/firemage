@@ -50,9 +50,13 @@ impl SavedUsbfsDevice {
             .key
             .bus_id
             .split_once('-')
-            .expect("validated USB bus identity");
+            .ok_or_else(|| anyhow::anyhow!("invalid saved USB bus identity"))?;
         ensure!(
-            ports.rsplit('.').next().unwrap().parse::<u8>()? == self.port.port,
+            ports
+                .rsplit_once('.')
+                .map_or(ports, |(_, port)| port)
+                .parse::<u8>()?
+                == self.port.port,
             "saved USBFS parent port changed"
         );
         ensure!(

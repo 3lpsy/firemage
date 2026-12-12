@@ -74,7 +74,7 @@ pub async fn rename_hardware_device(
     firemage_wire::ensure_asset_id(id)?;
     firemage_wire::ensure_hardware_alias(alias)?;
     let revision = i64::try_from(revision)?;
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         revision > 0 && revision < i64::MAX,
         "invalid hardware revision"
     );

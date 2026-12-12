@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::sys;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -6,10 +7,27 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Named paths one scan may drop; a larger burst drops every digest instead.
+const MAX_PENDING_PATHS: usize = 4096;
+
+/// The cached digests a scan discards before it compares files.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Invalidation {
+    /// Every digest: the audit is due, or an event was lost or names no known directory.
+    All,
+    /// The paths inotify named since the last scan, and everything beneath them.
+    Paths(BTreeSet<Vec<u8>>),
+}
+
 pub(crate) struct Watcher {
     fd: Option<OwnedFd>,
     directories: BTreeMap<Vec<u8>, (u64, u64, i32)>,
+    // Kept after a watch is removed until its IN_IGNORED arrives, so late events still resolve.
+    paths: BTreeMap<i32, Vec<u8>>,
     visited: BTreeSet<Vec<u8>>,
+    pending: BTreeSet<Vec<u8>>,
+    is_all_pending: bool,
+    audit: Duration,
     last_scan: Instant,
     content_scan: bool,
     dirty: bool,
@@ -22,7 +40,11 @@ impl Watcher {
         let mut watcher = Self {
             fd: (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) }),
             directories: BTreeMap::new(),
+            paths: BTreeMap::new(),
             visited: BTreeSet::new(),
+            pending: BTreeSet::new(),
+            is_all_pending: true,
+            audit: firemage_mount_types::DEFAULT_AUDIT_INTERVAL,
             last_scan: Instant::now(),
             content_scan: false,
             dirty: true,
@@ -31,21 +53,35 @@ impl Watcher {
         watcher.directory(b"", root);
         watcher
     }
+    pub fn set_audit(&mut self, audit: Duration) {
+        self.audit = audit;
+    }
     pub fn invalidate(&mut self) {
         self.dirty = true;
+        self.is_all_pending = true;
     }
-    /// Returns whether the scan must discard cached content digests.
-    pub fn begin_scan(&mut self) -> bool {
-        let invalidate =
-            self.dirty || !self.complete || self.last_scan.elapsed() >= Duration::from_secs(30);
+    /// The digests this scan must discard. Only a scan that discards all of them and ends
+    /// clean starts a new audit interval.
+    pub fn begin_scan(&mut self) -> Invalidation {
+        let audit = self.last_scan.elapsed() >= self.audit;
         // Events arriving after this drain survive completion, including failed scan attempts.
         let drained = self.drain();
-        let invalidate = invalidate || drained.as_ref().map_or(true, |changed| *changed);
+        // A content scan that did not finish repeats as one, so a failed audit is retried.
+        let all = std::mem::take(&mut self.is_all_pending)
+            || self.content_scan
+            || audit
+            || !self.complete
+            || !matches!(drained, Ok(true));
+        let paths = std::mem::take(&mut self.pending);
         self.visited.clear();
         self.complete = self.fd.is_some() && drained.is_ok();
         self.dirty = true;
-        self.content_scan = invalidate;
-        invalidate
+        self.content_scan = all;
+        if all {
+            Invalidation::All
+        } else {
+            Invalidation::Paths(paths)
+        }
     }
     pub fn directory(&mut self, path: &[u8], directory: &OwnedFd) {
         self.visited.insert(path.to_vec());
@@ -65,8 +101,11 @@ impl Watcher {
             return;
         };
         // This proc link names an already-confined descriptor, never a user-controlled path.
-        let name =
-            sys::cstring(format!("/proc/self/fd/{}", directory.as_raw_fd()).as_bytes()).unwrap();
+        let Ok(name) = sys::cstring(format!("/proc/self/fd/{}", directory.as_raw_fd()).as_bytes())
+        else {
+            self.complete = false;
+            return;
+        };
         let mask = libc::IN_CREATE
             | libc::IN_DELETE
             | libc::IN_MODIFY
@@ -82,86 +121,61 @@ impl Watcher {
             self.complete = false;
             return;
         }
+        // A moved directory keeps its watch, so the new path takes over the same descriptor.
+        self.paths.insert(watch, path.to_vec());
         if let Some((_, _, old)) = self
             .directories
             .insert(path.to_vec(), (stat.st_dev, stat.st_ino, watch))
             && old != watch
         {
-            unsafe {
-                libc::inotify_rm_watch(fd.as_raw_fd(), old);
-            }
+            self.release(old);
         }
     }
     pub fn finish_scan(&mut self, has_skips: bool) {
-        if let Some(fd) = &self.fd {
-            self.directories.retain(|path, (_, _, watch)| {
-                if self.visited.contains(path) {
-                    true
-                } else {
-                    unsafe {
-                        libc::inotify_rm_watch(fd.as_raw_fd(), *watch);
-                    }
-                    false
-                }
-            });
+        let mut removed = Vec::new();
+        self.directories.retain(|path, (_, _, watch)| {
+            let is_kept = self.visited.contains(path);
+            if !is_kept {
+                removed.push(*watch);
+            }
+            is_kept
+        });
+        for watch in removed {
+            self.release(watch);
         }
-        self.dirty = has_skips || !self.complete || self.drain().unwrap_or(true);
+        // Directories a watch could not cover wait for the audit, not a full rescan every tick;
+        // `begin_scan` still discards digests while any is missing.
+        self.dirty = has_skips;
+        if !matches!(self.drain(), Ok(true)) {
+            self.dirty = true;
+        }
         // Only a clean content scan earns a new audit interval; metadata-only scans do not.
         if std::mem::take(&mut self.content_scan) && !self.dirty {
             self.last_scan = Instant::now();
         }
     }
     pub fn is_dirty(&mut self) -> io::Result<bool> {
-        self.dirty |= self.last_scan.elapsed() >= Duration::from_secs(30) || self.drain()?;
+        if self.last_scan.elapsed() >= self.audit || !self.drain()? {
+            self.dirty = true;
+        }
         Ok(self.dirty)
     }
-    fn drain(&mut self) -> io::Result<bool> {
-        let Some(fd) = &self.fd else { return Ok(true) };
-        let mut buffer = [0u8; 65536];
-        let mut changed = false;
-        // A continuously busy producer must not keep status/control calls draining forever.
-        for _ in 0..16 {
-            let read =
-                unsafe { libc::read(fd.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len()) };
-            if read > 0 {
-                changed = true;
-                let mut offset = 0usize;
-                while offset + std::mem::size_of::<libc::inotify_event>() <= read as usize {
-                    let event = unsafe {
-                        std::ptr::read_unaligned(
-                            buffer.as_ptr().add(offset).cast::<libc::inotify_event>(),
-                        )
-                    };
-                    #[cfg(feature = "benchmark-faults")]
-                    if event.mask & libc::IN_Q_OVERFLOW != 0 {
-                        firemage_mount_sync::benchmark::checkpoint("watch-overflow-observed", None);
-                    }
-                    if event.mask & libc::IN_IGNORED != 0 {
-                        self.directories
-                            .retain(|_, (_, _, watch)| *watch != event.wd);
-                    }
-                    offset += std::mem::size_of::<libc::inotify_event>() + event.len as usize;
-                }
-                continue;
-            }
-            if read == 0 {
-                return Ok(true);
-            }
-            let error = io::Error::last_os_error();
-            match error.kind() {
-                io::ErrorKind::WouldBlock => return Ok(changed),
-                io::ErrorKind::Interrupted => continue,
-                _ => return Err(error),
+    // Removes a watch no remaining directory shares; a moved directory reuses its descriptor.
+    fn release(&mut self, watch: i32) {
+        if let Some(fd) = &self.fd
+            && !self
+                .directories
+                .values()
+                .any(|(_, _, other)| *other == watch)
+        {
+            unsafe {
+                libc::inotify_rm_watch(fd.as_raw_fd(), watch);
             }
         }
-        Ok(true)
     }
 }
 
-#[cfg(test)]
-#[path = "tests/watch_tests.rs"]
-mod tests;
+mod events;
 
 #[cfg(test)]
-#[path = "tests/watch_content_tests.rs"]
-mod content_tests;
+mod tests;

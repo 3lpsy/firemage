@@ -28,7 +28,9 @@ pub struct Resolver {
 impl Resolver {
     pub fn new(profiles: BTreeMap<String, MetadataProfile>) -> anyhow::Result<Self> {
         for profile in profiles.values() {
-            profile.ensure_valid().map_err(anyhow::Error::msg)?;
+            profile
+                .ensure_valid()
+                .map_err(|error| firemage_errors::invalid!("{error}"))?;
         }
         let cache = profiles
             .keys()
@@ -60,11 +62,13 @@ impl Resolver {
         source: &ProviderSource,
         secrets: &dyn SecretResolver,
     ) -> anyhow::Result<ResolvedAwsCredentials> {
-        source.ensure_valid().map_err(anyhow::Error::msg)?;
+        source
+            .ensure_valid()
+            .map_err(|error| firemage_errors::invalid!("{error}"))?;
         match source {
-            ProviderSource::VaultKv(_) => {
-                anyhow::bail!("Vault provider resolves Secret values, not AWS credentials")
-            }
+            ProviderSource::VaultKv(_) => Err(firemage_errors::invalid!(
+                "Vault provider resolves Secret values, not AWS credentials"
+            )),
             ProviderSource::StoredAws {
                 access_key_secret,
                 secret_key_secret,
@@ -78,7 +82,7 @@ impl Resolver {
                 let batch = secrets
                     .resolve_batch(&names)
                     .await
-                    .map_err(|_| anyhow::anyhow!("AWS credentials unavailable"))?;
+                    .map_err(|_| firemage_errors::invalid!("AWS credentials unavailable"))?;
                 let access_key = batch.value(access_key_secret).map(str::to_owned);
                 let secret_key = batch.value(secret_key_secret).map(str::to_owned);
                 let session_token = session_token_secret
@@ -87,9 +91,9 @@ impl Resolver {
                     .transpose()?;
                 let credentials = AwsCredentials {
                     access_key: access_key
-                        .map_err(|_| anyhow::anyhow!("AWS credentials unavailable"))?,
+                        .map_err(|_| firemage_errors::invalid!("AWS credentials unavailable"))?,
                     secret_key: secret_key
-                        .map_err(|_| anyhow::anyhow!("AWS credentials unavailable"))?,
+                        .map_err(|_| firemage_errors::invalid!("AWS credentials unavailable"))?,
                     session_token,
                     expires_at: None,
                 };
@@ -103,15 +107,14 @@ impl Resolver {
                 })
             }
             ProviderSource::Ec2ImdsV2 { profile } => {
-                let config = self
-                    .profiles
-                    .get(profile)
-                    .ok_or_else(|| anyhow::anyhow!("metadata profile is not authorized"))?;
+                let config = self.profiles.get(profile).ok_or_else(|| {
+                    firemage_errors::invalid!("metadata profile is not authorized")
+                })?;
                 // Refreshes share work within a profile without blocking unrelated profiles.
                 let mut entry = self
                     .cache
                     .get(profile)
-                    .ok_or_else(|| anyhow::anyhow!("metadata profile is not authorized"))?
+                    .ok_or_else(|| firemage_errors::invalid!("metadata profile is not authorized"))?
                     .lock()
                     .await;
                 if let Some(credentials) = &entry.credentials
@@ -154,7 +157,9 @@ impl Resolver {
                     }
                     Err(_) => {
                         entry.failed_at = Some(Instant::now());
-                        Err(anyhow::anyhow!("metadata credentials unavailable"))
+                        Err(firemage_errors::upstream!(
+                            "metadata credentials unavailable"
+                        ))
                     }
                 }
             }
@@ -163,5 +168,4 @@ impl Resolver {
 }
 
 #[cfg(test)]
-#[path = "tests/resolver_tests.rs"]
 mod tests;

@@ -68,3 +68,25 @@ fn baked_pem_and_raw_keys_share_the_same_fingerprint() {
     assert!(public_key(&DEFAULT_PUBLIC_KEY.replace("MCow", "MCsw")).is_err());
     assert!(public_key("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----").is_err());
 }
+
+#[test]
+fn exact_selection_uses_only_the_managed_template_and_signed_version() {
+    let template = "https://releases.example.test/v{version}/{artifact}";
+    assert_eq!(
+        release_manifest_url(template, "1.2.3").unwrap().as_str(),
+        "https://releases.example.test/v1.2.3/update.json"
+    );
+    for version in ["../latest", "1.2.3?capability=x", "1.2.3-rc.1", "01.2.3"] {
+        assert!(release_manifest_url(template, version).is_err());
+    }
+    assert!(
+        release_manifest_url("https://releases.example.test/latest/{artifact}", "1.2.3").is_err()
+    );
+    let (bytes, signature, key) = signed();
+    let manifest = verify(&bytes, &signature, &key).unwrap();
+    manifest.ensure_version("1.2.3").unwrap();
+    assert!(manifest.ensure_version("1.2.2").is_err());
+    let mut corrupt = signature;
+    corrupt[0] ^= 1;
+    assert!(verify(&bytes, &corrupt, &key).is_err());
+}

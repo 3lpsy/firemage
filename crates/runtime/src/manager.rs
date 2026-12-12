@@ -1,4 +1,5 @@
 use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_queries::DatabaseConnection;
 use firemage_wire::{Vm, VmSpec, VmState};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
@@ -9,10 +10,13 @@ use tokio::{
 
 #[derive(Clone)]
 pub struct Runtime {
-    pub(crate) operations: crate::OperationGate,
+    pub(crate) operations: firemage_runtime_host::OperationGate,
+    pub(crate) maintenance: crate::maintenance::Operations,
     pub db: DatabaseConnection,
-    pub(crate) local_resource_actor: Option<crate::HardwareActor>,
-    pub(crate) credential_runtime: crate::credential_runtime::Credentials,
+    /// Read-only connections for request paths that never write; `db` itself unless WAL.
+    pub reads: DatabaseConnection,
+    pub(crate) local_resource_actor: Option<firemage_runtime_hardware::HardwareActor>,
+    pub(crate) credential_runtime: firemage_runtime_credentials::CredentialState,
     #[cfg(test)]
     pub(crate) routing_admission_fixture: bool,
     #[cfg(test)]
@@ -23,15 +27,15 @@ pub struct Runtime {
     pub(crate) egress: Arc<OnceCell<firemage_egress_proxy::EgressManager>>,
     pub(crate) kernel_inventory: crate::kernel_inventory::Inventory,
     pub(crate) oci_cache: Arc<OnceCell<firemage_oci::Cache>>,
-    pub(crate) captures: crate::netmon::Captures,
+    pub(crate) captures: firemage_runtime_netmon::Captures,
     pub(crate) mount_storage_brokers: crate::mounts::StorageBrokers,
     pub(crate) mount_workers: crate::mounts::Workers,
     pub(crate) mount_supervisors: crate::mounts::Supervisors,
     pub(crate) mount_setup_slots: Arc<tokio::sync::Semaphore>,
     pub(crate) mount_start_tokens: crate::mounts::StartTokens,
     pub(crate) mount_worker_reservations: crate::mounts::Reservations,
-    pub(crate) services: crate::svcmap::Services,
-    pub(crate) hardware: crate::hardware::Hardware,
+    pub(crate) services: firemage_runtime_svcmap::Services,
+    pub(crate) hardware: firemage_runtime_hardware::Hardware,
     pub(crate) mount_streams: Arc<Mutex<HashMap<String, Vec<String>>>>,
     pub(crate) mount_retries: crate::mounts::Retries,
     pub(crate) mount_worker_cancellations: crate::mounts::Cancellations,
@@ -43,12 +47,18 @@ pub struct Runtime {
     pub(crate) shell_connections: crate::shell_connection::Connections,
     pub(crate) network_receipts:
         Arc<Mutex<HashMap<String, crate::network_recovery::NetworkReceipt>>>,
-    locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    pub(crate) vmm_tolerance: crate::misses::VmmTolerance,
+    pub(crate) settled_stops: crate::refresh::SettledStops,
+    pub(crate) locks: firemage_runtime_host::Locks,
+    pub(crate) vm_logs: firemage_vm_log::VmLogs,
 }
 impl Runtime {
     pub fn new(db: DatabaseConnection, config: firemage_config::Server) -> Self {
+        let vm_log_root = config.data_dir().join("vm-logs");
         Self {
             operations: Default::default(),
+            maintenance: Default::default(),
+            reads: db.clone(),
             db,
             local_resource_actor: None,
             credential_runtime: Default::default(),
@@ -80,30 +90,33 @@ impl Runtime {
             stop_admissions: Default::default(),
             shell_connections: Default::default(),
             network_receipts: Default::default(),
+            vmm_tolerance: Default::default(),
+            settled_stops: Default::default(),
             services: Default::default(),
             hardware: Default::default(),
+            vm_logs: firemage_vm_log::VmLogs::new(vm_log_root),
         }
     }
+    /// Serves read-only request paths from `reads`, such as a WAL store's reader pool.
+    pub fn with_reads(mut self, reads: DatabaseConnection) -> Self {
+        self.reads = reads;
+        self
+    }
     pub async fn lock(&self, id: &str) -> tokio::sync::OwnedMutexGuard<()> {
-        self.lock_handle(id).await.lock_owned().await
+        self.locks.lock(id).await
     }
     /// Like `lock`, but `None` while another operation holds `id`.
     pub async fn try_lock(&self, id: &str) -> Option<tokio::sync::OwnedMutexGuard<()>> {
-        self.lock_handle(id).await.try_lock_owned().ok()
-    }
-    async fn lock_handle(&self, id: &str) -> Arc<Mutex<()>> {
-        let mut locks = self.locks.lock().await;
-        // Reclaim idle IDs before growing the table. Guards and queued acquisitions keep an Arc.
-        // At capacity, repeated cleanup costs stay amortized even when every lock is active.
-        if !locks.contains_key(id) && locks.len() >= 1024 && locks.len() == locks.capacity() {
-            locks.retain(|_, lock| Arc::strong_count(lock) > 1);
-        }
-        locks.entry(id.into()).or_default().clone()
+        self.locks.try_lock(id).await
     }
     pub fn directory(&self, id: &str) -> PathBuf {
-        self.config.data_dir().join("vms").join(id)
+        firemage_runtime_host::Core::directory(self, id)
     }
-    pub async fn define(&self, owner: &str, mut spec: VmSpec) -> anyhow::Result<Vm> {
+    /// Every VM's event log, under `<data_dir>/vm-logs`.
+    pub fn vm_logs(&self) -> &firemage_vm_log::VmLogs {
+        &self.vm_logs
+    }
+    async fn define_spec(&self, owner: &str, mut spec: VmSpec) -> anyhow::Result<Vm> {
         firemage_wire::ensure_alias("VM name", &spec.name)?;
         let _credentials = self.lock("managed-identities").await;
         let _catalog = self.lock("egress-catalog").await;
@@ -117,65 +130,77 @@ impl Runtime {
         self.assign_network_identity(owner, &mut spec, None, None)
             .await?;
         self.validate_dependencies(owner, &spec).await?;
-        self.ensure_userdata_asset_locked(owner, &spec).await?;
+        self.assets()
+            .ensure_userdata_asset_locked(owner, &spec)
+            .await?;
         if let Some(net) = &spec.network {
             self.ensure_network_address_available(owner, net, None)
                 .await?;
         }
         let socket = if let Some(socket) = &spec.socket {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 socket.is_absolute(),
                 "Firecracker socket path must be absolute"
             );
             tokio::fs::canonicalize(socket)
                 .await
-                .context("attached socket must exist")?
+                .expected(firemage_errors::Kind::Invalid, "attached socket must exist")?
         } else {
             let data_dir = self.config.data_dir();
-            crate::ensure_socket_path_fits(&data_dir)?;
-            crate::socket_path(&data_dir)
+            firemage_runtime_host_checks::ensure_socket_path_fits(&data_dir)?;
+            firemage_runtime_host_checks::socket_path(&data_dir)
         };
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             socket.as_os_str().len() < 108,
             "Unix socket path exceeds Linux limit"
         );
         spec.ensure_drive_ids(None)?;
-        self.normalize_egress(owner, &mut spec, None).await?;
-        spec.normalize_kind();
-        crate::file_assets::normalize_attachment_ids(&mut spec, None)?;
-        let row = firemage_queries::insert_vm(
-            &self.db,
-            owner,
-            &spec.name,
-            serde_json::to_string(&spec)?,
-            socket.to_str().context("invalid socket path")?.into(),
-        )
-        .await?;
-        view(row)
+        let imported = self.normalize_egress(owner, &mut spec, None).await?;
+        let inserted = async {
+            spec.normalize_kind();
+            firemage_runtime_file_assets::normalize_attachment_ids(&mut spec, None)?;
+            firemage_queries::insert_vm(
+                &self.db,
+                owner,
+                &spec.name,
+                serde_json::to_string(&spec)?,
+                socket.to_str().context("invalid socket path")?.into(),
+            )
+            .await
+        }
+        .await;
+        match inserted {
+            Ok(row) => {
+                tracing::info!(vm = %row.id, owner, "vm defined");
+                view(row)
+            }
+            Err(error) => {
+                self.discard_imported_egress(owner, imported).await;
+                Err(error)
+            }
+        }
     }
     pub async fn delete(&self, owner: &str, id: &str) -> anyhow::Result<()> {
         self.delete_with_snapshots(owner, id, false).await
     }
-    pub async fn delete_with_snapshots(
-        &self,
-        owner: &str,
-        id: &str,
-        snapshots: bool,
-    ) -> anyhow::Result<()> {
+    async fn remove_vm(&self, owner: &str, id: &str, snapshots: bool) -> anyhow::Result<()> {
         let _credentials = self.lock("managed-identities").await;
         let _catalog = self.lock("egress-catalog").await;
         let _guard = self.lock(id).await;
-        let row = self
-            .refresh(firemage_queries::vm(&self.db, owner, id).await?)
-            .await?;
-        anyhow::ensure!(self.is_vm_stopped(&row).await, "stop VM before deleting it");
+        let row = firemage_queries::vm(&self.db, owner, id).await?;
+        self.ensure_maintenance_available(id, None)?;
+        let row = self.refresh(row).await?;
+        firemage_errors::ensure_state!(
+            self.is_vm_stopped(&row).await,
+            "stop VM before deleting it"
+        );
         self.ensure_stopped_process(&row).await?;
-        self.credentials_vm_stopped(id).await;
-        self.stop_hardware_vm(id).await?;
+        self.credentials().credentials_vm_stopped(id).await;
+        self.hardware().stop_hardware_vm(id).await?;
         self.unregister_egress(id).await;
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
         if spec.network.is_some() {
-            self.teardown_network(id).await?;
+            self.netmon().teardown_network(id).await?;
         }
         self.cleanup_cgroup(&row).await?;
         if snapshots {
@@ -184,8 +209,9 @@ impl Runtime {
         // Rows go first in one transaction; a file failure after it leaves no dangling VM.
         firemage_queries::delete_vm_identity_bindings(&self.db, owner, id).await?;
         firemage_queries::delete_vm(&self.db, owner, id).await?;
+        self.settled_stops.forget(id);
         tracing::info!(vm = id, owner, "vm deleted");
-        self.forget_hardware_counts(id).await;
+        self.hardware().forget_hardware_counts(id).await;
         let mut leftovers = Vec::new();
         if let Err(error) = self.delete_vm_mount_diagnostics(id, &spec.mounts).await {
             leftovers.push(format!("mount diagnostics: {error:#}"));
@@ -205,6 +231,11 @@ impl Runtime {
             let _ = tokio::fs::remove_file(&row.socket).await;
         }
         let _ = std::fs::remove_file(self.egress_pending(id));
+        if let Some(vm) = firemage_wire_vm_log::VmId::parse(id)
+            && let Err(error) = self.vm_logs.purge(&vm)
+        {
+            leftovers.push(format!("vm log: {error}"));
+        }
         // Released last, and only once no file it owns remains: a new VM must not inherit it.
         if leftovers.is_empty() {
             let identity = self.config.data_dir().join("jailer-identities").join(id);
@@ -226,8 +257,9 @@ impl Runtime {
     }
 }
 
+mod units;
+
 #[cfg(test)]
-#[path = "tests/manager_tests.rs"]
 mod tests;
 pub fn view(row: firemage_orm::vms::Model) -> anyhow::Result<Vm> {
     let spec = serde_json::from_str(&row.spec)?;
@@ -236,6 +268,7 @@ pub fn view(row: firemage_orm::vms::Model) -> anyhow::Result<Vm> {
         started_run_id: None,
         stop_operation: None,
         shutdown_operation: None,
+        maintenance_operation: None,
         id: row.id,
         owner_id: row.owner_id,
         spec,

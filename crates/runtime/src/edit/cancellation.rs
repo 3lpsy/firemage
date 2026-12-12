@@ -1,4 +1,5 @@
 use crate::Runtime;
+use crate::state_lock::StateLock;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -22,7 +23,21 @@ pub(crate) struct StopAdmission {
 }
 impl Drop for StopAdmission {
     fn drop(&mut self) {
-        let mut stops = self.stops.lock().expect("stop admissions");
+        let mut stops = match self.stops.lock() {
+            Ok(stops) => stops,
+            Err(poisoned) => {
+                let mut stops = poisoned.into_inner();
+                if let Some(state) = stops.get(&self.id)
+                    && state.operation.id == self.operation_id
+                {
+                    state
+                        .result
+                        .send_replace(Some(Err("stop admission state is poisoned".into())));
+                    stops.remove(&self.id);
+                }
+                return;
+            }
+        };
         if let Some(count) = stops.get_mut(&self.id)
             && count.operation.id == self.operation_id
         {
@@ -52,15 +67,20 @@ impl StopAdmission {
         }
     }
     pub(crate) fn complete(&self, result: &anyhow::Result<firemage_wire::Vm>) {
-        if let Some(state) = self.stops.lock().expect("stop admissions").get(&self.id)
+        let locked = self.stops.lock();
+        let poisoned = locked.is_err();
+        let stops = locked.unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(state) = stops.get(&self.id)
             && state.operation.id == self.operation_id
         {
-            state.result.send_replace(Some(
+            state.result.send_replace(Some(if poisoned {
+                Err("stop admission state is poisoned".into())
+            } else {
                 result
                     .as_ref()
                     .cloned()
-                    .map_err(|error| format!("{error:#}")),
-            ));
+                    .map_err(|error| format!("{error:#}"))
+            }));
         }
     }
 }
@@ -71,14 +91,14 @@ pub(crate) struct UpdateAdmission {
 }
 impl Drop for UpdateAdmission {
     fn drop(&mut self) {
-        self.updates.lock().expect("live updates").remove(&self.id);
+        self.updates.lock_for_cleanup().remove(&self.id);
     }
 }
 
 impl Runtime {
     // Admission and cancellation share this lock so Stop cannot miss a newly registered edit.
-    pub(crate) fn begin_stop(&self, id: &str) -> (StopAdmission, bool) {
-        let mut stops = self.stop_admissions.lock().expect("stop admissions");
+    pub(crate) fn begin_stop(&self, id: &str) -> anyhow::Result<(StopAdmission, bool)> {
+        let mut stops = self.stop_admissions.lock_checked("stop admissions")?;
         if stops
             .get(id)
             .is_some_and(|state| state.result.borrow().is_some())
@@ -108,7 +128,7 @@ impl Runtime {
         if leader {
             self.cancel_mount_admissions(id);
         }
-        (
+        Ok((
             StopAdmission {
                 stops: self.stop_admissions.clone(),
                 id: id.into(),
@@ -117,33 +137,29 @@ impl Runtime {
                 result,
             },
             cancelled,
-        )
+        ))
     }
 
     pub(crate) fn set_stop_phase(&self, id: &str, phase: firemage_wire::VmStopPhase) {
-        if let Some(state) = self
-            .stop_admissions
-            .lock()
-            .expect("stop admissions")
-            .get_mut(id)
+        if let Ok(mut stops) = self.stop_admissions.lock()
+            && let Some(state) = stops.get_mut(id)
         {
             state.operation.phase = phase;
         }
     }
-    pub fn pending_stop_ids(&self) -> Vec<String> {
-        self.stop_admissions
-            .lock()
-            .expect("stop admissions")
+    pub fn pending_stop_ids(&self) -> anyhow::Result<Vec<String>> {
+        Ok(self
+            .stop_admissions
+            .lock_checked("stop admissions")?
             .iter()
             .filter(|(_, state)| state.result.borrow().is_none())
             .map(|(id, _)| id.clone())
-            .collect()
+            .collect())
     }
     pub fn view_current(&self, row: firemage_orm::vms::Model) -> anyhow::Result<firemage_wire::Vm> {
         let stop = self
             .stop_admissions
-            .lock()
-            .expect("stop admissions")
+            .lock_checked("stop admissions")?
             .get(&row.id)
             .filter(|state| state.result.borrow().is_none())
             .map(|state| state.operation.clone());
@@ -152,7 +168,9 @@ impl Runtime {
         } else {
             None
         };
+        let maintenance = self.maintenance_operation(&row.id)?;
         let mut vm = crate::view(row)?;
+        vm.maintenance_operation = maintenance;
         vm.shutdown_operation = shutdown;
         if let Some(operation) = stop {
             vm.state = firemage_wire::VmState::Stopping;
@@ -162,11 +180,10 @@ impl Runtime {
     }
 
     pub(crate) fn begin_live_update(&self, id: &str) -> anyhow::Result<UpdateAdmission> {
-        let stops = self.stop_admissions.lock().expect("stop admissions");
-        anyhow::ensure!(!stops.contains_key(id), "VM Stop is in progress");
+        let stops = self.stop_admissions.lock_checked("stop admissions")?;
+        firemage_errors::ensure_state!(!stops.contains_key(id), "VM Stop is in progress");
         self.live_updates
-            .lock()
-            .expect("live updates")
+            .lock_checked("live updates")?
             .insert(id.into(), CancellationToken::new());
         Ok(UpdateAdmission {
             updates: self.live_updates.clone(),
@@ -174,15 +191,17 @@ impl Runtime {
         })
     }
     pub(crate) fn live_update_token(&self, id: &str) -> CancellationToken {
-        self.live_updates
-            .lock()
-            .expect("live updates")
-            .get(id)
-            .cloned()
-            .unwrap_or_default()
+        match self.live_updates.lock() {
+            Ok(updates) => updates.get(id).cloned().unwrap_or_default(),
+            Err(_) => {
+                let cancelled = CancellationToken::new();
+                cancelled.cancel();
+                cancelled
+            }
+        }
     }
     pub(crate) fn cancel_live_update(&self, id: &str) -> bool {
-        if let Some(token) = self.live_updates.lock().expect("live updates").get(id) {
+        if let Some(token) = self.live_updates.lock_for_cleanup().get(id) {
             token.cancel();
             true
         } else {
@@ -190,19 +209,17 @@ impl Runtime {
         }
     }
     pub(crate) fn ensure_live_update_active(&self, id: &str) -> anyhow::Result<()> {
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !self
                 .stop_admissions
-                .lock()
-                .expect("stop admissions")
+                .lock_checked("stop admissions")?
                 .contains_key(id),
             "VM Stop is in progress"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !self
                 .live_updates
-                .lock()
-                .expect("live updates")
+                .lock_checked("live updates")?
                 .get(id)
                 .is_some_and(|token| token.is_cancelled()),
             "live update cancelled by Stop or access revocation"

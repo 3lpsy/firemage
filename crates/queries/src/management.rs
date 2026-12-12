@@ -11,7 +11,7 @@ pub async fn update_user(
         .await?
         .ok_or(crate::NotFound("user"))?;
     if old.admin && !old.disabled && (!user.admin || user.disabled) {
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             users::Entity::find()
                 .filter(users::Column::Admin.eq(true))
                 .filter(users::Column::Disabled.eq(false))
@@ -21,11 +21,7 @@ pub async fn update_user(
             "cannot remove the last enabled administrator"
         );
     }
-    let revoke = old.password_hash != user.password_hash
-        || old.admin != user.admin
-        || old.disabled != user.disabled
-        || old.oidc_subject != user.oidc_subject
-        || old.oidc_issuer != user.oidc_issuer;
+    let revoke = crate::is_authority_changed(&old, &user);
     let mut active = user.clone().into_active_model();
     active.username = Set(user.username);
     active.password_hash = Set(user.password_hash);
@@ -56,7 +52,7 @@ pub async fn remove_user(db: &DatabaseConnection, id: &str) -> anyhow::Result<()
         .await?
         .ok_or(crate::NotFound("user"))?;
     if user.admin && !user.disabled {
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             users::Entity::find()
                 .filter(users::Column::Admin.eq(true))
                 .filter(users::Column::Disabled.eq(false))
@@ -204,7 +200,7 @@ pub async fn update_network(
 ) -> anyhow::Result<()> {
     let parsed: firemage_wire::NetworkSpec = serde_json::from_str(&spec)?;
     parsed.validate()?;
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         networks::Entity::find()
             .filter(networks::Column::Name.eq(&parsed.name))
             .filter(networks::Column::Id.ne(&row.id))

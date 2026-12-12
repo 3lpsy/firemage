@@ -19,7 +19,10 @@ pub(crate) fn read(host: &UsbHost) -> Result<UsbInventory> {
         devices: vec![],
         errors: vec![],
     };
-    let mut observations = host.observations.lock().expect("USB observations");
+    let mut observations = host
+        .observations
+        .lock()
+        .map_err(|_| anyhow::anyhow!("USB inventory unavailable"))?;
     let mut current = BTreeSet::new();
     for name in directory.entries(2048)? {
         if !crate::model::is_bus_id(&name) {

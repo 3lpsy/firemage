@@ -13,10 +13,21 @@ impl Runtime {
     ) -> anyhow::Result<GuestDirectory> {
         let _guard = self.lock(id).await;
         let (_disk, path) = self.guest_disk(owner, id, inode, run).await?;
+        let entries = firemage_assets::guest_directory(&path, inode, self.extraction_isolation(id))
+            .await
+            .inspect_err(|error| {
+                crate::output_disk::log_reader_failure(id, "guest directory read failed", error)
+            })?;
+        tracing::debug!(
+            vm = id,
+            inode,
+            run,
+            entries = entries.len(),
+            "guest directory listed"
+        );
         Ok(GuestDirectory {
             inode,
-            entries: firemage_assets::guest_directory(&path, inode, self.extraction_isolation(id))
-                .await?,
+            entries,
             max_file_bytes: self.config.asset_max_bytes(),
         })
     }
@@ -38,9 +49,13 @@ impl Runtime {
             self.config.asset_max_bytes(),
             self.extraction_isolation(id),
         )
-        .await?;
+        .await
+        .inspect_err(|error| {
+            crate::output_disk::log_reader_failure(id, "guest file download failed", error)
+        })?;
         file.flush().await?;
         file.rewind().await?;
+        tracing::info!(vm = id, inode, run, bytes = size, "guest file downloaded");
         Ok((file, size))
     }
 
@@ -73,5 +88,4 @@ impl Runtime {
 }
 
 #[cfg(test)]
-#[path = "tests/guest_file_tests.rs"]
 mod tests;

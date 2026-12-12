@@ -1,0 +1,2069 @@
+# Declarative `forge-ci uishot` manifest covering firemage web UI routes, VM tabs, catalogs, drawers, modals, overlays, and states.
+schema = 1
+mode = "http-mock"
+dist = "dist-preview"
+base_path = "/"
+fixtures_cmd = ["cargo", "run", "--locked", "--quiet", "-p", "firemage-ui-fixtures", "--"]
+viewports = ["desktop", "mobile"]
+
+# --- Authentication, Session & Shell Overlays ---
+
+[[shots]]
+name = "login"
+route = "/"
+scenario = "signed-out"
+wait_for = "#login-username"
+clip = "viewport"
+
+[[shots]]
+name = "login-oidc-error"
+route = "/?login_error=oidc"
+scenario = "signed-out"
+wait_for = ".login-panel .notice"
+viewports = ["desktop"]
+clip = "viewport"
+
+[[shots]]
+name = "login-auth-error"
+route = "/"
+scenario = "signed-out"
+wait_for = "#login-username"
+viewports = ["desktop"]
+clip = "viewport"
+allow_errors = true
+actions = [
+  { fill = { selector = "#login-username", value = "operator" } },
+  { fill = { selector = "#login-password", value = "wrong-password" } },
+  { click = ".login-panel button[type='submit']" },
+  { wait_for = ".login-panel .notice.error" },
+]
+
+[[shots]]
+name = "login-session-expired-notice"
+route = "/"
+scenario = "login-expired"
+wait_for = ".login-panel .notice"
+viewports = ["desktop"]
+clip = "viewport"
+
+[[shots]]
+name = "session-error"
+route = "/"
+scenario = "session-error"
+wait_for = ".loading-screen .notice"
+clip = "viewport"
+allow_errors = true
+
+[[shots]]
+name = "session-expired"
+route = "/"
+scenario = "session-expired"
+wait_for = "[role='dialog'][aria-label='Session expired']"
+clip = "viewport"
+allow_errors = true
+
+[[shots]]
+name = "profile-menu"
+route = "/"
+scenario = "default"
+wait_for = "#profile-button"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#profile-button" },
+  { wait_for = "#profile-menu" },
+]
+
+[[shots]]
+name = "mobile-nav"
+route = "/"
+scenario = "default"
+wait_for = "#navigation-button"
+viewports = ["mobile"]
+clip = "viewport"
+actions = [
+  { click = "#navigation-button" },
+  { wait_for = "#navigation-menu" },
+]
+
+[[shots]]
+name = "member-vms"
+route = "/"
+scenario = "member"
+wait_for = "tr.vm-row"
+
+[[shots]]
+name = "vms-error"
+route = "/"
+scenario = "error"
+wait_for = "main .notice"
+clip = "viewport"
+allow_errors = true
+
+# --- Virtual Machines Inventory, Create, Edit & Modals ---
+
+[[shots]]
+name = "vms-default"
+route = "/"
+scenario = "default"
+wait_for = "tr.vm-row"
+
+[[shots]]
+name = "vms-empty"
+route = "/"
+scenario = "empty"
+wait_for = ".empty"
+
+[[shots]]
+name = "vms-side-drawer"
+route = "/"
+scenario = "default"
+wait_for = "tr.vm-row"
+viewports = ["desktop"]
+actions = [
+  { click = "tr.vm-row" },
+  { wait_for = "#vm-detail" },
+]
+
+[[shots]]
+name = "vms-import-modal"
+route = "/"
+scenario = "default"
+wait_for = ".heading .actions button"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".heading .actions button:first-of-type" },
+  { wait_for = "[role='dialog'][aria-label='Import VM']" },
+]
+
+[[shots]]
+name = "vm-create"
+route = "/vms/new"
+scenario = "default"
+wait_for = ".vm-editor-page"
+
+[[shots]]
+name = "vm-create-toml"
+route = "/vms/new"
+scenario = "default"
+wait_for = ".form-page-tabs"
+viewports = ["desktop"]
+actions = [
+  { click = ".form-page-tabs button:nth-child(2)" },
+  { wait_for = "#vm-toml" },
+]
+
+[[shots]]
+name = "vm-create-extra-modal"
+route = "/vms/new"
+scenario = "default"
+wait_for = "#vm-section-storage .form-section-fields > button"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-section-storage .form-section-fields > button" },
+  { wait_for = "[role='dialog'][aria-label='Configure initrd and additional drives']" },
+]
+
+[[shots]]
+name = "vm-create-environment-modal"
+route = "/vms/new"
+scenario = "default"
+wait_for = "#vm-section-environment"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-section-environment summary" },
+  { wait_for = "#vm-section-environment .form-section-body button" },
+  { click = "#vm-section-environment .form-section-body button" },
+  { wait_for = "[role='dialog'][aria-label='Configure guest environment']" },
+]
+
+[[shots]]
+name = "vm-create-service-modal"
+route = "/vms/new"
+scenario = "default"
+wait_for = ".service-attachments"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".service-attachments .heading .actions button:last-of-type" },
+  { wait_for = "[role='dialog'][aria-label='Create service map']" },
+]
+
+[[shots]]
+name = "vm-create-discard-confirm"
+route = "/vms/new"
+scenario = "default"
+wait_for = "#vm-name"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { fill = { selector = "#vm-name", value = "unsaved-draft" } },
+  { click = ".sidebar nav button:nth-of-type(2)" },
+  { wait_for = "[role='dialog'][aria-label='Discard unsaved changes?']" },
+]
+
+[[shots]]
+name = "vm-create-error"
+route = "/vms/new"
+scenario = "edge-states"
+wait_for = "#vm-name"
+viewports = ["desktop"]
+clip = "viewport"
+allow_errors = true
+actions = [
+  { fill = { selector = "#vm-name", value = "sandbox-worker" } },
+  { fill = { selector = "#vm-rootfs", value = "registry.example.test/images/ubuntu:24.04" } },
+  { click = ".vm-editor-page button[type='submit']" },
+  { wait_for = ".vm-editor-page .notice.error" },
+]
+
+[[shots]]
+name = "vm-edit"
+route = "/vms/00000000-0000-4000-8000-000000000010/edit"
+scenario = "default"
+wait_for = ".vm-editor-page"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-stop-confirm"
+route = "/vms/00000000-0000-4000-8000-000000000010/overview"
+scenario = "default"
+wait_for = "#vm-detail .actions.wrap > button.danger.subtle"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .actions.wrap > button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Stop virtual machine?']" },
+]
+
+[[shots]]
+name = "vm-delete-modal"
+route = "/vms/00000000-0000-4000-8000-000000000010/overview"
+scenario = "vm-stopped"
+wait_for = "#vm-detail .actions.wrap .actions button.danger.subtle"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .actions.wrap .actions button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Delete virtual machine?']" },
+]
+
+[[shots]]
+name = "vm-duplicate-modal"
+route = "/vms/00000000-0000-4000-8000-000000000010/overview"
+scenario = "default"
+wait_for = "#vm-detail .actions.wrap"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .actions.wrap > button:nth-of-type(5)" },
+  { wait_for = "[role='dialog'][aria-label='Duplicate VM']" },
+]
+
+[[shots]]
+name = "vm-job-overrides-modal"
+route = "/vms/00000000-0000-4000-8000-000000000011/overview"
+scenario = "default"
+wait_for = "#vm-detail .actions.wrap"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .actions.wrap > button:nth-of-type(2)" },
+  { wait_for = "[role='dialog'][aria-label='Start with overrides']" },
+]
+
+# --- VM Detail Tabs & Sub-Tabs (Persistent + Job) ---
+
+[[shots]]
+name = "vm-overview"
+route = "/vms/00000000-0000-4000-8000-000000000010/overview"
+scenario = "default"
+wait_for = "#vm-detail .key-values"
+
+[[shots]]
+name = "vm-overview-isolation"
+route = "/vms/00000000-0000-4000-8000-000000000010/overview/isolation"
+scenario = "default"
+wait_for = "#vm-detail"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-overview-isolation-edit-modal"
+route = "/vms/00000000-0000-4000-8000-000000000010/overview/isolation"
+scenario = "default"
+wait_for = "#vm-detail .section-heading .actions button"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .section-heading .actions button" },
+  { wait_for = "[role='dialog'][aria-label='Configure host limits']" },
+]
+
+[[shots]]
+name = "vm-overview-configuration"
+route = "/vms/00000000-0000-4000-8000-000000000010/overview/configuration"
+scenario = "default"
+wait_for = "#vm-detail pre, #vm-detail .code-view"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-overview-config-import-modal"
+route = "/vms/00000000-0000-4000-8000-000000000010/overview/configuration"
+scenario = "default"
+wait_for = "#vm-detail .vm-tab-heading .actions button:first-of-type"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .vm-tab-heading .actions button:first-of-type" },
+  { wait_for = "[role='dialog'][aria-label='Import configuration']" },
+]
+
+[[shots]]
+name = "vm-logs"
+route = "/vms/00000000-0000-4000-8000-000000000010/logs"
+scenario = "default"
+wait_for = "#vm-detail .vm-log-line"
+
+[[shots]]
+name = "vm-logs-clear-confirm"
+route = "/vms/00000000-0000-4000-8000-000000000010/logs"
+scenario = "default"
+wait_for = "#vm-detail .vm-log-actions button.danger"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .vm-log-actions button.danger" },
+  { wait_for = "[role='dialog'][aria-label='Clear VM logs?']" },
+]
+
+[[shots]]
+name = "vm-logs-serial"
+route = "/vms/00000000-0000-4000-8000-000000000010/logs/serial"
+scenario = "default"
+wait_for = "#vm-detail pre.console"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-logs-serial-tty"
+route = "/vms/00000000-0000-4000-8000-000000000010/logs/serial"
+scenario = "default"
+wait_for = "#vm-detail .sub-tab-bar button[title='Guest ttyS0 stream']"
+viewports = ["desktop"]
+actions = [
+  { click = "#vm-detail .sub-tab-bar button[title='Guest ttyS0 stream']" },
+  { wait_for = ".serial-connection[data-state='connected']" },
+]
+
+[[shots]]
+name = "vm-storage-attachments"
+route = "/vms/00000000-0000-4000-8000-000000000010/storage/attachments"
+scenario = "default"
+wait_for = "#vm-detail table"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-storage-mounts"
+route = "/vms/00000000-0000-4000-8000-000000000010/storage/mounts"
+scenario = "default"
+wait_for = "#vm-detail"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-storage-mounts-edit-modal"
+route = "/vms/00000000-0000-4000-8000-000000000010/storage/mounts"
+scenario = "vm-stopped"
+wait_for = "#vm-detail .vm-attached-files .vm-tab-heading button"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .vm-attached-files .vm-tab-heading button" },
+  { wait_for = "[role='dialog'][aria-label='Configure VM mounts']" },
+]
+
+[[shots]]
+name = "vm-storage-volumes"
+route = "/vms/00000000-0000-4000-8000-000000000010/storage/volumes"
+scenario = "default"
+wait_for = "#vm-detail table"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-storage-volumes-delete-confirm"
+route = "/vms/00000000-0000-4000-8000-000000000010/storage/volumes"
+scenario = "vm-stopped"
+wait_for = "#vm-detail table button.danger.subtle"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail table button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Delete volume disk?']" },
+]
+
+[[shots]]
+name = "vm-storage-root-disk"
+route = "/vms/00000000-0000-4000-8000-000000000010/storage/root-disk"
+scenario = "default"
+wait_for = "#vm-detail"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-storage-root-disk-resize-modal"
+route = "/vms/00000000-0000-4000-8000-000000000010/storage/root-disk"
+scenario = "vm-stopped"
+wait_for = "#vm-detail .section-heading .actions button:first-of-type"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .section-heading .actions button:first-of-type" },
+  { wait_for = "[role='dialog'][aria-label='Increase root disk size']" },
+]
+
+[[shots]]
+name = "vm-storage-root-disk-rebuild-modal"
+route = "/vms/00000000-0000-4000-8000-000000000010/storage/root-disk"
+scenario = "vm-stopped"
+wait_for = "#vm-detail .section-heading .actions button:nth-of-type(2)"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .section-heading .actions button:nth-of-type(2)" },
+  { wait_for = "[role='dialog'][aria-label='Rebuild root disk']" },
+]
+
+[[shots]]
+name = "vm-storage-root-disk-helper-restart-modal"
+route = "/vms/00000000-0000-4000-8000-000000000010/storage/root-disk"
+scenario = "default"
+wait_for = "#vm-detail .root-guest-helper .root-helper-row button"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .root-guest-helper .root-helper-row button" },
+  { wait_for = "[role='dialog'][aria-label='Shut down & start VM']" },
+]
+
+[[shots]]
+name = "vm-environment"
+route = "/vms/00000000-0000-4000-8000-000000000010/environment"
+scenario = "default"
+wait_for = "#vm-detail table"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-environment-add-modal"
+route = "/vms/00000000-0000-4000-8000-000000000010/environment"
+scenario = "vm-stopped"
+wait_for = "#vm-detail .section-heading .actions button"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .section-heading .actions button" },
+  { wait_for = "[role='dialog'][aria-label='Add environment variables']" },
+]
+
+[[shots]]
+name = "vm-environment-edit-modal"
+route = "/vms/00000000-0000-4000-8000-000000000010/environment"
+scenario = "vm-stopped"
+wait_for = "#vm-detail .environment-table button[aria-label^='Edit environment variable']"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .environment-table button[aria-label^='Edit environment variable']" },
+  { wait_for = "[role='dialog'][aria-label='Edit environment variable']" },
+]
+
+[[shots]]
+name = "vm-environment-delete-confirm"
+route = "/vms/00000000-0000-4000-8000-000000000010/environment"
+scenario = "vm-stopped"
+wait_for = "#vm-detail .environment-table button[aria-label^='Delete environment variable']"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .environment-table button[aria-label^='Delete environment variable']" },
+  { wait_for = "[role='dialog'][aria-label='Delete environment variable?']" },
+]
+
+[[shots]]
+name = "vm-credentials"
+route = "/vms/00000000-0000-4000-8000-000000000010/credentials"
+scenario = "default"
+wait_for = "#vm-detail table"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-credentials-add-modal"
+route = "/vms/00000000-0000-4000-8000-000000000010/credentials"
+scenario = "default"
+wait_for = "#vm-detail .heading.compact .actions button.primary"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .heading.compact .actions button.primary" },
+  { wait_for = "[role='dialog'][aria-label='Credential access']" },
+]
+
+[[shots]]
+name = "vm-credentials-edit-modal"
+route = "/vms/00000000-0000-4000-8000-000000000010/credentials"
+scenario = "default"
+wait_for = "#vm-detail button[title='Toggle credential access details']"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail button[title='Toggle credential access details']" },
+  { wait_for = ".mount-detail-row .actions button:first-of-type" },
+  { click = ".mount-detail-row .actions button:first-of-type" },
+  { wait_for = "[role='dialog'][aria-label='Credential access']" },
+]
+
+[[shots]]
+name = "vm-credentials-revoke-confirm"
+route = "/vms/00000000-0000-4000-8000-000000000010/credentials"
+scenario = "default"
+wait_for = "#vm-detail button[title='Toggle credential access details']"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail button[title='Toggle credential access details']" },
+  { wait_for = ".mount-detail-row .actions button.danger.subtle" },
+  { click = ".mount-detail-row .actions button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Revoke credential access?']" },
+]
+
+[[shots]]
+name = "vm-egress-policy"
+route = "/vms/00000000-0000-4000-8000-000000000010/egress/policy"
+scenario = "default"
+wait_for = "#vm-detail"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-egress-add-policy-modal"
+route = "/vms/00000000-0000-4000-8000-000000000010/egress/policy"
+scenario = "vm-stopped"
+wait_for = "#vm-detail button[aria-label='Add policy']:not([disabled])"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail button[aria-label='Add policy']" },
+  { wait_for = "[role='dialog'][aria-label='Add policy']" },
+]
+
+[[shots]]
+name = "vm-egress-proxy"
+route = "/vms/00000000-0000-4000-8000-000000000010/egress/proxy"
+scenario = "default"
+wait_for = "#vm-detail"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-egress-rules"
+route = "/vms/00000000-0000-4000-8000-000000000010/egress/rules"
+scenario = "default"
+wait_for = "#vm-detail"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-egress-socks"
+route = "/vms/00000000-0000-4000-8000-000000000010/egress/socks"
+scenario = "default"
+wait_for = "#vm-detail"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-egress-tunnels"
+route = "/vms/00000000-0000-4000-8000-000000000010/egress/tunnels"
+scenario = "default"
+wait_for = "#vm-detail"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-network-flows"
+route = "/vms/00000000-0000-4000-8000-000000000010/network"
+scenario = "default"
+wait_for = "#vm-detail table"
+
+[[shots]]
+name = "vm-network-proxy"
+route = "/vms/00000000-0000-4000-8000-000000000010/network/proxy"
+scenario = "default"
+wait_for = "#vm-detail table"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-network-tunnels"
+route = "/vms/00000000-0000-4000-8000-000000000010/network/tunnels"
+scenario = "default"
+wait_for = "#vm-detail table"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-network-dns"
+route = "/vms/00000000-0000-4000-8000-000000000010/network/dns"
+scenario = "default"
+wait_for = "#vm-detail table"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-network-service"
+route = "/vms/00000000-0000-4000-8000-000000000010/network/service"
+scenario = "default"
+wait_for = "#vm-detail table"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-network-clear-confirm"
+route = "/vms/00000000-0000-4000-8000-000000000010/network"
+scenario = "default"
+wait_for = "#vm-detail .vm-tab-heading .actions button.danger.subtle"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .vm-tab-heading .actions button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Clear network history?']" },
+]
+
+[[shots]]
+name = "vm-network-empty"
+route = "/vms/00000000-0000-4000-8000-000000000011/network"
+scenario = "default"
+wait_for = "#vm-detail .empty"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-services"
+route = "/vms/00000000-0000-4000-8000-000000000010/services"
+scenario = "default"
+wait_for = "#vm-detail"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-services-edit-modal"
+route = "/vms/00000000-0000-4000-8000-000000000010/services"
+scenario = "vm-stopped"
+wait_for = "#vm-detail .section-heading .actions button"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .section-heading .actions button" },
+  { wait_for = "[role='dialog'][aria-label='Configure service attachments']" },
+]
+
+[[shots]]
+name = "vm-web-shell"
+route = "/vms/00000000-0000-4000-8000-000000000010/web-shell"
+scenario = "default"
+wait_for = "#vm-detail"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-web-shell-active"
+route = "/vms/00000000-0000-4000-8000-000000000010/web-shell"
+scenario = "web-shell"
+wait_for = ".web-shell-terminal"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-web-shell-fullscreen"
+route = "/vms/00000000-0000-4000-8000-000000000010/shell/build-watch"
+scenario = "web-shell"
+wait_for = ".web-shell-full .web-shell-terminal"
+clip = "viewport"
+
+[[shots]]
+name = "vm-web-shell-new-session-modal"
+route = "/vms/00000000-0000-4000-8000-000000000010/shell/build-watch"
+scenario = "web-shell"
+wait_for = "button.shell-tab-add"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "button.shell-tab-add" },
+  { wait_for = "[role='dialog'][aria-label='New session']" },
+]
+
+[[shots]]
+name = "vm-web-shell-delete-session-confirm"
+route = "/vms/00000000-0000-4000-8000-000000000010/shell/build-watch"
+scenario = "web-shell"
+wait_for = "button[aria-label='Delete session adhoc-debug']"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "button[aria-label='Delete session adhoc-debug']" },
+  { wait_for = "[role='dialog'][aria-label='Delete session adhoc-debug?']" },
+]
+
+[[shots]]
+name = "vm-web-shell-kill-session-confirm"
+route = "/vms/00000000-0000-4000-8000-000000000010/shell/worker-shell"
+scenario = "web-shell"
+wait_for = "button[title='Kill session worker-shell']"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "button[title='Kill session worker-shell']" },
+  { wait_for = "[role='dialog'][aria-label='Kill session worker-shell?']" },
+]
+
+[[shots]]
+name = "vm-hardware"
+route = "/vms/00000000-0000-4000-8000-000000000010/hardware"
+scenario = "default"
+wait_for = "#vm-detail"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-hardware-revoke-confirm"
+route = "/vms/00000000-0000-4000-8000-000000000010/hardware"
+scenario = "default"
+wait_for = "#vm-detail .hardware-table button.danger.subtle"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .hardware-table button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Revoke hardware access?']" },
+]
+
+[[shots]]
+name = "vm-files"
+route = "/vms/00000000-0000-4000-8000-000000000011/files"
+scenario = "default"
+wait_for = ".guest-files table"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-files-running"
+route = "/vms/00000000-0000-4000-8000-000000000010/files"
+scenario = "default"
+wait_for = "#vm-detail p.muted"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-boot-userdata"
+route = "/vms/00000000-0000-4000-8000-000000000010/boot/userdata"
+scenario = "default"
+wait_for = "#vm-detail"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-boot-userdata-edit-modal"
+route = "/vms/00000000-0000-4000-8000-000000000010/boot/userdata"
+scenario = "vm-stopped"
+wait_for = "#vm-detail .vm-tab-heading .actions button:last-of-type"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .vm-tab-heading .actions button:last-of-type" },
+  { wait_for = "[role='dialog'][aria-label='Edit userdata']" },
+]
+
+[[shots]]
+name = "vm-boot-configuration"
+route = "/vms/00000000-0000-4000-8000-000000000010/boot/configuration"
+scenario = "default"
+wait_for = "#vm-detail"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-boot-seed-disk"
+route = "/vms/00000000-0000-4000-8000-000000000010/boot/seed-disk"
+scenario = "default"
+wait_for = "#vm-detail"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-boot-files"
+route = "/vms/00000000-0000-4000-8000-000000000010/boot/files"
+scenario = "default"
+wait_for = "#vm-detail"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-boot-files-edit-modal"
+route = "/vms/00000000-0000-4000-8000-000000000010/boot/files"
+scenario = "vm-stopped"
+wait_for = "#vm-detail .vm-tab-heading .actions button"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .vm-tab-heading .actions button" },
+  { wait_for = "[role='dialog'][aria-label='Configure boot inputs']" },
+]
+
+[[shots]]
+name = "vm-boot-memory"
+route = "/vms/00000000-0000-4000-8000-000000000010/boot/memory-management"
+scenario = "default"
+wait_for = "#vm-detail"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-boot-memory-edit-modal"
+route = "/vms/00000000-0000-4000-8000-000000000010/boot/memory-management"
+scenario = "vm-stopped"
+wait_for = "#vm-detail .vm-tab-heading button"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .vm-tab-heading button" },
+  { wait_for = "[role='dialog'][aria-label='Memory Management']" },
+]
+
+[[shots]]
+name = "vm-snapshots"
+route = "/vms/00000000-0000-4000-8000-000000000010/snapshots"
+scenario = "default"
+wait_for = "#vm-detail"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-snapshots-restore-modal"
+route = "/vms/00000000-0000-4000-8000-000000000010/snapshots"
+scenario = "vm-stopped"
+wait_for = "#vm-detail .snapshot-vm-controls .actions button:nth-of-type(2)"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .snapshot-vm-controls .actions button:nth-of-type(2)" },
+  { wait_for = "[role='dialog'][aria-label='Restore snapshot']" },
+]
+
+[[shots]]
+name = "vm-snapshots-restore-confirm"
+route = "/vms/00000000-0000-4000-8000-000000000010/snapshots"
+scenario = "vm-stopped"
+wait_for = "#vm-detail .snapshot-vm-controls .actions button:nth-of-type(2)"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail .snapshot-vm-controls .actions button:nth-of-type(2)" },
+  { wait_for = "input[list='vm-snapshot-options']" },
+  { fill = { selector = "input[list='vm-snapshot-options']", value = "clean-base (00000000-0000-4000-8000-000000000201)" } },
+  { wait_for = ".snapshot-restore button.primary:not([disabled])" },
+  { click = ".snapshot-restore button.primary" },
+  { wait_for = "[role='dialog'][aria-label='Restore snapshot?']" },
+]
+
+[[shots]]
+name = "vm-job-history"
+route = "/vms/00000000-0000-4000-8000-000000000011/history"
+scenario = "default"
+wait_for = "#vm-detail table"
+
+[[shots]]
+name = "vm-job-run-overrides-modal"
+route = "/vms/00000000-0000-4000-8000-000000000011/history"
+scenario = "default"
+wait_for = "button[aria-label='View run #2 overrides']"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "button[aria-label='View run #2 overrides']" },
+  { wait_for = "[role='dialog'][aria-label='Run #2 overrides']" },
+]
+
+[[shots]]
+name = "vm-job-run-delete-confirm"
+route = "/vms/00000000-0000-4000-8000-000000000011/history"
+scenario = "default"
+wait_for = "#vm-detail table button[title='Delete run']"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "#vm-detail table button[title='Delete run']" },
+  { wait_for = "[role='dialog'][aria-label='Delete run?']" },
+]
+
+[[shots]]
+name = "vm-job-run-scoped"
+route = "/vms/00000000-0000-4000-8000-000000000011/runs/00000000-0000-4000-8000-000000000020/logs/serial"
+scenario = "default"
+wait_for = "#vm-detail pre.console"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-advanced-metadata"
+route = "/vms/00000000-0000-4000-8000-000000000010/advanced/metadata"
+scenario = "default"
+wait_for = "#vm-detail"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-advanced-firecracker-logs"
+route = "/vms/00000000-0000-4000-8000-000000000010/advanced/firecracker-logs"
+scenario = "default"
+wait_for = "#vm-detail pre.console"
+viewports = ["desktop"]
+
+[[shots]]
+name = "vm-advanced-firecracker-api"
+route = "/vms/00000000-0000-4000-8000-000000000010/advanced/firecracker-api"
+scenario = "default"
+wait_for = "#vm-detail"
+viewports = ["desktop"]
+
+# --- Snapshots ---
+
+[[shots]]
+name = "snapshots-default"
+route = "/snapshots"
+scenario = "default"
+wait_for = ".snapshot-page table"
+
+[[shots]]
+name = "snapshots-drawer"
+route = "/snapshots/00000000-0000-4000-8000-000000000201"
+scenario = "default"
+wait_for = "aside.catalog-drawer"
+
+[[shots]]
+name = "snapshots-empty"
+route = "/snapshots"
+scenario = "empty"
+wait_for = ".empty"
+viewports = ["desktop"]
+
+[[shots]]
+name = "snapshots-upload-modal"
+route = "/snapshots"
+scenario = "default"
+wait_for = "button[aria-label='Upload snapshot']"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "button[aria-label='Upload snapshot']" },
+  { wait_for = "[role='dialog'][aria-label='Upload snapshot']" },
+]
+
+[[shots]]
+name = "snapshots-save-modal"
+route = "/snapshots"
+scenario = "default"
+wait_for = ".heading .actions button.primary"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".heading .actions button.primary" },
+  { wait_for = "[role='dialog'][aria-label='Save snapshot']" },
+]
+
+[[shots]]
+name = "snapshots-delete-confirm"
+route = "/snapshots/00000000-0000-4000-8000-000000000201"
+scenario = "default"
+wait_for = "aside.catalog-drawer button.danger"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "aside.catalog-drawer button.danger" },
+  { wait_for = "[role='dialog'][aria-label='Delete snapshot?']" },
+]
+
+# --- Kernels ---
+
+[[shots]]
+name = "kernels-default"
+route = "/kernels"
+scenario = "default"
+wait_for = "table.kernel-table"
+
+[[shots]]
+name = "kernels-empty"
+route = "/kernels"
+scenario = "empty"
+wait_for = ".empty"
+viewports = ["desktop"]
+
+[[shots]]
+name = "kernels-add-modal"
+route = "/kernels"
+scenario = "default"
+wait_for = ".heading .actions button.primary"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".heading .actions button.primary" },
+  { wait_for = "[role='dialog'][aria-label='Add kernel']" },
+]
+
+[[shots]]
+name = "kernels-edit-alias-modal"
+route = "/kernels"
+scenario = "default"
+wait_for = "table.kernel-table tbody tr:first-child .actions button:nth-of-type(1)"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "table.kernel-table tbody tr:first-child .actions button:nth-of-type(1)" },
+  { wait_for = "[role='dialog'][aria-label='Edit kernel alias']" },
+]
+
+[[shots]]
+name = "kernels-reimport-modal"
+route = "/kernels"
+scenario = "default"
+wait_for = "table.kernel-table tbody tr:first-child .actions button:nth-of-type(2)"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "table.kernel-table tbody tr:first-child .actions button:nth-of-type(2)" },
+  { wait_for = "[role='dialog'][aria-label='Reimport kernel']" },
+]
+
+[[shots]]
+name = "kernels-delete-confirm"
+route = "/kernels"
+scenario = "default"
+wait_for = "table.kernel-table tbody tr:nth-child(2) button.danger.subtle"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "table.kernel-table tbody tr:nth-child(2) button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Delete kernel?']" },
+]
+
+# --- Assets ---
+
+[[shots]]
+name = "assets-default"
+route = "/assets"
+scenario = "default"
+wait_for = "table.kernel-table"
+
+[[shots]]
+name = "assets-empty"
+route = "/assets"
+scenario = "empty"
+wait_for = ".empty"
+viewports = ["desktop"]
+
+[[shots]]
+name = "assets-editor"
+route = "/assets/00000000-0000-4000-8000-000000000101"
+scenario = "default"
+wait_for = "main textarea, main .code-editor"
+
+[[shots]]
+name = "assets-editor-conflict"
+route = "/assets/00000000-0000-4000-8000-000000000101"
+scenario = "edge-states"
+wait_for = "#asset-text"
+viewports = ["desktop"]
+allow_errors = true
+actions = [
+  { fill = { selector = "#asset-text", value = "#!/bin/sh\necho updated\n" } },
+  { click = ".asset-title button.primary" },
+  { wait_for = ".asset-conflict" },
+]
+
+[[shots]]
+name = "assets-editor-reload-confirm"
+route = "/assets/00000000-0000-4000-8000-000000000101"
+scenario = "edge-states"
+wait_for = "#asset-text"
+viewports = ["desktop"]
+clip = "viewport"
+allow_errors = true
+actions = [
+  { fill = { selector = "#asset-text", value = "#!/bin/sh\necho updated\n" } },
+  { click = ".asset-title button.primary" },
+  { wait_for = ".asset-conflict .actions button:first-of-type" },
+  { click = ".asset-conflict .actions button:first-of-type" },
+  { wait_for = "[role='dialog'][aria-label='Discard your draft?']" },
+]
+
+[[shots]]
+name = "assets-editor-overwrite-confirm"
+route = "/assets/00000000-0000-4000-8000-000000000101"
+scenario = "edge-states"
+wait_for = "#asset-text"
+viewports = ["desktop"]
+clip = "viewport"
+allow_errors = true
+actions = [
+  { fill = { selector = "#asset-text", value = "#!/bin/sh\necho updated\n" } },
+  { click = ".asset-title button.primary" },
+  { wait_for = ".asset-conflict .actions button.danger" },
+  { click = ".asset-conflict .actions button.danger" },
+  { wait_for = "[role='dialog'][aria-label='Overwrite the newer version?']" },
+]
+
+[[shots]]
+name = "assets-add-modal"
+route = "/assets"
+scenario = "default"
+wait_for = ".heading .actions button.primary"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".heading .actions button.primary" },
+  { wait_for = "[role='dialog'][aria-label='Add asset']" },
+]
+
+[[shots]]
+name = "assets-edit-alias-modal"
+route = "/assets"
+scenario = "default"
+wait_for = "table.kernel-table tbody tr:first-child .actions button:nth-of-type(2)"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "table.kernel-table tbody tr:first-child .actions button:nth-of-type(2)" },
+  { wait_for = "[role='dialog'][aria-label='Edit asset alias']" },
+]
+
+[[shots]]
+name = "assets-replace-file-modal"
+route = "/assets"
+scenario = "default"
+wait_for = "table.kernel-table tbody tr:first-child button[title='Upload new contents for this asset']"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "table.kernel-table tbody tr:first-child button[title='Upload new contents for this asset']" },
+  { wait_for = "[role='dialog'][aria-label='Replace asset file']" },
+]
+
+[[shots]]
+name = "assets-replace-url-modal"
+route = "/assets"
+scenario = "default"
+wait_for = "table.kernel-table tbody tr:first-child .actions button:nth-of-type(4)"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "table.kernel-table tbody tr:first-child .actions button:nth-of-type(4)" },
+  { wait_for = "[role='dialog'][aria-label='Replace asset from URL']" },
+]
+
+[[shots]]
+name = "assets-source-modal"
+route = "/assets"
+scenario = "default"
+wait_for = "table.kernel-table tbody tr:nth-child(2) .actions button:nth-of-type(2)"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "table.kernel-table tbody tr:nth-child(2) .actions button:nth-of-type(2)" },
+  { wait_for = "[role='dialog'][aria-label='Configure asset source']" },
+]
+
+[[shots]]
+name = "assets-delete-confirm"
+route = "/assets"
+scenario = "default"
+wait_for = "table.kernel-table tbody tr:nth-child(2) button.danger.subtle"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "table.kernel-table tbody tr:nth-child(2) button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Delete asset?']" },
+]
+
+# --- Credentials (Keys, Providers, Secrets, Trust, Activity) ---
+
+[[shots]]
+name = "credentials-keys"
+route = "/credentials/keys"
+scenario = "default"
+wait_for = ".credentials-page table"
+
+[[shots]]
+name = "credentials-key-detail"
+route = "/credentials/keys/00000000-0000-4000-8000-000000000701"
+scenario = "default"
+wait_for = ".mount-detail-row"
+viewports = ["desktop"]
+
+[[shots]]
+name = "credentials-keys-empty"
+route = "/credentials/keys"
+scenario = "empty"
+wait_for = ".empty"
+viewports = ["desktop"]
+
+[[shots]]
+name = "credentials-key-add-modal"
+route = "/credentials/keys"
+scenario = "default"
+wait_for = ".catalog-page button.primary"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".catalog-page button.primary" },
+  { wait_for = "[role='dialog']" },
+]
+
+[[shots]]
+name = "credentials-key-grant-modal"
+route = "/credentials/keys/00000000-0000-4000-8000-000000000701"
+scenario = "default"
+wait_for = ".mount-detail-row .actions button:nth-of-type(1)"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".mount-detail-row .actions button:nth-of-type(1)" },
+  { wait_for = "[role='dialog'][aria-label='Grant credential access']" },
+]
+
+[[shots]]
+name = "credentials-key-edit-modal"
+route = "/credentials/keys/00000000-0000-4000-8000-000000000701"
+scenario = "default"
+wait_for = ".mount-detail-row .actions button:nth-of-type(2)"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".mount-detail-row .actions button:nth-of-type(2)" },
+  { wait_for = "[role='dialog'][aria-label='Edit credential']" },
+]
+
+[[shots]]
+name = "credentials-key-rotate-modal"
+route = "/credentials/keys/00000000-0000-4000-8000-000000000701"
+scenario = "default"
+wait_for = ".mount-detail-row .actions button:nth-of-type(3)"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".mount-detail-row .actions button:nth-of-type(3)" },
+  { wait_for = "[role='dialog'][aria-label='Rotate credential']" },
+]
+
+[[shots]]
+name = "credentials-key-certificate-modal"
+route = "/credentials/keys/00000000-0000-4000-8000-000000000701"
+scenario = "default"
+wait_for = ".mount-detail-row .actions button:nth-of-type(4)"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".mount-detail-row .actions button:nth-of-type(4)" },
+  { wait_for = "[role='dialog'][aria-label='Import certificate']" },
+]
+
+[[shots]]
+name = "credentials-key-unlock-modal"
+route = "/credentials/keys/00000000-0000-4000-8000-000000000704"
+scenario = "default"
+wait_for = ".mount-detail-row .actions button:nth-of-type(6)"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".mount-detail-row .actions button:nth-of-type(6)" },
+  { wait_for = "[role='dialog'][aria-label='Unlock for a VM']" },
+]
+
+[[shots]]
+name = "credentials-key-delete-confirm"
+route = "/credentials/keys/00000000-0000-4000-8000-000000000704"
+scenario = "default"
+wait_for = ".mount-detail-row .actions button.danger.subtle"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".mount-detail-row .actions button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Delete credential?']" },
+]
+
+[[shots]]
+name = "credentials-providers"
+route = "/credentials/providers"
+scenario = "default"
+wait_for = ".credentials-page table"
+
+[[shots]]
+name = "credentials-providers-empty"
+route = "/credentials/providers"
+scenario = "empty"
+wait_for = ".empty"
+viewports = ["desktop"]
+
+[[shots]]
+name = "credentials-provider-add-modal"
+route = "/credentials/providers"
+scenario = "default"
+wait_for = ".catalog-page button.primary"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".catalog-page button.primary" },
+  { wait_for = "[role='dialog'][aria-label='Create credential provider']" },
+]
+
+[[shots]]
+name = "credentials-provider-detail"
+route = "/credentials/providers/00000000-0000-4000-8000-000000000601"
+scenario = "default"
+wait_for = "aside[aria-label='Credential provider details']"
+viewports = ["desktop"]
+
+[[shots]]
+name = "credentials-provider-edit-modal"
+route = "/credentials/providers/00000000-0000-4000-8000-000000000601"
+scenario = "default"
+wait_for = "aside[aria-label='Credential provider details'] button.primary"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "aside[aria-label='Credential provider details'] button.primary" },
+  { wait_for = "[role='dialog'][aria-label='Edit credential provider']" },
+]
+
+[[shots]]
+name = "credentials-provider-delete-confirm"
+route = "/credentials/providers/00000000-0000-4000-8000-000000000601"
+scenario = "default"
+wait_for = "aside[aria-label='Credential provider details'] .catalog-delete button.danger.subtle"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "aside[aria-label='Credential provider details'] .catalog-delete button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Delete credential provider?']" },
+]
+
+[[shots]]
+name = "credentials-secrets"
+route = "/credentials/secrets"
+scenario = "default"
+wait_for = ".credentials-page table"
+
+[[shots]]
+name = "credentials-secrets-empty"
+route = "/credentials/secrets"
+scenario = "empty"
+wait_for = ".empty"
+viewports = ["desktop"]
+
+[[shots]]
+name = "credentials-secret-detail"
+route = "/credentials/secrets/registry-pull-token"
+scenario = "default"
+wait_for = "aside[aria-label='Secret details']"
+viewports = ["desktop"]
+
+[[shots]]
+name = "credentials-secret-add-modal"
+route = "/credentials/secrets"
+scenario = "default"
+wait_for = ".catalog-page button.primary"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".catalog-page button.primary" },
+  { wait_for = "[role='dialog'][aria-label='Create secret']" },
+]
+
+[[shots]]
+name = "credentials-secret-edit-modal"
+route = "/credentials/secrets/registry-pull-token"
+scenario = "default"
+wait_for = "aside[aria-label='Secret details'] button.primary"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "aside[aria-label='Secret details'] button.primary" },
+  { wait_for = "[role='dialog'][aria-label='Edit secret']" },
+]
+
+[[shots]]
+name = "credentials-secret-delete-confirm"
+route = "/credentials/secrets/registry-pull-token"
+scenario = "default"
+wait_for = "aside[aria-label='Secret details'] .catalog-delete button.danger.subtle"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "aside[aria-label='Secret details'] .catalog-delete button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Delete secret?']" },
+]
+
+[[shots]]
+name = "credentials-trust"
+route = "/credentials/trust"
+scenario = "default"
+wait_for = ".credentials-page table"
+
+[[shots]]
+name = "credentials-trust-empty"
+route = "/credentials/trust"
+scenario = "empty"
+wait_for = ".empty"
+viewports = ["desktop"]
+
+[[shots]]
+name = "credentials-trust-add-modal"
+route = "/credentials/trust"
+scenario = "default"
+wait_for = ".catalog-page button.primary"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".catalog-page button.primary" },
+  { wait_for = "[role='dialog'][aria-label='Add server trust']" },
+]
+
+[[shots]]
+name = "credentials-trust-detail"
+route = "/credentials/trust/00000000-0000-4000-8000-000000000702"
+scenario = "default"
+wait_for = "section[aria-label='Server trust details']"
+viewports = ["desktop"]
+
+[[shots]]
+name = "credentials-trust-edit-modal"
+route = "/credentials/trust/00000000-0000-4000-8000-000000000702"
+scenario = "default"
+wait_for = "section[aria-label='Server trust details'] .actions button:first-of-type"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "section[aria-label='Server trust details'] .actions button:first-of-type" },
+  { wait_for = "[role='dialog'][aria-label='Edit server trust']" },
+]
+
+[[shots]]
+name = "credentials-trust-delete-confirm"
+route = "/credentials/trust/00000000-0000-4000-8000-000000000705"
+scenario = "default"
+wait_for = "section[aria-label='Server trust details'] .actions button.danger.subtle"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "section[aria-label='Server trust details'] .actions button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Delete server trust?']" },
+]
+
+[[shots]]
+name = "credentials-activity"
+route = "/credentials/activity"
+scenario = "default"
+wait_for = ".credentials-page table"
+
+[[shots]]
+name = "credentials-activity-empty"
+route = "/credentials/activity"
+scenario = "empty"
+wait_for = ".empty"
+viewports = ["desktop"]
+
+[[shots]]
+name = "credentials-member-restricted"
+route = "/credentials/secrets"
+scenario = "member"
+wait_for = "main .notice"
+viewports = ["desktop"]
+
+# --- Mounts ---
+
+[[shots]]
+name = "mounts-default"
+route = "/mounts"
+scenario = "default"
+wait_for = "main table"
+
+[[shots]]
+name = "mounts-expanded"
+route = "/mounts"
+scenario = "default"
+wait_for = "main table button[aria-expanded]"
+viewports = ["desktop"]
+actions = [
+  { click = "main table button[aria-expanded]" },
+  { wait_for = ".mount-detail-row" },
+]
+
+[[shots]]
+name = "mounts-create"
+route = "/mounts/new"
+scenario = "default"
+wait_for = "main form"
+viewports = ["desktop"]
+
+[[shots]]
+name = "mounts-edit"
+route = "/mounts/00000000-0000-4000-8000-000000000401/edit"
+scenario = "default"
+wait_for = "main form"
+viewports = ["desktop"]
+
+[[shots]]
+name = "mounts-empty"
+route = "/mounts"
+scenario = "empty"
+wait_for = ".empty"
+viewports = ["desktop"]
+
+[[shots]]
+name = "mounts-delete-confirm"
+route = "/mounts"
+scenario = "default"
+wait_for = "main table button[aria-expanded]"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "main table button[aria-expanded]" },
+  { wait_for = ".mount-detail-row .heading button.danger.subtle" },
+  { click = ".mount-detail-row .heading button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Delete mount?']" },
+]
+
+# --- Services ---
+
+[[shots]]
+name = "services-default"
+route = "/services"
+scenario = "default"
+wait_for = ".service-table-scroll table"
+
+[[shots]]
+name = "services-expanded"
+route = "/services"
+scenario = "default"
+wait_for = ".service-catalog-toggle"
+viewports = ["desktop"]
+actions = [
+  { click = ".service-catalog-toggle" },
+  { wait_for = ".service-detail" },
+]
+
+[[shots]]
+name = "services-create"
+route = "/services/new"
+scenario = "default"
+wait_for = "main form"
+viewports = ["desktop"]
+
+[[shots]]
+name = "services-edit"
+route = "/services/00000000-0000-4000-8000-000000000501/edit"
+scenario = "default"
+wait_for = "main form"
+viewports = ["desktop"]
+
+[[shots]]
+name = "services-traffic"
+route = "/services/00000000-0000-4000-8000-000000000501/traffic"
+scenario = "default"
+wait_for = "main table"
+
+[[shots]]
+name = "services-traffic-empty"
+route = "/services/00000000-0000-4000-8000-000000000501/traffic"
+scenario = "empty"
+wait_for = ".service-traffic .empty"
+viewports = ["desktop"]
+
+[[shots]]
+name = "services-traffic-clear-confirm"
+route = "/services/00000000-0000-4000-8000-000000000501/traffic"
+scenario = "default"
+wait_for = ".service-traffic .heading.compact .actions button.danger.subtle"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".service-traffic .heading.compact .actions button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Clear service history?']" },
+]
+
+[[shots]]
+name = "services-empty"
+route = "/services"
+scenario = "empty"
+wait_for = ".empty"
+viewports = ["desktop"]
+
+[[shots]]
+name = "services-delete-confirm"
+route = "/services"
+scenario = "default"
+wait_for = ".service-catalog-toggle"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".service-catalog-toggle" },
+  { wait_for = ".service-detail button.danger.subtle" },
+  { click = ".service-detail button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Delete service map?']" },
+]
+
+# --- Networks ---
+
+[[shots]]
+name = "networks-default"
+route = "/networks"
+scenario = "default"
+wait_for = "tr.vm-row"
+
+[[shots]]
+name = "networks-traffic"
+route = "/networks"
+scenario = "default"
+wait_for = ".network-traffic-toggle"
+viewports = ["desktop"]
+actions = [
+  { click = ".network-traffic-toggle" },
+  { wait_for = ".network-traffic-row table" },
+]
+
+[[shots]]
+name = "networks-create-modal"
+route = "/networks"
+scenario = "default"
+wait_for = ".heading button.primary"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".heading button.primary" },
+  { wait_for = "[role='dialog']" },
+]
+
+[[shots]]
+name = "networks-edit-modal"
+route = "/networks"
+scenario = "default"
+wait_for = "main table tbody .actions button:first-of-type"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "main table tbody .actions button:first-of-type" },
+  { wait_for = "[role='dialog'][aria-label='Edit network']" },
+]
+
+[[shots]]
+name = "networks-delete-confirm"
+route = "/networks"
+scenario = "default"
+wait_for = "main table tbody .actions button.danger.subtle"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "main table tbody .actions button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Delete network?']" },
+]
+
+[[shots]]
+name = "networks-info-modal"
+route = "/networks"
+scenario = "default"
+wait_for = ".policy-guide .info-button"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".policy-guide .info-button" },
+  { wait_for = "[role='dialog'][aria-label='Network policies']" },
+]
+
+[[shots]]
+name = "networks-empty"
+route = "/networks"
+scenario = "empty"
+wait_for = ".empty"
+viewports = ["desktop"]
+
+# --- Egress (Policies & Upstream Proxies) ---
+
+[[shots]]
+name = "egress-policies"
+route = "/egress/policies"
+scenario = "default"
+wait_for = ".catalog-page table"
+
+[[shots]]
+name = "egress-policy-drawer"
+route = "/egress/policies/00000000-0000-4000-8000-000000000301"
+scenario = "default"
+wait_for = "aside.catalog-drawer"
+viewports = ["desktop"]
+
+[[shots]]
+name = "egress-policy-create"
+route = "/egress/policies/new"
+scenario = "default"
+wait_for = "main form"
+viewports = ["desktop"]
+
+[[shots]]
+name = "egress-policy-edit"
+route = "/egress/policies/00000000-0000-4000-8000-000000000301/edit"
+scenario = "default"
+wait_for = "main form"
+viewports = ["desktop"]
+
+[[shots]]
+name = "egress-policy-duplicate"
+route = "/egress/policies/00000000-0000-4000-8000-000000000301/duplicate"
+scenario = "default"
+wait_for = "main form"
+viewports = ["desktop"]
+
+[[shots]]
+name = "egress-policy-delete-confirm"
+route = "/egress/policies/00000000-0000-4000-8000-000000000303"
+scenario = "default"
+wait_for = "aside.catalog-drawer .catalog-delete button.danger.subtle"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "aside.catalog-drawer .catalog-delete button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Delete egress resource']" },
+]
+
+[[shots]]
+name = "egress-policies-empty"
+route = "/egress/policies"
+scenario = "empty"
+wait_for = ".empty"
+viewports = ["desktop"]
+
+[[shots]]
+name = "egress-proxies"
+route = "/egress/proxies"
+scenario = "default"
+wait_for = ".catalog-page table"
+
+[[shots]]
+name = "egress-proxies-empty"
+route = "/egress/proxies"
+scenario = "empty"
+wait_for = ".empty"
+viewports = ["desktop"]
+
+[[shots]]
+name = "egress-proxy-drawer"
+route = "/egress/proxies/00000000-0000-4000-8000-000000000302"
+scenario = "default"
+wait_for = "aside.catalog-drawer"
+viewports = ["desktop"]
+
+[[shots]]
+name = "egress-proxy-delete-confirm"
+route = "/egress/proxies/00000000-0000-4000-8000-000000000304"
+scenario = "default"
+wait_for = "aside.catalog-drawer .catalog-delete button.danger.subtle"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "aside.catalog-drawer .catalog-delete button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Delete egress resource']" },
+]
+
+[[shots]]
+name = "egress-proxy-create"
+route = "/egress/proxies/new"
+scenario = "default"
+wait_for = "main form"
+viewports = ["desktop"]
+
+[[shots]]
+name = "egress-proxy-edit"
+route = "/egress/proxies/00000000-0000-4000-8000-000000000302/edit"
+scenario = "default"
+wait_for = "main form"
+viewports = ["desktop"]
+
+# --- Hardware ---
+
+[[shots]]
+name = "hardware-raw-usb"
+route = "/hardware"
+scenario = "default"
+wait_for = ".hardware-table table"
+
+[[shots]]
+name = "hardware-usbmuxd"
+route = "/hardware/usbmuxd"
+scenario = "default"
+wait_for = ".hardware-table table"
+viewports = ["desktop"]
+
+[[shots]]
+name = "hardware-bluetooth"
+route = "/hardware/bluetooth"
+scenario = "default"
+wait_for = ".hardware-table table"
+viewports = ["desktop"]
+
+[[shots]]
+name = "hardware-device"
+route = "/hardware/devices/00000000-0000-4000-8000-000000000801"
+scenario = "default"
+wait_for = ".hardware-device-section"
+
+[[shots]]
+name = "hardware-device-delete-confirm"
+route = "/hardware/devices/00000000-0000-4000-8000-000000000802"
+scenario = "default"
+wait_for = ".hardware-device-section button.danger.subtle"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".hardware-device-section button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Remove device?']" },
+]
+
+[[shots]]
+name = "hardware-grant-new"
+route = "/hardware/grants/new"
+scenario = "default"
+wait_for = "main form"
+viewports = ["desktop"]
+
+[[shots]]
+name = "hardware-grant-edit"
+route = "/hardware/grants/00000000-0000-4000-8000-000000000010/00000000-0000-4000-8000-000000000805"
+scenario = "default"
+wait_for = "main form"
+viewports = ["desktop"]
+
+[[shots]]
+name = "hardware-empty"
+route = "/hardware"
+scenario = "empty"
+wait_for = ".empty"
+viewports = ["desktop"]
+
+# --- Users, API Tokens, Activity, Configuration & Host ---
+
+[[shots]]
+name = "users-default"
+route = "/users"
+scenario = "default"
+wait_for = "main table"
+
+[[shots]]
+name = "users-create-modal"
+route = "/users"
+scenario = "default"
+wait_for = ".heading button.primary"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".heading button.primary" },
+  { wait_for = "[role='dialog']" },
+]
+
+[[shots]]
+name = "users-edit-modal"
+route = "/users"
+scenario = "default"
+wait_for = "main table tbody tr:first-child .actions button:first-of-type"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "main table tbody tr:first-child .actions button:first-of-type" },
+  { wait_for = "[role='dialog'][aria-label='Edit user']" },
+]
+
+[[shots]]
+name = "users-delete-confirm"
+route = "/users"
+scenario = "default"
+wait_for = "main table tbody tr:nth-child(2) .actions button.danger.subtle"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "main table tbody tr:nth-child(2) .actions button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Delete user?']" },
+]
+
+[[shots]]
+name = "tokens-default"
+route = "/tokens"
+scenario = "default"
+wait_for = "main table"
+
+[[shots]]
+name = "tokens-empty"
+route = "/tokens"
+scenario = "empty"
+wait_for = ".empty"
+viewports = ["desktop"]
+
+[[shots]]
+name = "tokens-create-modal"
+route = "/tokens"
+scenario = "default"
+wait_for = ".heading button.primary"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".heading button.primary" },
+  { wait_for = "[role='dialog'][aria-label='Create API token']" },
+]
+
+[[shots]]
+name = "tokens-created-secret-modal"
+route = "/tokens"
+scenario = "default"
+wait_for = ".heading button.primary"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".heading button.primary" },
+  { wait_for = "#token-name" },
+  { fill = { selector = "#token-name", value = "ci-runner" } },
+  { click = "[role='dialog'] button[type='submit']" },
+  { wait_for = "[role='dialog'][aria-label='Your API token']" },
+]
+
+[[shots]]
+name = "tokens-create-error"
+route = "/tokens"
+scenario = "edge-states"
+wait_for = ".heading button.primary"
+viewports = ["desktop"]
+clip = "viewport"
+allow_errors = true
+actions = [
+  { click = ".heading button.primary" },
+  { wait_for = "#token-name" },
+  { fill = { selector = "#token-name", value = "duplicate-token" } },
+  { click = "[role='dialog'] button[type='submit']" },
+  { wait_for = "[role='dialog'] .notice.error" },
+]
+
+[[shots]]
+name = "tokens-revoke-confirm"
+route = "/tokens"
+scenario = "default"
+wait_for = "main table tbody button.danger.subtle"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "main table tbody button.danger.subtle" },
+  { wait_for = "[role='dialog'][aria-label='Revoke API token?']" },
+]
+
+[[shots]]
+name = "activity-default"
+route = "/activity"
+scenario = "default"
+wait_for = "main table"
+
+[[shots]]
+name = "activity-empty"
+route = "/activity"
+scenario = "empty"
+wait_for = ".empty"
+viewports = ["desktop"]
+
+[[shots]]
+name = "config-editor"
+route = "/config"
+scenario = "default"
+wait_for = ".config-layout"
+
+[[shots]]
+name = "config-toml"
+route = "/config"
+scenario = "default"
+wait_for = ".config-layout .tabs"
+viewports = ["desktop"]
+actions = [
+  { click = ".config-layout .tabs button:nth-child(2)" },
+  { wait_for = "#server-toml" },
+]
+
+[[shots]]
+name = "config-effective"
+route = "/config"
+scenario = "default"
+wait_for = ".config-layout .tabs"
+viewports = ["desktop"]
+actions = [
+  { click = ".config-layout .tabs button:nth-child(3)" },
+  { wait_for = "#config-effective-active" },
+]
+
+[[shots]]
+name = "config-review-modal"
+route = "/config"
+scenario = "default"
+wait_for = ".heading .actions button:nth-of-type(2)"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".heading .actions button:nth-of-type(2)" },
+  { wait_for = "[role='dialog'][aria-label='Review configuration']" },
+]
+
+[[shots]]
+name = "config-discard-confirm"
+route = "/config"
+scenario = "default"
+wait_for = ".config-layout .tabs"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".config-layout .tabs button:nth-child(2)" },
+  { wait_for = "#server-toml" },
+  { fill = { selector = "#server-toml", value = "[server]\nlisten = \"127.0.0.1:9090\"\n" } },
+  { click = ".heading .actions button:first-of-type" },
+  { wait_for = "[role='dialog'][aria-label='Discard unsaved changes?']" },
+]
+
+[[shots]]
+name = "config-readonly"
+route = "/config"
+scenario = "edge-states"
+wait_for = "main .notice"
+viewports = ["desktop"]
+
+[[shots]]
+name = "host-default"
+route = "/host"
+scenario = "default"
+wait_for = ".host-panel"
+
+[[shots]]
+name = "host-update-modal"
+route = "/host"
+scenario = "update-available"
+wait_for = ".host-panel"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = ".heading .actions button:first-of-type" },
+  { wait_for = "[role='dialog'][aria-label='Update Firemage']" },
+]
+
+[[shots]]
+name = "host-last-update-modal"
+route = "/host"
+scenario = "update-available"
+wait_for = "button[aria-label='Last update']"
+viewports = ["desktop"]
+clip = "viewport"
+actions = [
+  { click = "button[aria-label='Last update']" },
+  { wait_for = "[role='dialog'][aria-label='Last update']" },
+]
+
+[[shots]]
+name = "host-update-check-error-modal"
+route = "/host"
+scenario = "edge-states"
+wait_for = ".host-panel"
+viewports = ["desktop"]
+clip = "viewport"
+allow_errors = true
+actions = [
+  { click = ".heading .actions button:first-of-type" },
+  { wait_for = "[role='dialog'][aria-label='Check for updates']" },
+]
+
+[[shots]]
+name = "host-error"
+route = "/host"
+scenario = "error"
+wait_for = "main .notice"
+viewports = ["desktop"]
+clip = "viewport"
+allow_errors = true

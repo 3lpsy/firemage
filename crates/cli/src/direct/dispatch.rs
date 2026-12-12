@@ -2,9 +2,9 @@ use crate::args::{Direct, DirectCommand};
 
 /// `firemage direct -d DIR <command>`: every verb opens the data directory in-process.
 pub async fn run(direct: Direct) -> anyhow::Result<()> {
-    let flags = *direct.server;
+    let flags = direct.server.into_settings();
     match direct.command {
-        DirectCommand::Init { force } => super::init::init(flags, force).await,
+        DirectCommand::Init { force } => super::init(flags, force).await,
         DirectCommand::Dispose { yes, force } => super::dispose::dispose(flags, yes, force).await,
         DirectCommand::Doctor(output) => {
             let source = firemage_doctor::Source::Direct {
@@ -17,9 +17,16 @@ pub async fn run(direct: Direct) -> anyhow::Result<()> {
             no_run,
             from,
             quiet,
+            rebuild,
         } => {
             let backend = super::open::open(flags).await?;
-            super::apply::apply(&backend, &manifest, no_run, from, quiet).await
+            let options = super::apply::Options {
+                no_run,
+                from,
+                quiet,
+                rebuild,
+            };
+            super::apply::apply(&backend, &manifest, options).await
         }
         DirectCommand::Resource(resource) => {
             let backend = super::open::open(flags).await?;

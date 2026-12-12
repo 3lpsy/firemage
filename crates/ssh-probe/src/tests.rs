@@ -165,8 +165,7 @@ async fn plaintext_framing_accepts_rfc_minimum_and_rejects_oversize_before_alloc
     assert!(receiver.read_plain().await.is_err());
 }
 
-#[path = "tests/cipher_tests.rs"]
-mod cipher_tests;
+mod cipher;
 
 #[tokio::test]
 async fn strict_exchange_rejects_messages_before_initial_kexinit() {

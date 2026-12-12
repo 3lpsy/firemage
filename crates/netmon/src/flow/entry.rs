@@ -1,7 +1,7 @@
 //! One live bucket of a flow key and its conversion to a row.
 use super::key::{BUCKET_MS, FlowKey, GRACE_MS, bucket_start};
 use crate::event::blank;
-use firemage_wire::{NetworkEvent, NetworkEventKind, Verdict};
+use firemage_wire_network::{NetworkEvent, NetworkEventKind, Verdict};
 use serde_json::{Map, Value, json};
 
 /// Decoded facts that survive bucket rollover for the same key.

@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use super::{
     GLOBAL_HEADER_LEN, MergedPcap, RECORD_HEADER_LEN, Ring, global_header, on_disk_bytes,
     previous_path,

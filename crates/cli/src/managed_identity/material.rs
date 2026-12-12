@@ -1,5 +1,6 @@
 use super::args::Material;
 use base64::Engine;
+use firemage_cli_support::{backend, resolve};
 use firemage_wire::{IdentityImport, IdentityImportSource, UnlockMode};
 use std::{io::Read, path::Path};
 use zeroize::Zeroizing;
@@ -29,20 +30,17 @@ pub fn encoded(path: &Path) -> anyhow::Result<String> {
 }
 
 pub fn passphrase(prompt: bool) -> anyhow::Result<Option<firemage_redact::Secret<String>>> {
-    if prompt {
-        Ok(Some(rpassword::prompt_password("Key passphrase: ")?.into()))
-    } else {
-        Ok(None)
-    }
+    prompt.then(prompt_passphrase).transpose()
+}
+
+pub fn prompt_passphrase() -> anyhow::Result<firemage_redact::Secret<String>> {
+    Ok(rpassword::prompt_password("Key passphrase: ")?.into())
 }
 
 impl Material {
-    pub async fn input(
-        mut self,
-        backend: &crate::backend::Backend,
-    ) -> anyhow::Result<IdentityImport> {
+    pub async fn input(mut self, backend: &backend::Backend) -> anyhow::Result<IdentityImport> {
         if let Some(reference) = self.certificate_asset.take() {
-            self.certificate_asset = Some(crate::resolve::asset(backend, &reference).await?);
+            self.certificate_asset = Some(resolve::asset(backend, &reference).await?);
         }
         anyhow::ensure!(
             self.certificate.as_deref() != Some(Path::new("-"))

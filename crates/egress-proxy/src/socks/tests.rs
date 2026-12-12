@@ -2,6 +2,7 @@ use super::*;
 use firemage_socks_protocol::{
     Address, Command, client_handshake, decode_datagram, encode_datagram,
 };
+use firemage_test_support::reserve_port;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -113,14 +114,6 @@ async fn manager_with_sink(
         .unwrap();
     (dir, manager)
 }
-async fn port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .await
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
 
 #[tokio::test]
 async fn tcp_endpoint_authorizes_destination_and_revokes_existing_stream() {
@@ -131,7 +124,7 @@ async fn tcp_endpoint_authorizes_destination_and_revokes_existing_stream() {
         let (mut read, mut write) = stream.split();
         let _ = tokio::io::copy(&mut read, &mut write).await;
     });
-    let port = port().await;
+    let port = reserve_port();
     let mut definition = policy(port, target.port(), "tcp");
     definition.socks.push(denied_rule("tcp"));
     let recorder = Arc::new(Recorder::default());
@@ -211,7 +204,7 @@ async fn udp_association_pins_first_valid_client_and_retires_after_control_close
             destination.send_to(&bytes[..size], peer).await.unwrap();
         }
     });
-    let port = port().await;
+    let port = reserve_port();
     let grants = Arc::new(Grants::default());
     let mut definition = policy(port, target.port(), "udp");
     definition.socks.push(denied_rule("udp"));
@@ -415,7 +408,7 @@ async fn one_udp_association_keeps_direct_and_proxy_name_flows_separate() {
         names.sort();
         names
     });
-    let port = port().await;
+    let port = reserve_port();
     let mut definition = policy(port, direct_address.port(), "udp");
     let mut proxy: firemage_egress_policy::UpstreamProxy = serde_json::from_value(
         serde_json::json!({"url":format!("socks5://{proxy_address}"),"dns":"proxy","udp":{}}),
@@ -485,14 +478,14 @@ async fn one_udp_association_keeps_direct_and_proxy_name_flows_separate() {
 async fn udp_grant_failures_close_control_and_never_forward_payloads() {
     let destination = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let target = destination.local_addr().unwrap();
-    let initial_port = port().await;
+    let initial_port = reserve_port();
     let initial = Arc::new(Grants {
         fail_initial: true,
         ..Default::default()
     });
     let (_first_dir, first) =
         manager(policy(initial_port, target.port(), "udp"), initial.clone()).await;
-    let narrow_port = port().await;
+    let narrow_port = reserve_port();
     let narrow = Arc::new(Grants {
         fail_narrow: true,
         ..Default::default()
@@ -585,7 +578,7 @@ async fn explicit_udp_tuple_and_budgets_survive_idle_cleanup() {
     let destination = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let target = destination.local_addr().unwrap();
     let excess = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let port = port().await;
+    let port = reserve_port();
     let grants = Arc::new(Grants::default());
     let mut definition = policy(port, target.port(), "udp");
     let mut second_rule = definition.socks[0].clone();

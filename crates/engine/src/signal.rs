@@ -16,9 +16,15 @@ impl Engine {
 
 /// Resolves on SIGINT or SIGTERM.
 pub async fn shutdown_signal() {
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .expect("signal handler");
-    let signal =
-        tokio::select! { _ = tokio::signal::ctrl_c() => "SIGINT", _ = term.recv() => "SIGTERM" };
-    tracing::info!(signal, "shutdown requested");
+    let listen = async {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => result.map(|()| "SIGINT"),
+            _ = term.recv() => Ok("SIGTERM"),
+        }
+    };
+    match listen.await {
+        Ok(signal) => tracing::info!(signal, "shutdown requested"),
+        Err(error) => tracing::error!(%error, "shutdown signal listener failed; stopping"),
+    }
 }

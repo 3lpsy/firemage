@@ -1,4 +1,5 @@
 use crate::Runtime;
+use crate::state_lock::StateLock;
 use firemage_wire::VmSpec;
 
 impl Runtime {
@@ -30,13 +31,16 @@ impl Runtime {
                 "live update still owns suspension"
             );
             self.mount_retries.ensure_due(&row.id)?;
-            let result = tokio::time::timeout(
-                std::time::Duration::from_secs(5),
-                self.mounts_abort_owned(row, spec),
-            )
-            .await
-            .map_err(anyhow::Error::from)
-            .and_then(|result| result);
+            let abort = async {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    self.mounts_abort_owned(row, spec),
+                )
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|result| result)
+            };
+            let result = super::logged::logged(&row.id, "abort orphaned suspension", abort).await;
             match &result {
                 Ok(()) => self.mount_retries.clear(&row.id),
                 Err(error) => {
@@ -54,11 +58,8 @@ impl Runtime {
     pub async fn shutdown_mount_workers(&self) -> anyhow::Result<()> {
         self.shutdown_mount_supervisors().await?;
         self.mount_streams.lock().await.clear();
-        self.mount_leases.lock().expect("mount leases").clear();
-        self.mount_worker_cancellations
-            .lock()
-            .expect("mount worker cancellations")
-            .clear();
+        self.mount_leases.lock_for_cleanup().clear();
+        self.mount_worker_cancellations.lock_for_cleanup().clear();
         let workers = std::mem::take(&mut *self.mount_workers.lock().await);
         let stopped = crate::spawn_blocking_operation(move || {
             let mut failure = None;
@@ -104,7 +105,7 @@ impl Runtime {
                 Ok(()) => {
                     self.unregister_egress(&row.id).await;
                     if spec.network.is_some() {
-                        self.teardown_network(&row.id).await?;
+                        self.netmon().teardown_network(&row.id).await?;
                     }
                     self.cleanup_cgroup(&row).await?;
                     self.set_state(

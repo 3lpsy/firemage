@@ -3,7 +3,8 @@ use crate::{
     extract::{self, ExtractionBudget},
     registry::Pull,
 };
-use anyhow::{Context, ensure};
+use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use oci_spec::image::ImageConfiguration;
 use std::{
     path::{Path, PathBuf},
@@ -41,16 +42,21 @@ pub async fn unpack(
     max_bytes: u64,
     command_override: Option<&[String]>,
 ) -> anyhow::Result<Image> {
-    ensure!(
-        (16 * 1024 * 1024..=64 * 1024 * 1024 * 1024).contains(&max_bytes),
-        "invalid OCI extraction size limit"
-    );
+    if !((16 * 1024 * 1024..=64 * 1024 * 1024 * 1024).contains(&max_bytes)) {
+        return Err(anyhow::anyhow!("invalid OCI extraction size limit"));
+    };
     tokio::time::timeout(
         std::time::Duration::from_secs(1800),
-        unpack_inner(image, parent, options, max_bytes, command_override),
+        firemage_trace_context::operation_result(
+            firemage_trace_context::Operation::ImageFetch,
+            unpack_inner(image, parent, options, max_bytes, command_override),
+        ),
     )
     .await
-    .context("OCI image preparation exceeded 30 minutes")?
+    .expected(
+        firemage_errors::Kind::Upstream,
+        "OCI image preparation exceeded 30 minutes",
+    )?
 }
 
 async fn unpack_inner(
@@ -73,18 +79,24 @@ async fn unpack_inner(
     let mut pull = Pull::new(image, options, cache)?;
     let manifest = pull.manifest().await?;
     let config = pull.config(manifest.config()).await?;
-    let config: ImageConfiguration =
-        serde_json::from_slice(&config).context("invalid OCI image configuration")?;
-    ensure!(
-        config.os().to_string() == "linux"
-            && config.architecture().to_string() == crate::registry::architecture()?,
-        "OCI image does not match the host Linux platform"
-    );
-    ensure!(
-        config.rootfs().typ() == "layers"
-            && config.rootfs().diff_ids().len() == manifest.layers().len(),
-        "OCI configuration layer digests do not match the manifest"
-    );
+    let config: ImageConfiguration = serde_json::from_slice(&config).expected(
+        firemage_errors::Kind::Upstream,
+        "invalid OCI image configuration",
+    )?;
+    if !(config.os().to_string() == "linux"
+        && config.architecture().to_string() == crate::registry::architecture()?)
+    {
+        return Err(firemage_errors::upstream!(
+            "OCI image does not match the host Linux platform"
+        ));
+    };
+    if !(config.rootfs().typ() == "layers"
+        && config.rootfs().diff_ids().len() == manifest.layers().len())
+    {
+        return Err(firemage_errors::upstream!(
+            "OCI configuration layer digests do not match the manifest"
+        ));
+    };
     let process = crate::process::process(&config, command_override)?;
     let root = directory.path().join("rootfs");
     std::fs::DirBuilder::new().mode(0o700).create(&root)?;
@@ -101,10 +113,11 @@ async fn unpack_inner(
     let mut extract = Duration::ZERO;
     for (layer, diff_id) in manifest.layers().iter().zip(config.rootfs().diff_ids()) {
         // Cached and downloaded layers charge the same download budget.
-        ensure!(
-            layer.size() <= remaining,
-            "OCI download exceeds its size limit"
-        );
+        if !(layer.size() <= remaining) {
+            return Err(firemage_errors::upstream!(
+                "OCI download exceeds its size limit"
+            ));
+        };
         remaining -= layer.size();
         let archive = pull.layer(layer).await?;
         let media_type = layer.media_type().to_string();

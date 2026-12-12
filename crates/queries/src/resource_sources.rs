@@ -28,14 +28,14 @@ pub async fn set_resource_source(
     kind.ensure_id(id)?;
     firemage_wire::ensure_asset_id(owner)?;
     let current = resource_source(db, kind, id).await?;
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         current.as_ref() == expected,
         "catalog source changed during import"
     );
     if let Some(source) = source {
         source.validate()?;
         if matches!(kind, ResourceSourceKind::Kernel) {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 source.git.is_none() && source.auth == Default::default(),
                 "kernel sources do not support Git or asset authentication"
             );
@@ -125,5 +125,4 @@ pub async fn replace_resource_source(
 }
 
 #[cfg(test)]
-#[path = "tests/resource_source_tests.rs"]
 mod tests;

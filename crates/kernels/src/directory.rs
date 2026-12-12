@@ -35,6 +35,17 @@ impl Catalog {
     pub fn publish(&self, name: &str, file: tempfile::NamedTempFile) -> anyhow::Result<()> {
         self.0.publish(name, file)
     }
+    /// Streams an upload into a catalog temporary; see `Directory::stage`.
+    pub async fn stage(
+        &self,
+        upload: firemage_catalog_files::Upload,
+    ) -> anyhow::Result<firemage_catalog_files::Staged> {
+        self.0.stage(upload).await
+    }
+    /// Atomically swaps an existing kernel's bytes; a VM booting meanwhile reads old or new.
+    pub fn replace(&self, name: &str, file: tempfile::NamedTempFile) -> anyhow::Result<()> {
+        self.0.replace(name, file)
+    }
     pub fn upload(&self, name: &str, bytes: &[u8]) -> anyhow::Result<()> {
         self.0.upload(name, bytes)
     }

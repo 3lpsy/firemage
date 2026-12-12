@@ -20,7 +20,7 @@ impl Default for Limits {
             max_baseline_revisions: 256,
             max_frame_bytes: 1024 * 1024,
             max_streams: 8,
-            max_bytes_per_second: 16 * 1024 * 1024,
+            max_bytes_per_second: 64 * 1024 * 1024,
         }
     }
 }

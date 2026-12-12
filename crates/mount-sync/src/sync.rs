@@ -26,22 +26,14 @@ impl Coordinator {
         source.set_operation_context(Some(context.scoped("source")));
         guest.set_operation_context(Some(context.scoped("guest")));
         self.rate.set_operation_context(Some(context.clone()));
-        let result = (0..3)
-            .find_map(|attempt| {
-                let result = self.sync_once(id, source, guest, direction);
-                if crate::is_changed(
-                    result
-                        .as_ref()
-                        .err()
-                        .unwrap_or(&io::Error::other("success")),
-                ) && attempt < 2
-                {
-                    None
-                } else {
-                    Some(result)
-                }
-            })
-            .unwrap();
+        let mut attempts = 0;
+        let result = loop {
+            attempts += 1;
+            let result = self.sync_once(id, source, guest, direction);
+            if attempts == 3 || !result.as_ref().is_err_and(crate::is_changed) {
+                break result;
+            }
+        };
         if result
             .as_ref()
             .is_err_and(|error| !crate::errors::is_resumable_interruption(error))
@@ -64,7 +56,11 @@ impl Coordinator {
     ) -> io::Result<Revision> {
         self.settle_progress()?;
         self.verified.borrow_mut().clear();
-        let context = self.operation.as_ref().unwrap().clone();
+        let context = self
+            .operation
+            .as_ref()
+            .ok_or_else(|| io::Error::other("missing mount operation context"))?
+            .clone();
         context.set_phase(firemage_mount_types::SyncPhase::ScanningSource);
         let mut s = source.scan_with_work(false, &mut |work| {
             context.scoped("source").observe("scan", work)
@@ -111,8 +107,8 @@ impl Coordinator {
         protection_trees.extend(owner_trees.iter());
         self.deferred
             .expand_trees(&protection_trees, self.limits.max_entries)?;
-        s.retain(|path, _| !self.deferred.covers(path));
-        g.retain(|path, _| !self.deferred.covers(path));
+        s.retain(|path, _| !self.deferred.is_covering(path));
+        g.retain(|path, _| !self.deferred.is_covering(path));
         let source_skipped: Vec<_> = source
             .skipped()
             .iter()
@@ -141,7 +137,7 @@ impl Coordinator {
         for path in s
             .keys()
             .chain(self.journal.source_head.keys())
-            .filter(|path| !self.deferred.covers(path))
+            .filter(|path| !self.deferred.is_covering(path))
         {
             if s.get(path)
                 .zip(self.journal.source_head.get(path))
@@ -188,7 +184,7 @@ impl Coordinator {
             &s,
             &g,
             self.source_topology,
-        );
+        )?;
         operations.extend(crate::progress::operations(
             Side::Guest,
             &g,
@@ -197,7 +193,7 @@ impl Coordinator {
             &s,
             &g,
             crate::SourceTopology::Filesystem,
-        ));
+        )?);
         let mut shared_source = s.clone();
         self.preserve_deferred_source_head(&mut shared_source);
         self.preserve_deferred_source_head(&mut plan.source);
@@ -224,16 +220,15 @@ impl Coordinator {
             operations,
         };
         let schedule = crate::pipeline::Schedule::new(&active)?;
-        let pending = if schedule.is_some() {
+        let mut pending = if schedule.is_some() {
             active.version = 3;
             PendingTransaction::new(next, id, &[])
         } else {
             PendingTransaction::new(next, id, &[&active.desired_source, &active.desired_guest])
         };
         self.progress.start(active)?;
+        pending.progress_digest = Some(self.progress.active()?.digest);
         self.journal.pending = Some(pending);
-        self.journal.pending.as_mut().unwrap().progress_digest =
-            Some(self.progress.active.as_ref().unwrap().digest);
         self.persist()?;
         #[cfg(feature = "benchmark-faults")]
         crate::benchmark::checkpoint("plan-durable", None);

@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use std::{
     io,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -51,5 +52,4 @@ fn serve(requests: mpsc::Receiver<Request>) {
 }
 
 #[cfg(test)]
-#[path = "tests/spawner_tests.rs"]
 mod tests;

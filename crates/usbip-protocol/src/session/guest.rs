@@ -47,7 +47,7 @@ impl DeviceSession {
         );
         let header = Header::parse(&bytes[..HEADER_BYTES])?;
         if header.command() == UNLINK {
-            let target = header.word(20);
+            let target = header.word::<20>();
             let Some(pending) = self
                 .pending
                 .get_mut(&target)
@@ -95,7 +95,7 @@ impl DeviceSession {
         header.ensure_zero(24)?;
         if self
             .pending
-            .get(&header.word(20))
+            .get(&header.word::<20>())
             .is_some_and(|pending| pending.unlink.is_none())
         {
             ensure!(
@@ -107,12 +107,12 @@ impl DeviceSession {
     }
 
     fn prepare_submit(&self, header: &Header<'_>) -> Result<(Pending, usize)> {
-        let requested = header.bounded(24, MAX_TRANSFER_BYTES)?;
-        let packets = header.bounded(32, MAX_ISO_PACKETS)?;
+        let requested = header.bounded::<24>(MAX_TRANSFER_BYTES)?;
+        let packets = header.bounded::<32>(MAX_ISO_PACKETS)?;
         let endpoint = self
             .active
             .endpoint(header.endpoint() as u8, header.direction())?;
-        let flags = header.word(20);
+        let flags = header.word::<20>();
         ensure!(
             flags & !WIRE_FLAGS == 0,
             "unsupported USB/IP transfer flags"
@@ -131,7 +131,7 @@ impl DeviceSession {
             endpoint.transfer_type == TransferType::Isochronous || packets == 0,
             "non-ISO endpoint has ISO packet descriptors"
         );
-        ensure!(header.signed(36) >= 0, "negative USB/IP interval");
+        ensure!(header.signed::<36>() >= 0, "negative USB/IP interval");
         let change = if endpoint.transfer_type == TransferType::Control {
             self.control_change(header, requested)?
         } else {

@@ -10,8 +10,8 @@ pub use secret::{Items, Len, Redacted, Secret};
 pub use toml_errors::{TomlError, from_toml, mask_values, toml_error};
 pub use urls::{redact_url, redact_url_str};
 
-/// The marker every redaction prints in place of a value.
-pub const MASK: &str = "<redacted>";
-
 #[cfg(test)]
 mod tests;
+
+mod mask;
+pub use mask::*;

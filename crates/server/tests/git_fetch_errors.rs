@@ -1,4 +1,7 @@
+#![cfg(test)]
+
 //! Sets process-wide host TLS trust, so this check runs in its own test executable.
+#![allow(unsafe_code)]
 use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode},
@@ -130,7 +133,7 @@ async fn apply(directory: tempfile::TempDir, certificate: rcgen::CertifiedKey) {
     .unwrap();
     drop(guard);
     let log = captured.text();
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
     assert!(body.contains("Git fetch failed"), "{body}");
     assert!(log.contains("Git asset fetch failed"), "{log}");
     assert!(log.contains("libgit2 class"), "{log}");

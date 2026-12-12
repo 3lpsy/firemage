@@ -257,9 +257,11 @@ SOCKS activation and list replacement.
 
 ## Applying through a server
 
-`manifest apply` validates the document, checks existing Secret references,
-uploads stored values and file-backed kernels/assets, then posts the resolved
-manifest with `start: []`. The server checks ownership and applies resources in
+`manifest apply` validates the document, checks existing Secret references, has
+the server preflight it with the values and files it will upload counted as
+present, then uploads stored values and file-backed kernels/assets and posts the
+resolved manifest with `start: []`. A manifest the server would refuse changes no
+Secret or asset. The server checks ownership and applies resources in
 dependency order, including remote Secret sources and their providers.
 
 The CLI starts VMs in order, echoes the serial console unless `--quiet`, waits
@@ -271,7 +273,7 @@ What the server takes by reference and what it creates from the document:
 
 | Section | Must already exist for the caller | Created or replaced from the document |
 | --- | --- | --- |
-| `kernels` | `{name, alias}`: the name exists; its alias is aligned | `{name, alias, url, sha256}`: imported when absent; changed retained source/connection triggers reimport and must yield identical kernel bytes. A `url` always carries its `sha256`. A `file =` kernel is uploaded by the CLI first and posted as a reference |
+| `kernels` | `{name, alias}`: the name exists; its alias is aligned | `{name, alias, url, sha256}`: imported when absent; changed retained source/connection triggers reimport, which replaces changed bytes under the same name and alias. A `url` always carries its `sha256`. A `file =` kernel is uploaded by the CLI first and posted as a reference |
 | `assets` | `{alias}`: in the caller's library, untouched | `{alias, filename, url, sha256}`: imported when absent, replaced when the pin or retained source/connection differs, otherwise `unchanged` without a download; a `url` always carries its `sha256`. A `file =` asset is uploaded or replaced by the CLI first |
 | `secrets` | stored names; the CLI uploads `env` and `file` values before posting | declared Vault source references, in dependency order |
 | `networks` | | upserted by name; a referenced network keeps its definition |
@@ -299,6 +301,33 @@ Response `200`: per section (`kernels`, `assets`, `networks`, `upstream_proxies`
 | 409 | catalog revision conflict |
 
 Every error body is `{"error", "applied", "failed"}`: `applied` has the shape of the success response for what landed before the failure, `failed` is `{section, key}` when one resource caused it. Nothing is rolled back; posting again converges.
+
+### `POST /v1/manifests/preflight`
+
+Administrator only. Runs apply's checks and writes nothing. Request: `{"document": {...}, "pending": {"secrets": [...], "assets": [...], "kernels": [...]}}`, where `pending` lists the secret names, asset aliases and kernel names the client uploads before applying; each must be a reference of the document. Those count as present. Response `204`; errors carry apply's statuses in an `{"error"}` body.
+
+### `POST /v1/manifests/bundle/plan` and `/bundle/apply`
+
+Administrator only. The server renders a manifest directory sent as JSON, for clients that
+hold the files but not the CLI: `{"manifest": "web.toml", "files": {"web.toml": "<base64>",
+"common/network.toml": "<base64>"}, "variables": {"IMAGE": "..."}, "rebuild": false}`.
+`files` keys are relative paths and `manifest` is one of them. `${VAR}` reads only
+`variables`, never the server's environment, and an unset one fails. No secret value
+travels: an `env` or `file` secret only names a secret that must already exist, while
+`source` secrets work as in a document. File-backed kernels and assets take their bytes
+from `files`. At most 1024 files and 8 MiB decoded.
+
+`plan` writes nothing and returns `{"differences": [{"section", "key", "action", "fields"}],
+"pending": [{"section", "key", "fields", "reason"}], "secrets": [...], "truncated"}`.
+`action` is `created` or `updated`; an upload whose bytes or filename differ from the stored
+asset is an `assets` difference, and a kernel upload only when the name is absent. A change
+the VM's state would defer is listed in `pending`, not `differences`. When a later section
+needs an id that only an earlier creation yields, the plan stops there with `truncated: true`.
+`secrets` names every secret the document requires. A converged bundle has no differences.
+
+`apply` stores changed uploads after a clean preflight (an existing asset keeps its id), then
+applies the document with nothing started. Uploads appear as `assets` or `kernels` entries.
+Responses and errors are `POST /v1/manifests/apply`'s.
 
 ## Outputs
 

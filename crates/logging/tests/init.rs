@@ -1,5 +1,8 @@
+#![cfg(test)]
+
 //! The global subscriber, the log file and the panic hook. Its own executable: it installs
 //! process-wide state.
+#![allow(unsafe_code)]
 use firemage_logging::{Format, Profile, attach_file, init, report_fatal};
 use std::{os::unix::fs::PermissionsExt, path::Path};
 
@@ -48,6 +51,28 @@ fn the_log_file_gets_events_panics_and_fatal_errors_scrubbed() {
             .unwrap()
             .contains("json-event")
     );
+
+    {
+        use opentelemetry::{Context, trace::TraceContextExt};
+        let parent = firemage_trace_context::parse_parent(
+            "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+        )
+        .unwrap();
+        let context = Context::new().with_remote_span_context(parent);
+        let _guard = context.attach();
+        tracing::info!(trace_id="spoofed", span_id="spoofed", trace_flags=99_u64, token=%format!("Bearer {SENTINEL}"), "correlated");
+    }
+    let content = std::fs::read_to_string(&json).unwrap();
+    let event: serde_json::Value = serde_json::from_str(content.lines().last().unwrap()).unwrap();
+    assert_eq!(event["trace_id"], "0123456789abcdef0123456789abcdef");
+    assert_eq!(event["span_id"], "0123456789abcdef");
+    assert_eq!(event["trace_flags"], 1);
+    assert!(!content.contains(SENTINEL));
+    tracing::info!(trace_id = "spoofed", span_id = "spoofed", "outside trace");
+    let content = std::fs::read_to_string(&json).unwrap();
+    let event: serde_json::Value = serde_json::from_str(content.lines().last().unwrap()).unwrap();
+    assert!(event.get("trace_id").is_none());
+    assert!(event.get("span_id").is_none());
 
     // The hook symbolizes a backtrace on the panicking thread, a 256 KiB relay thread included.
     let relay = std::thread::Builder::new().stack_size(256 * 1024);

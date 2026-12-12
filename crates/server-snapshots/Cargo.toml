@@ -1,0 +1,21 @@
+[package]
+name = "firemage-server-snapshots"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+firemage-errors = { workspace = true }
+anyhow = { workspace = true }
+axum = { workspace = true }
+firemage-runtime = { workspace = true }
+firemage-server-extractors = { workspace = true }
+firemage-wire = { workspace = true }
+futures-util = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true, features = ["io"] }
+
+[lints]
+workspace = true

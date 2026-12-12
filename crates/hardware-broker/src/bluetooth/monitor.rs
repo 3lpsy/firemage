@@ -32,7 +32,7 @@ impl BluetoothBroker for BluetoothAuthority {
                 BluetoothRequest::Notify { object, .. } => (Operation::Notify, Some(object)),
             };
             let device = handle.and_then(|handle| {
-                graph::graph(&self.inventory.read().unwrap(), &self.grants)
+                graph::graph(&*self.inventory.read().ok()?, &self.grants)
                     .ok()
                     .and_then(|(_, handles)| handles.get(handle).and_then(|target| target.device))
             });

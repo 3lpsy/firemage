@@ -29,21 +29,25 @@ impl IdentityBindingInput {
     pub fn validate(&self) -> anyhow::Result<()> {
         ensure_identity_id(&self.identity_id)?;
         ensure_identity_alias(&self.alias)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.alias != "config",
             "credential binding alias 'config' is reserved for the shared SSH configuration; choose another alias"
         );
         match (self.purpose, &self.ssh) {
             (IdentityPurpose::SshAuth, Some(policy)) => policy.validate()?,
             (IdentityPurpose::SshAuth, None) => {
-                anyhow::bail!("SSH authentication requires server trust and remote usernames")
+                return Err(firemage_errors::invalid!(
+                    "SSH authentication requires server trust and remote usernames"
+                ));
             }
-            (_, Some(_)) => anyhow::bail!(
-                "SSH authentication settings cannot be used with this credential purpose"
-            ),
+            (_, Some(_)) => {
+                return Err(firemage_errors::invalid!(
+                    "SSH authentication settings cannot be used with this credential purpose"
+                ));
+            }
             _ => {}
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !self.configure_git || self.purpose == IdentityPurpose::GitSigning,
             "Git setup requires a Git signing credential"
         );
@@ -53,12 +57,12 @@ impl IdentityBindingInput {
 impl SshBindingPolicy {
     pub fn validate(&self) -> anyhow::Result<()> {
         ensure_identity_id(&self.trust_id)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !self.remote_users.is_empty() && self.remote_users.len() <= 32,
             "choose 1 to 32 remote usernames"
         );
         for user in &self.remote_users {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 !user.is_empty()
                     && user.len() <= 64
                     && user

@@ -43,7 +43,7 @@ impl HostBluetoothBackend {
         let _operation = self.operations.lock().await;
         self.retire();
         let (scans, notifications) = {
-            let mut leases = self.leases.lock().unwrap();
+            let mut leases = self.leases()?;
             let mut scans = Vec::new();
             leases.scans.retain(|_, lease| {
                 lease.owners.remove(&authority);

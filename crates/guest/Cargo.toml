@@ -1,22 +1,17 @@
 [package]
 name = "firemage-guest"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-firemage-asset-install = { path = "../asset-install" }
-firemage-guest-control-protocol = { path = "../guest-control-protocol" }
-firemage-mount-types = { path = "../mount-types" }
-firemage-mount-protocol = { path = "../mount-protocol" }
-firemage-mount-fs = { path = "../mount-fs" }
-firemage-mount-sync = { path = "../mount-sync" }
-firemage-guest-protocol = { path = "../guest-protocol" }
-firemage-network-types = { path = "../network-types" }
-libc.workspace = true
-serde_json.workspace = true
-serde.workspace = true
-uuid.workspace = true
+firemage-asset-install = { workspace = true }
+firemage-guest-control = { workspace = true }
+firemage-guest-network = { workspace = true }
+firemage-guest-protocol = { workspace = true }
+firemage-guest-session = { workspace = true }
+firemage-guest-workload = { workspace = true }
 
-[dev-dependencies]
-tempfile.workspace = true
+[lints]
+workspace = true

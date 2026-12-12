@@ -23,7 +23,7 @@ impl UsbHost {
                     && device
                         .serial
                         .as_deref()
-                        .is_some_and(|raw| serial_matches(raw, serial))
+                        .is_some_and(|raw| is_serial_match(raw, serial))
             })
             .collect();
         ensure!(
@@ -40,7 +40,7 @@ impl UsbHost {
     }
 }
 
-pub(crate) fn serial_matches(raw: &str, service: &str) -> bool {
+pub(crate) fn is_serial_match(raw: &str, service: &str) -> bool {
     // usbmuxd inserts exactly one hyphen into 24-byte USB serials, after the eighth byte.
     raw == service
         || (raw.len() == 24

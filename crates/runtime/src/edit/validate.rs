@@ -4,6 +4,8 @@ use firemage_wire::VmSpec;
 use tokio::sync::OwnedMutexGuard;
 
 pub(super) struct EditGuards {
+    /// The inline egress policy this edit imported, discarded if the edit is not saved.
+    pub(super) imported_egress: Option<String>,
     _assets: OwnedMutexGuard<()>,
     _kernels: OwnedMutexGuard<()>,
     _networks: OwnedMutexGuard<()>,
@@ -27,12 +29,12 @@ impl Runtime {
         let network_guard = self.lock("networks").await;
         self.normalize_network(owner, spec).await?;
         let previous: VmSpec = serde_json::from_str(&row.spec)?;
-        crate::file_assets::normalize_attachment_ids(spec, Some(&previous))?;
+        firemage_runtime_file_assets::normalize_attachment_ids(spec, Some(&previous))?;
         self.assign_network_identity(owner, spec, Some(&previous), Some(id))
             .await?;
         spec.normalize_kind();
 
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             previous.socket == spec.socket && previous.security.mode == spec.security.mode,
             "attached socket or isolation mode cannot be changed; define a new VM"
         );
@@ -40,8 +42,13 @@ impl Runtime {
             ensure_live_fields(&firemage_wire::vm_changed_fields(&previous, spec)?)?;
         }
         self.validate_dependencies(owner, spec).await?;
-        self.ensure_userdata_asset_locked(owner, spec).await?;
-        self.ensure_hardware_spec(id, owner, spec).await?;
+        self.ensure_added_names_free(owner, id, spec).await?;
+        self.assets()
+            .ensure_userdata_asset_locked(owner, spec)
+            .await?;
+        self.hardware()
+            .ensure_hardware_spec(id, owner, spec)
+            .await?;
         if let Some(network) = &spec.network {
             self.ensure_network_address_available(owner, network, Some(id))
                 .await?;
@@ -62,7 +69,7 @@ impl Runtime {
             {
                 let old = previous.drives.iter().find(|drive| &drive.id == drive_id);
                 let new = spec.drives.iter().find(|drive| &drive.id == drive_id);
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     old.is_some()
                         && new.is_some()
                         && serde_json::to_value(old)? == serde_json::to_value(new)?,
@@ -78,9 +85,13 @@ impl Runtime {
         if spec.kind().is_job() && matches!(row.state.as_str(), "defined" | "stopped" | "failed") {
             self.ensure_base_stamp(id, &previous)?;
         }
-        self.normalize_egress(owner, spec, Some(&previous)).await?;
-        spec.validate()?;
+        let imported_egress = self.normalize_egress(owner, spec, Some(&previous)).await?;
+        if let Err(error) = spec.validate() {
+            self.discard_imported_egress(owner, imported_egress).await;
+            return Err(error);
+        }
         Ok(EditGuards {
+            imported_egress,
             _assets: _asset_guard,
             _kernels: _kernel_guard,
             _networks: network_guard,

@@ -2,7 +2,7 @@ mod caching;
 mod cancellation;
 mod fixture;
 mod ignore_exceptions;
-mod include_tests;
+mod include;
 mod legacy_topology;
 mod metadata_gc;
 mod proxy;
@@ -17,8 +17,11 @@ use std::{collections::BTreeMap, sync::Arc};
 struct Secrets;
 #[async_trait::async_trait]
 impl firemage_request_signing::SecretResolver for Secrets {
-    async fn resolve(&self, name: &str) -> anyhow::Result<String> {
-        Ok(format!("value-{name}"))
+    async fn resolve(
+        &self,
+        name: &str,
+    ) -> anyhow::Result<firemage_request_signing::Secret<String>> {
+        Ok(format!("value-{name}").into())
     }
 }
 async fn storage() -> (S3Storage, tokio::task::JoinHandle<()>) {

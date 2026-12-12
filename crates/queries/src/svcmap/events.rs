@@ -19,7 +19,7 @@ pub async fn service_events(
             crate::run(db, owner, vm, run).await?;
         }
     } else {
-        anyhow::ensure!(filter.run.is_none(), "run filter requires VM");
+        firemage_errors::ensure_valid!(filter.run.is_none(), "run filter requires VM");
     }
     let mut query = service_events::Entity::find().filter(Column::OwnerId.eq(owner));
     if let Some(map) = map {
@@ -77,7 +77,7 @@ pub async fn clear_service_events(
 ) -> anyhow::Result<u64> {
     super::service_map(db, owner, map).await?;
     let tx = db.begin().await?;
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         service_events::Entity::find()
             .filter(Column::OwnerId.eq(owner))
             .filter(Column::ServiceMapId.eq(map))
@@ -233,5 +233,4 @@ pub async fn interrupt_service_events(db: &impl ConnectionTrait) -> anyhow::Resu
 }
 
 #[cfg(test)]
-#[path = "tests/events_tests.rs"]
 mod tests;

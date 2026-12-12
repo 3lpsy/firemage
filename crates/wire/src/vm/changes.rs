@@ -31,29 +31,38 @@ pub fn vm_changed_fields(
             .iter()
             .zip(&candidate.mounts)
             .all(|(before, after)| before.is_data_binding_equal(after));
-    let before = serde_json::to_value(previous)?;
-    let after = serde_json::to_value(candidate)?;
+    let rootfs_auth_edit = previous.is_rootfs_auth_edit(&candidate);
+    let before = spec_fields(previous)?;
+    let after = spec_fields(candidate)?;
     let mut fields = Vec::new();
-    let names: std::collections::BTreeSet<_> = before
-        .as_object()
-        .unwrap()
-        .keys()
-        .chain(after.as_object().unwrap().keys())
-        .collect();
+    let names: std::collections::BTreeSet<_> = before.keys().chain(after.keys()).collect();
     for name in names {
         if before.get(name) == after.get(name)
             || (name == "egress_http_port" && !proxy_port_changed)
         {
             continue;
         }
-        if name == "mounts" && startup_only {
+        if name == "rootfs" && rootfs_auth_edit {
+            fields.push(VmChangedField {
+                field: "rootfs.registry.auth".into(),
+                requires_restart: false,
+            });
+        } else if name == "mounts" && startup_only {
             fields.push(VmChangedField {
                 field: "mounts.startup".into(),
                 requires_restart: false,
             });
         } else if name == "security" {
-            for key in before[name].as_object().unwrap().keys() {
-                if before[name][key] != after[name][key] {
+            let security = before.get(name).and_then(Value::as_object).ok_or_else(|| {
+                firemage_errors::invalid!("VM security settings must serialize to an object")
+            })?;
+            for key in security.keys() {
+                if security.get(key).unwrap_or(&Value::Null)
+                    != after
+                        .get(name)
+                        .and_then(|fields| fields.get(key))
+                        .unwrap_or(&Value::Null)
+                {
                     fields.push(VmChangedField {
                         field: format!("security.{key}"),
                         requires_restart: key != "cpu_percent",
@@ -87,6 +96,7 @@ pub fn vm_changed_fields(
                     || !matches!(
                         name.as_str(),
                         "name"
+                            | "description"
                             | "keep_latest"
                             | "monitoring"
                             | "mounts"
@@ -106,4 +116,13 @@ pub fn vm_changed_fields(
         });
     }
     Ok(fields)
+}
+
+fn spec_fields(spec: VmSpec) -> anyhow::Result<serde_json::Map<String, Value>> {
+    match serde_json::to_value(spec)? {
+        Value::Object(fields) => Ok(fields),
+        _ => Err(firemage_errors::invalid!(
+            "VM specification must serialize to an object"
+        )),
+    }
 }

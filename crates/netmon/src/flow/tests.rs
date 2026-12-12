@@ -3,7 +3,7 @@ use crate::{
     packet::{Packet, Proto},
     testutil::{client_hello, dns_message},
 };
-use firemage_wire::{NetworkEvent, NetworkEventKind, Verdict};
+use firemage_wire_network::{NetworkEvent, NetworkEventKind, Verdict};
 use std::net::{IpAddr, Ipv4Addr};
 
 const GUEST: IpAddr = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2));

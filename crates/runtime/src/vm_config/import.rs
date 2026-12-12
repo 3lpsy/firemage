@@ -1,21 +1,26 @@
 use crate::Runtime;
 use crate::VmEdit;
-use anyhow::Context;
+use firemage_errors::ExpectedContext;
+use firemage_vm_log_layer::vm_span;
 use firemage_wire::{Vm, VmConfigDocument, VmConfigImport, VmConfigPreview, VmSpec};
+use tracing::Instrument;
 
 /// How a portable document becomes a VM: `allow_local` admits `Asset::Local` disks
 /// (manifests under `direct`), `keep_address` keeps the document's guest address for a new
-/// VM instead of taking a suggestion.
+/// VM instead of taking a suggestion, and `rebuild` rebuilds an existing VM's root disk when
+/// the document names a different root image.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ImportOptions {
     pub allow_local: bool,
     pub keep_address: bool,
+    pub rebuild: bool,
 }
 
 /// Parses a portable VM document with the API size limit.
 pub fn parse_vm_config(toml: &str) -> anyhow::Result<VmConfigDocument> {
-    anyhow::ensure!(toml.len() <= 1024 * 1024, "VM config import exceeds 1 MiB");
-    firemage_redact::from_toml(toml).context("invalid portable VM config")
+    firemage_errors::ensure_valid!(toml.len() <= 1024 * 1024, "VM config import exceeds 1 MiB");
+    firemage_redact::from_toml(toml)
+        .expected(firemage_errors::Kind::Invalid, "invalid portable VM config")
 }
 
 impl Runtime {
@@ -49,7 +54,16 @@ impl Runtime {
             .resolve_vm_document(owner, doc, existing, options)
             .await?;
         match existing {
-            Some(id) => self.update(owner, id, spec).await,
+            Some(id) => {
+                async {
+                    tracing::info!("vm config document imported");
+                    self.rebuild_for_document(owner, id, &spec, options, None)
+                        .await?;
+                    self.update(owner, id, spec).await
+                }
+                .instrument(vm_span!(id, Config))
+                .await
+            }
             None => self.define(owner, spec).await,
         }
     }
@@ -64,7 +78,14 @@ impl Runtime {
         let (spec, _) = self
             .resolve_vm_document(owner, doc, Some(existing), options)
             .await?;
-        self.converge(owner, existing, spec).await
+        async {
+            tracing::debug!("vm config document converging");
+            self.rebuild_for_document(owner, existing, &spec, options, None)
+                .await?;
+            self.converge(owner, existing, spec).await
+        }
+        .instrument(vm_span!(existing, Config))
+        .await
     }
     pub async fn import_vm_config(
         &self,
@@ -98,7 +119,24 @@ impl Runtime {
             )
             .await?;
         match existing {
-            Some(id) => self.update_if_match(owner, id, spec, revision).await,
+            Some(id) => {
+                let options = ImportOptions {
+                    rebuild: input.rebuild,
+                    ..ImportOptions::default()
+                };
+                async {
+                    tracing::info!(rebuild = input.rebuild, "vm config imported");
+                    // A rebuild checks the caller's revision and moves it, so the edit that
+                    // follows applies to the rebuilt VM.
+                    let rebuilt = self
+                        .rebuild_for_document(owner, id, &spec, options, revision)
+                        .await?;
+                    let revision = if rebuilt { None } else { revision };
+                    self.update_if_match(owner, id, spec, revision).await
+                }
+                .instrument(vm_span!(id, Config))
+                .await
+            }
             None => self.define(owner, spec).await,
         }
     }

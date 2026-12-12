@@ -11,10 +11,10 @@ impl Runtime {
             .jailer_uid_count
             .context("missing jailer_uid_count")?;
         self.config.validate()?;
-        super::ensure_reserved_range(base, count)?;
+        firemage_runtime_host_checks::ensure_reserved_range(base, count)?;
         let directory = self.config.data_dir().join("jailer-identities");
         std::fs::create_dir_all(&directory)?;
-        super::ensure_trusted_path(&directory)?;
+        firemage_runtime_host_checks::ensure_trusted_path(&directory)?;
         let lock = std::fs::OpenOptions::new()
             .create(true)
             .append(true)

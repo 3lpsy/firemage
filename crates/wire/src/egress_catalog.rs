@@ -36,7 +36,7 @@ impl UpstreamProxyInput {
     pub fn validate(&self) -> anyhow::Result<()> {
         crate::ensure_asset_alias(&self.alias)?;
         self.proxy.validate()?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.ca_secret.is_none() || self.proxy.ca_pem.is_none(),
             "choose a CA secret or inline public CA, not both"
         );

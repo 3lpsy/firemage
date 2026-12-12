@@ -33,16 +33,19 @@ impl super::ManifestDocument {
         let mut keys = BTreeSet::new();
         for identity in &self.identities {
             crate::ensure_identity_alias(&identity.alias)?;
-            anyhow::ensure!(keys.insert(&identity.alias), "duplicate credential alias");
+            firemage_errors::ensure_valid!(
+                keys.insert(&identity.alias),
+                "duplicate credential alias"
+            );
             crate::ensure_identity_text(&identity.fingerprint, 256, "fingerprint")?;
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 !identity.fingerprint.is_empty(),
                 "credential reference needs a fingerprint"
             );
         }
         let mut trusts = BTreeSet::new();
         for trust in &self.server_trust {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 trusts.insert(&trust.input.alias),
                 "duplicate server trust alias"
             );
@@ -52,7 +55,7 @@ impl super::ManifestDocument {
                 *proxy = PLACEHOLDER_ID.into();
             }
             input.validate()?;
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 trust.fingerprints.len() <= 256,
                 "too many server trust fingerprints"
             );
@@ -61,7 +64,7 @@ impl super::ManifestDocument {
             }
         }
         for vm in &self.vms {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 !vm.config.vm.egress.as_ref().is_some_and(|policy| policy
                     .http
                     .iter()
@@ -77,18 +80,21 @@ impl super::ManifestDocument {
         }
         let mut vms = BTreeSet::new();
         for entry in &self.identity_bindings {
-            anyhow::ensure!(vms.insert(&entry.vm), "duplicate VM credential bindings");
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
+                vms.insert(&entry.vm),
+                "duplicate VM credential bindings"
+            );
+            firemage_errors::ensure_valid!(
                 self.vms.iter().any(|vm| vm.config.vm.name == entry.vm),
                 "credential bindings name an undeclared VM"
             );
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 entry.bindings.len() <= 32,
                 "a VM can have at most 32 credential bindings"
             );
             let mut aliases = BTreeSet::new();
             for binding in &entry.bindings {
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     aliases.insert(&binding.alias),
                     "duplicate credential routing alias"
                 );
@@ -97,9 +103,9 @@ impl super::ManifestDocument {
                     .iter()
                     .find(|identity| identity.alias == binding.identity_id)
                     .ok_or_else(|| {
-                        anyhow::anyhow!("binding references an undeclared credential")
+                        firemage_errors::invalid!("binding references an undeclared credential")
                     })?;
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     identity.purpose == binding.purpose,
                     "credential purpose does not match binding"
                 );
@@ -111,9 +117,9 @@ impl super::ManifestDocument {
                         .iter()
                         .find(|trust| trust.input.alias == ssh.trust_id)
                         .ok_or_else(|| {
-                            anyhow::anyhow!("binding references undeclared server trust")
+                            firemage_errors::invalid!("binding references undeclared server trust")
                         })?;
-                    anyhow::ensure!(
+                    firemage_errors::ensure_valid!(
                         matches!(
                             trust.input.configuration,
                             crate::TrustConfiguration::Ssh { .. }
@@ -144,9 +150,9 @@ impl super::ManifestDocument {
                 .iter()
                 .find(|identity| identity.alias == selection.identity_id)
                 .ok_or_else(|| {
-                    anyhow::anyhow!("egress policy references an undeclared credential")
+                    firemage_errors::invalid!("egress policy references an undeclared credential")
                 })?;
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 identity.purpose == IdentityPurpose::HttpsClient,
                 "egress requires an HTTPS client credential"
             );
@@ -157,9 +163,11 @@ impl super::ManifestDocument {
                     .iter()
                     .find(|trust| trust.input.alias == *reference)
                     .ok_or_else(|| {
-                        anyhow::anyhow!("egress policy references undeclared server trust")
+                        firemage_errors::invalid!(
+                            "egress policy references undeclared server trust"
+                        )
                     })?;
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     matches!(
                         trust.input.configuration,
                         crate::TrustConfiguration::Tls { .. }

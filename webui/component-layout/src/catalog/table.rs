@@ -32,8 +32,8 @@ pub fn CatalogRow(
     rsx! {
         tr { class: if open { "vm-row selected" } else { "vm-row" }, onclick: move |_| ontoggle.call(()),
             td {
-                a { class: "table-link", href, "aria-expanded": "{open}",
-                    onclick: move |event| event.stop_propagation(), "{label}" }
+                Link { class: "table-link", to: href, "aria-expanded": "{open}",
+                    onclick: move |event: MouseEvent| event.stop_propagation(), "{label}" }
                 if !detail.is_empty() { div { class: "small muted", "{detail}" } }
             }
             {children}

@@ -1,7 +1,9 @@
 use crate::Runtime;
 use anyhow::Context;
+use firemage_vm_log_layer::vm_span;
 use firemage_wire::{IsolationMode, Snapshot, SnapshotFile, SnapshotManifest, VmSpec};
 use std::collections::BTreeMap;
+use tracing::Instrument;
 
 impl Runtime {
     pub async fn save_snapshot(
@@ -17,8 +19,19 @@ impl Runtime {
             id.to_owned(),
             alias.to_owned(),
         );
-        self.spawn_operation(async move { runtime.save_snapshot_owned(&owner, &id, &alias).await })?
-            .await?
+        let span = vm_span!(id, Snapshot, snapshot = %alias);
+        let unit = firemage_trace_context::Unit::new(firemage_trace_context::Operation::VmSnapshot);
+        self.spawn_operation(
+            unit.with_vm(&id)
+                .run_result(async move {
+                    let started = std::time::Instant::now();
+                    let result = runtime.save_snapshot_owned(&owner, &id, &alias).await;
+                    crate::outcome::log_outcome("snapshot capture", started, &result);
+                    result
+                })
+                .instrument(span),
+        )?
+        .await?
     }
 
     async fn save_snapshot_owned(
@@ -28,7 +41,7 @@ impl Runtime {
         alias: &str,
     ) -> anyhow::Result<Snapshot> {
         firemage_wire::ensure_alias("snapshot alias", alias)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !self
                 .snapshots(owner)
                 .await?
@@ -41,17 +54,17 @@ impl Runtime {
         self.ensure_no_pending_update(id)?;
         self.ensure_no_pending_restore(id)?;
         let row = self.refresh(row).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             row.state == "paused",
             "pause the VM before saving a snapshot"
         );
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
-        anyhow::ensure!(!spec.kind().is_job(), "snapshots require a Persistent VM");
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(!spec.kind().is_job(), "snapshots require a Persistent VM");
+        firemage_errors::ensure_valid!(
             spec.security.mode == IsolationMode::Jailed,
             "portable snapshots require a managed jailed VM"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             spec.volumes.is_empty(),
             "library snapshots do not carry volumes yet; use `vm snapshot export` for raw files"
         );
@@ -96,7 +109,7 @@ impl Runtime {
                 .len();
             total.checked_add(size).context("snapshot size overflow")
         })?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             disk_bytes
                 .checked_add(u64::from(spec.memory_mib) * 1024 * 1024)
                 .is_some_and(|size| size <= self.config.snapshot_max_bytes()),
@@ -113,6 +126,7 @@ impl Runtime {
             memory.to_str().context("invalid memory path")?,
         )
         .await?;
+        tracing::debug!(vm = id, "vm state and memory saved");
         let mut files = BTreeMap::new();
         let empty = || SnapshotFile {
             size_bytes: 0,
@@ -134,7 +148,7 @@ impl Runtime {
                 )
                 .context("snapshot size overflow")?;
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             total <= self.config.snapshot_max_bytes(),
             "snapshot exceeds configured size limit"
         );
@@ -190,8 +204,17 @@ impl Runtime {
             firemage_snapshots::pack(&source, manifest, &output, limit)
         })
         .await??;
-        self.publish_snapshot(owner, alias, Some(id), true, &archive, manifest)
-            .await
+        tracing::debug!(
+            vm = id,
+            bytes = total,
+            files = manifest.files.len(),
+            "snapshot bundle packed"
+        );
+        let snapshot = self
+            .publish_snapshot(owner, alias, Some(id), true, &archive, manifest)
+            .await?;
+        tracing::info!(vm = id, snapshot = %snapshot.id, bytes = total, "snapshot published");
+        Ok(snapshot)
     }
 }
 

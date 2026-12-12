@@ -14,7 +14,9 @@ impl Runtime {
                 .find(|row| row.id == id)
                 .map(|row| row.alias.clone())
                 .ok_or_else(|| {
-                    anyhow::anyhow!("resource upstream proxy is not in this owner's library")
+                    firemage_errors::invalid!(
+                        "resource upstream proxy is not in this owner's library"
+                    )
                 })
         })
     }
@@ -31,7 +33,9 @@ impl Runtime {
                 .iter()
                 .find(|row| row.alias == alias)
                 .ok_or_else(|| {
-                    anyhow::anyhow!("resource upstream proxy alias is not in this owner's library")
+                    firemage_errors::invalid!(
+                        "resource upstream proxy alias is not in this owner's library"
+                    )
                 })?;
             references.push(ConfigReference {
                 kind: "Resource upstream proxy".into(),

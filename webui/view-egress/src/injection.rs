@@ -6,8 +6,12 @@ use serde_json::{Value, json};
 
 #[component]
 pub fn Injection(mut draft: Signal<Draft>, index: usize) -> Element {
-    let rows = draft.read().rules[index]["_headers"]
-        .as_array()
+    let rows = draft
+        .read()
+        .rules
+        .get(index)
+        .and_then(|rule| rule.get("_headers"))
+        .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
     rsx! {
@@ -19,31 +23,59 @@ pub fn Injection(mut draft: Signal<Draft>, index: usize) -> Element {
                     div { class: "heading compact",
                         label { class: "field", r#for: "rule-{index}-header-{header_index}-name", span { "Header name" }
                             input { id: "rule-{index}-header-{header_index}-name", value: header["name"].as_str().unwrap_or_default(), placeholder: "Authorization",
-                                oninput: move |event| draft.write().rules[index]["_headers"][header_index]["name"] = json!(event.value()),
+                                oninput: move |event| set_header(&mut draft.write(), index, header_index, "name", json!(event.value())),
                             }
                         }
                         button { r#type: "button", class: "danger subtle", "aria-label": "Remove header {header_index + 1}",
-                            onclick: move |_| { draft.write().rules[index]["_headers"].as_array_mut().unwrap().remove(header_index); }, "Remove"
+                            onclick: move |_| {
+                                if let Some(headers) = draft.write().rules.get_mut(index)
+                                    .and_then(|rule| rule.get_mut("_headers")).and_then(Value::as_array_mut)
+                                    && header_index < headers.len() {
+                                    headers.remove(header_index);
+                                }
+                            }, "Remove"
                         }
                     }
                     ValueSource { label: "Header value", id: "rule-{index}-header-{header_index}", value: header["value"].clone(), prefix: true,
-                        onchange: move |value| draft.write().rules[index]["_headers"][header_index]["value"] = value,
+                        onchange: move |value| set_header(&mut draft.write(), index, header_index, "value", value),
                     }
                 }
             }
             button { r#type: "button", onclick: move |_| {
                 let mut draft = draft.write();
-                if !draft.rules[index]["_headers"].is_array() { draft.rules[index]["_headers"] = json!([]); }
-                draft.rules[index]["_headers"].as_array_mut().unwrap().push(json!({"name":"Authorization","value":{"secret":"","prefix":"Bearer "}}));
+                let Some(rule) = draft.rules.get_mut(index).and_then(Value::as_object_mut) else { return };
+                let header = json!({"name":"Authorization","value":{"secret":"","prefix":"Bearer "}});
+                match rule.get_mut("_headers") {
+                    Some(Value::Array(headers)) => headers.push(header),
+                    _ => { rule.insert("_headers".into(), Value::Array(vec![header])); }
+                }
             }, "+ Add injected header" }
             Signing { draft, index }
         }
     }
 }
 
+fn set_header(draft: &mut Draft, index: usize, row: usize, field: &str, value: Value) {
+    if let Some(header) = draft
+        .rules
+        .get_mut(index)
+        .and_then(|rule| rule.get_mut("_headers"))
+        .and_then(|headers| headers.get_mut(row))
+        .and_then(Value::as_object_mut)
+    {
+        header.insert(field.into(), value);
+    }
+}
+
 #[component]
 fn Signing(mut draft: Signal<Draft>, index: usize) -> Element {
-    let signing = draft.read().rules[index]["signing"].clone();
+    let signing = draft
+        .read()
+        .rules
+        .get(index)
+        .and_then(|rule| rule.get("signing"))
+        .cloned()
+        .unwrap_or_default();
     let controls = use_context::<crate::upstream::Controls>();
     let providers = use_resource(|| async {
         firemage_webui_provider_api::get("/v1/credential-providers").await
@@ -60,11 +92,16 @@ fn Signing(mut draft: Signal<Draft>, index: usize) -> Element {
             div { class: "radio-group",
                 for (choice, label) in [("none", "None"), ("aws_sigv4", "AWS SigV4"), ("aws_provider", "AWS provider"), ("hmac_sha256", "HMAC SHA-256")] {
                     label { input { r#type: "radio", name: "rule-{index}-signing", checked: kind == choice,
-                        onchange: move |_| draft.write().rules[index]["signing"] = match choice {
+                        onchange: move |_| {
+                            let mut draft = draft.write();
+                            let Some(rule) = draft.rules.get_mut(index).and_then(Value::as_object_mut) else { return };
+                            let signing = match choice {
                             "aws_provider" => json!({"kind":choice,"region":"","service":"","provider":""}),
                             "aws_sigv4" => json!({"kind":choice,"region":"","service":"","access_key":{"secret":""},"secret_key":{"secret":""}}),
                             "hmac_sha256" => json!({"kind":choice,"key":{"secret":""},"header":"X-Signature","prefix":""}),
-                            _ => Value::Null,
+                                _ => Value::Null,
+                            };
+                            rule.insert("signing".into(), signing);
                         },
                     } "{label}" }
                 }
@@ -78,14 +115,14 @@ fn Signing(mut draft: Signal<Draft>, index: usize) -> Element {
                     label { class: "field", r#for: "rule-{index}-signing-provider", span {"AWS credential provider"}
                         ResourceSelect { id: format!("rule-{index}-signing-provider"), value: crate::model::string(&signing,"provider"), placeholder: "Choose AWS provider", unavailable_disabled: true,
                             options: providers.read().as_ref().and_then(|r|r.as_ref().ok()).and_then(Value::as_array).into_iter().flatten().filter(|row|row["owner_id"] == controls.owner && matches!(row["source"]["kind"].as_str(),Some("stored-aws"|"ec2-imds-v2"))).map(|row|(crate::model::string(row,"id"),crate::model::string(row,"name"))).collect(),
-                            onchange: move |id|draft.write().rules[index]["signing"]["provider"]=json!(id),
+                            onchange: move |id| set_signing_field(&mut draft.write(), index, "provider", json!(id)),
                         }
                     }
                     if let Some(Err(message))=providers.read().as_ref() {Notice {message:message.clone()}}
                 } else {
                 for (name, label) in [("access_key", "Access key"), ("secret_key", "Secret key"), ("session_token", "Session token (optional)")] {
                     ValueSource { label, id: "rule-{index}-signing-{name}", value: signing[name].clone(),
-                        onchange: move |value| draft.write().rules[index]["signing"][name] = value,
+                        onchange: move |value| set_signing_field(&mut draft.write(), index, name, value),
                     }
                 }
             }
@@ -94,12 +131,23 @@ fn Signing(mut draft: Signal<Draft>, index: usize) -> Element {
                 SigningField { draft, index, name: "header", label: "Signature header" }
                 SigningField { draft, index, name: "prefix", label: "Signature prefix (optional)" }
                 ValueSource { label: "HMAC key", id: "rule-{index}-signing-key", value: signing["key"].clone(),
-                    onchange: move |value| draft.write().rules[index]["signing"]["key"] = value,
+                    onchange: move |value| set_signing_field(&mut draft.write(), index, "key", value),
                 }
             }
         }
     }
 }
+fn set_signing_field(draft: &mut Draft, index: usize, name: &str, value: Value) {
+    if let Some(signing) = draft
+        .rules
+        .get_mut(index)
+        .and_then(|rule| rule.get_mut("signing"))
+        .and_then(Value::as_object_mut)
+    {
+        signing.insert(name.into(), value);
+    }
+}
+
 #[component]
 fn SigningField(
     mut draft: Signal<Draft>,
@@ -107,10 +155,19 @@ fn SigningField(
     name: &'static str,
     label: &'static str,
 ) -> Element {
+    let value = draft
+        .read()
+        .rules
+        .get(index)
+        .and_then(|rule| rule.get("signing"))
+        .and_then(|signing| signing.get(name))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
     rsx! {
         label { class: "field", r#for: "rule-{index}-signing-{name}", span { "{label}" }
-            input { id: "rule-{index}-signing-{name}", value: draft.read().rules[index]["signing"][name].as_str().unwrap_or_default(),
-                oninput: move |event| draft.write().rules[index]["signing"][name] = json!(event.value()),
+            input { id: "rule-{index}-signing-{name}", value,
+                oninput: move |event| set_signing_field(&mut draft.write(), index, name, json!(event.value())),
             }
         }
     }

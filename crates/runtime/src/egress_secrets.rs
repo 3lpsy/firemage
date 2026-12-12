@@ -33,7 +33,10 @@ impl SecretResolver for EgressSecrets {
     fn owned_resolver(&self) -> Option<Arc<dyn SecretResolver>> {
         Some(Arc::new(self.clone()))
     }
-    async fn resolve(&self, name: &str) -> anyhow::Result<String> {
+    async fn resolve(
+        &self,
+        name: &str,
+    ) -> anyhow::Result<firemage_request_signing::Secret<String>> {
         self.secrets.resolve(name).await
     }
     async fn resolve_batch(&self, names: &[String]) -> anyhow::Result<ResolvedSecrets> {
@@ -46,7 +49,7 @@ impl SecretResolver for EgressSecrets {
         let row =
             firemage_queries::credential_provider(&self.runtime.db, &self.owner, provider).await?;
         let source: firemage_wire::ProviderSource = serde_json::from_str(&row.spec)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             source.is_aws_provider(),
             "selected provider does not produce AWS credentials"
         );
@@ -89,5 +92,4 @@ impl SecretResolver for EgressSecrets {
 }
 
 #[cfg(test)]
-#[path = "tests/egress_provider_tests.rs"]
 mod tests;

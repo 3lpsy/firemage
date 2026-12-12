@@ -89,7 +89,7 @@ impl DeviceSession {
         );
         observed.ensure_bounds()?;
         let active = layout.activate(observed.configuration, &observed.alternates)?;
-        active.observation().ensure_matches(observed)?;
+        active.observation()?.ensure_matches(observed)?;
         Ok(Self {
             devid,
             layout,

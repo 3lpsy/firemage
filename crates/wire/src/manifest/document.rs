@@ -95,7 +95,7 @@ impl ManifestAsset {
             .validate()?;
         }
         let Some(url) = &self.url else {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 self.connection.is_none()
                     && self.git.is_none()
                     && is_default_asset_auth(&self.auth),
@@ -119,7 +119,7 @@ impl ManifestAsset {
                 .unwrap_or_else(crate::OutboundConnection::direct),
         };
         source.validate()?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.git.is_some() || self.filename.is_some(),
             "asset {}: file URL needs a filename",
             self.alias

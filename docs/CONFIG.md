@@ -1,8 +1,14 @@
 # Server configuration
 
-How `firemage serve` is configured: one TOML file with `[server]` and `[client]` tables, overridable by environment variables and command-line options.
+One TOML format holds daemon settings under `[server]` and client settings under
+`[client]`. A daemon and a CLI can read the same file, or use separate files.
 
-Precedence is option, then environment variable, then TOML, then default. `-c PATH` or `FIREMAGE_CONFIG` selects the file; the default is `$XDG_CONFIG_HOME/firemage/config.toml` (or `~/.config/firemage/config.toml`). A starting point is [config.toml.example](config.toml.example). The `[client]` half is covered in [CLI](CLI.md); direct mode derives most of these from its data directory, see [Direct mode](DIRECT.md).
+Server precedence is option, then environment variable, then TOML, then default.
+`-c PATH` or `FIREMAGE_CONFIG` selects the file; the default is
+`$XDG_CONFIG_HOME/firemage/config.toml` or `~/.config/firemage/config.toml`.
+A starting point is [config.toml.example](config.toml.example). Client profile
+selection has the isolation rules below; direct mode derives most server settings
+from its data directory, see [Direct mode](DIRECT.md).
 
 `firemage doctor` takes the same file, options and variables and checks them against this host before a start, see [CLI](CLI.md#host-doctor).
 
@@ -14,6 +20,61 @@ and `FIREMAGE_KEY` environment variables. Nested policies use TOML values;
 Only `session_ttl` applies immediately; other changes require a daemon restart.
 Responses show active and pending settings, overrides and changed fields. CLI
 and environment overrides remain authoritative.
+
+## Client configuration
+
+A client file supports two forms. Existing settings directly in `[client]`
+remain the single server named `default`. Named profiles instead put all
+connection, route, login and credential settings in `[client.profiles.NAME]`:
+
+```toml
+[client]
+default = "build"
+
+[client.profiles.build]
+url = "https://build.example.com"
+oidc = true
+
+[client.profiles.lab]
+url = "https://lab.example.com"
+ca_cert = "/etc/firemage/lab-ca.pem"
+```
+
+`[client]` holds only the default pointer in this form. Mixing direct settings
+with profiles is a CLI error, as is pointing the default at a missing profile.
+Profiles inherit nothing from each other. Names follow the lowercase alias rule
+described in [CLI](CLI.md#server-profiles).
+
+`firemage login -s NAME --url URL` creates or updates a profile. The first login
+sets the default; adding another preserves it. Adding a named server to an
+existing single-server file moves that file's settings into
+`[client.profiles.default]` without moving its session file. `profile default
+NAME` changes the choice explicitly. Profile writes preserve `[server]` and
+every other profile. Client configuration writes use a shared file lock and
+replace the file atomically with owner-only permissions.
+
+With a profile selected by `-s`, `--server` or `FIREMAGE_SERVER`, per-server
+environment variables are refused, including empty values. URL, socket,
+credentials, session path, CA and proxy flags can change a profile only through
+a fresh `login`; token flags cannot accompany a selection. Username, OIDC and
+password-input preferences still allow overrides. Without selection, other
+server commands keep option, environment, then default-profile precedence.
+See [CLI](CLI.md#server-profiles) for local commands and profiles without a default.
+
+Login stores a session beside the selected configuration, by default
+`config.session.toml` for `default` and `config.session.NAME.toml` for other
+names. `auth_token_path` can choose another file; a profile cannot share another
+profile's saved session path. `apitoken create --save` stores the generated key
+as that profile's `apitoken` in this file instead, removes its session settings,
+and leaves its old session file on disk. Its server session stays valid until
+expiry. The config remains mode 0600; the command never prints the key. API-key
+expiration and ownership rules stay the server's. See [Authentication](CLI.md#authentication).
+
+Older clients and daemons cannot parse the profile form. Before downgrading a
+binary that reads it, copy one profile's settings directly into `[client]` and
+remove `default` and `profiles`, or select a separate file with `-c`. A file
+still in the single form needs no conversion. Host daemon files can keep just
+`[server]`, independently of the operator's client profiles.
 
 ## Signed updates
 
@@ -58,7 +119,9 @@ its `-wal`/`-shm` files, then restore the journal's `backup` database and `previ
 executable together. Move the preserved journal aside before restarting the
 restored version. Keep the recovery files until the server is healthy; the backup
 folder's `config.toml` is a server-settings snapshot, not a replacement for the
-full configuration file.
+full configuration file. Once an update completes, the server keeps that update's
+recovery pair and removes the `update-recovery-*` folders and `.firemage-update-*`
+binaries more than an hour older than it, which no journal references.
 
 ## Listener and TLS
 
@@ -80,12 +143,14 @@ A server listens on TCP or on the socket, not both. Behind a reverse proxy, keep
 | --- | --- | --- |
 | `data_dir` | `data` | Databases, VM directories, run disks, egress state and the OCI layer cache (`oci-cache/`); at most 81 bytes so VM socket paths fit. Restart. |
 | `database` | SQLite in `data_dir` | A SQLite URL such as `sqlite:///var/lib/firemage/firemage.db?mode=rwc`. Restart. |
+| `database_journal` | `wal` | `delete` keeps SQLite's rollback journal on one connection, so every read waits for the current write. `wal` switches the file to the write-ahead log and serves request and shell authentication, VM lists and VM reads from four read-only connections that never wait for a writer; the database then keeps `-wal` and `-shm` files beside it. Setting `delete` again converts the file back. Restart. |
 | `kernel_dir` | `/var/lib/firemage/kernels` | Kernel catalog; files placed here are picked up by name, see [Kernels](KERNELS.md). |
 | `asset_dir` | `/var/lib/firemage/assets/files` | Uploaded file assets, see [Assets](ASSETS.md). |
 | `asset_max_bytes` | 1 GiB | Largest upload, and the size cap of guest outputs. Restart. |
 | `snapshot_dir` | `data_dir/snapshots` | Snapshot library, see [Snapshots](SNAPSHOTS.md). |
 | `snapshot_max_bytes` | 64 GiB | Largest snapshot archive, compressed or expanded. |
-| `serial_max_bytes` | 32 MiB | Size at which a VM's `serial.log` rotates into the next numbered segment (`serial.log.1`, `serial.log.2`, ...); segments are kept until the run or VM is deleted. 1 MiB to 64 GiB. Restart. |
+| `serial_max_bytes` | 32 MiB | Size at which a VM's `serial.log` rotates into the next numbered segment (`serial.log.1`, `serial.log.2`, ...). 1 MiB to 64 GiB. Restart. |
+| `serial_max_segments` | 8 | Rotated serial segments kept per run or Persistent VM; a rotation deletes the oldest beyond this count. 1 to 1024. Restart. |
 | `oci_cache_max_bytes` | 32 GiB | Compressed OCI layers, configs and manifests kept between pulls, so a repeated pull downloads only what changed. Pruned least recently used after each pull; size it above your largest image. 0 keeps nothing. At most 16 TiB. Restart. |
 | `mount_policy` | disabled | Host grants and worker limits for synchronized directories and object storage. See [Mounts](MOUNTS.md#host-configuration). |
 | `local_asset_roots` | none | Directories a VM may reference as local disk images; at most 64 absolute paths, root-owned when jailed. |
@@ -96,7 +161,8 @@ A server listens on TCP or on the socket, not both. Behind a reverse proxy, keep
 
 | Key | Default | Notes |
 | --- | --- | --- |
-| `session_ttl` | 86400 | Browser and CLI session lifetime in seconds, 60 to 2592000. |
+| `session_ttl` | 86400 | Lifetime of a CLI session, and how long a browser session stays signed in without activity, in seconds, 60 to 2592000. Each browser change the user makes restarts that window. |
+| `session_max_lifetime` | 2592000 | Longest a browser session lasts from sign-in however active it stays, in seconds, 60 to 31536000. Restart. |
 | `api_token_max_ttl` | 31536000 | Longest API token lifetime in seconds, 60 to 315360000. |
 | `oidc_issuer`, `oidc_client_id` | none | Set together to enable OIDC device login and browser sign-in. |
 | `oidc_client_secret` | none | Supply through `FIREMAGE_OIDC_CLIENT_SECRET` rather than the file. |
@@ -120,6 +186,10 @@ requires the current revision and writes the file atomically with private
 permissions. Saving never restarts the daemon or moves data. Keep `<redacted>`
 to retain an existing secret, supply a new value to replace it, or omit the
 secret field to clear it. The client table remains outside server management.
+With `"keep_host_managed": true` on `PUT /v1/config` or `/v1/config/validate`, every
+Locked field and the client table keep the file's values (absent stays absent), so a
+caller can submit only the editable fields it manages; validating against the current
+revision then reports no changed fields exactly when nothing editable would change.
 
 Server OIDC can select Direct explicitly:
 
@@ -262,6 +332,8 @@ for guest listener activation and limits.
 | --- | --- | --- |
 | `log_path` | none | Also append logs to this file. Absolute, with an existing parent; created `0600`, never opened through a symlink, and refused when another user owns it or it has other hard links. Host-managed. Restart. |
 | `log_format` | `text` | `text`, or `json` for one object per line. Applies to the file; stderr is always text. Restart. |
+| `log_slow_query_ms` | `200` | A database statement at least this slow logs `slow query` at warn. `0` turns it off; at most `3600000`. Restart. |
+| `log_slow_outbound_ms` | `30000` | An outbound call (registry, Git, object storage, OIDC and so on) at least this slow logs `slow outbound call` at warn. `0` turns it off; at most `3600000`. Restart. |
 
 `serve` logs at `info`: startup, listeners, state changes, and failures with their cause. Other commands print warnings and errors only. Under systemd every line carries its priority, so `journalctl -u firemage -p warning` shows only problems.
 
@@ -282,6 +354,22 @@ Firemage does not rotate the file. It notices a rename at its next write and reo
     create 0600 root root
 }
 ```
+
+## Browser telemetry
+
+Browser RUM from signed-in web UI pages to OpenObserve, off by default ([RUM.md](RUM.md)). Configure it in
+`[server.rum]` or supply the block as TOML through `FIREMAGE_RUM`. It is host-managed: the API and the settings page
+cannot change it, so a page can never change what script it loads. Changes require a restart.
+
+| Key | Default | Notes |
+| --- | --- | --- |
+| `enabled` | `false` | Sends page views, errors, failed or slow requests and clicks. Every key below is ignored while false. |
+| `organization` | empty | Required when enabled; 1-64 of `A-Z a-z 0-9 _ -`. |
+| `client_token` | empty | Required when enabled; 1-128 of `A-Z a-z 0-9 _ -`. Public to every signed-in viewer: a RUM-only token or a relay's placeholder. |
+| `site` | empty | OpenObserve host with an optional port; empty posts to the page's own origin. When set, it joins the CSP's `connect-src`. |
+| `service` | `firemage` | 1-64 of `a-z 0-9 . _ -`, starting alphanumeric. |
+| `env` | `production` | Same rule as `service`. |
+| `session_sample_rate` | `100` | 0-100. |
 
 ## Example
 
@@ -377,3 +465,37 @@ To roll back, stop all Firemage processes and restore the matching pre-migration
 database and configuration together, using the previous binary. Preserve the new
 database, journal and backups separately before restoring. Do not run an older
 binary against the migrated database.
+
+Server tracing is optional and host-managed under `[server.telemetry.tracing]`; see [TRACING.md](TRACING.md).
+
+### Exact host updates from the CLI
+
+The first-party CLI uses the selected saved server profile and its existing administrator
+credential:
+
+```sh
+firemage --server production update status
+firemage --server production update check --version 1.2.3
+firemage --server production update install --version 1.2.3
+```
+
+Use an actual retained signed release for the target. The CLI accepts a canonical stable
+version, never a download URL. New servers resolve its manifest from the configured
+versioned artifact template; the UI keeps its latest-release behavior. Signature, host
+artifact size/hash, stopped-VM, configuration-freshness and ten-minute selection checks
+still apply. The selected manifest must name exactly the requested version, and install
+uses its bound release_id. Older latest-only servers work only when their checked latest
+version equals that target. A different latest release is refused before installation.
+
+An already running target is a health-checked no-op. After one install request, the CLI
+waits up to 120 seconds for authenticated status at the exact target and a successful health
+read. A dropped install response can be resolved by those reads; it never resends the
+mutation. If the result remains unknown, or the journal reports failure, inspect
+`update status` before deciding what to do. Status/check requests have 45 second deadlines,
+health reads 10 seconds, and install retains the client's existing request deadline.
+
+The first CLI release with these commands must be made available before automating them.
+Where the controller also hosts a daemon, keep that client in a separate executable path
+until the daemon has been upgraded through the signed API. Replacing the running daemon's
+executable solely to bootstrap a CLI can invalidate its pinned update target. Existing
+server profiles and trust settings remain in the usual client configuration.

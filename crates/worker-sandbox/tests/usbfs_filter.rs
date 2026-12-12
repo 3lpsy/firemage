@@ -1,3 +1,5 @@
+#![cfg(test)]
+#![allow(unsafe_code)]
 use std::{
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
     process::Command,

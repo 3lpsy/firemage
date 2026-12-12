@@ -61,5 +61,4 @@ fn word_end(bytes: &[u8], mut offset: usize) -> usize {
 }
 
 #[cfg(test)]
-#[path = "../tests/json_tests.rs"]
 mod tests;

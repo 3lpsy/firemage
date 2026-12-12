@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{
     staging::{Staging, is_descriptor_pressure},
     sys,
@@ -54,8 +55,8 @@ impl PreparedFile {
     }
 
     fn ensure_version(&self, stage: &Staging, expected: &libc::stat) -> io::Result<()> {
-        if !sys::same(expected, &sys::stat(self.file.as_raw_fd())?)
-            || !sys::same(
+        if !sys::is_same(expected, &sys::stat(self.file.as_raw_fd())?)
+            || !sys::is_same(
                 expected,
                 &sys::stat_at_cstr(stage.directory.as_raw_fd(), &self.slot)?,
             )
@@ -81,7 +82,7 @@ impl PreparedBatch {
         };
         let allocation = (|| {
             for index in 0..count {
-                let slot = batch.stage.slot(index);
+                let slot = batch.stage.slot(index)?;
                 let file = batch.stage.open_file(&slot)?;
                 batch.files.push(PreparedFile {
                     file,
@@ -123,7 +124,7 @@ impl PreparedBatch {
             }
         }
         for (slot, expected) in owned {
-            if !sys::same(
+            if !sys::is_same(
                 &expected,
                 &sys::stat_at_cstr(self.stage.directory.as_raw_fd(), &slot)?,
             ) {
@@ -144,5 +145,4 @@ impl Drop for PreparedBatch {
 }
 
 #[cfg(test)]
-#[path = "../tests/prepared_content_tests.rs"]
 mod tests;

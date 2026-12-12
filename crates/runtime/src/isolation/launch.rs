@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::Runtime;
 use firemage_wire::VmSpec;
 use std::path::Path;
@@ -14,9 +15,10 @@ impl Runtime {
             "jailed VMs require a root host provisioner with KVM, cgroup v2 and mount privileges"
         );
         let uid = self.jail_uid(&row.id)?;
-        let jailer =
-            super::executable(self.config.jailer.as_deref().unwrap_or(Path::new("jailer")))?;
-        let firecracker = super::executable(
+        let jailer = firemage_runtime_host_checks::executable(
+            self.config.jailer.as_deref().unwrap_or(Path::new("jailer")),
+        )?;
+        let firecracker = firemage_runtime_host_checks::executable(
             self.config
                 .firecracker
                 .as_deref()
@@ -32,7 +34,7 @@ impl Runtime {
         firemage_firecracker::ensure_static(&firecracker)?;
         let base = self.config.data_dir().join("jailer");
         tokio::fs::create_dir_all(&base).await?;
-        let base = super::ensure_trusted_path(&base)?;
+        let base = firemage_runtime_host_checks::ensure_trusted_path(&base)?;
         let root = self.jail_root(row);
         // A VMM still in the cgroup keeps its jail (and the socket inside it) so Stop can reach it.
         self.cleanup_cgroup(row).await?;
@@ -61,6 +63,7 @@ impl Runtime {
             parent_cgroup: self.parent_cgroup().into(),
             file_limit: self.jail_file_limit(row, spec).await?,
         };
+        tracing::debug!(vm = %row.id, uid, root = %root.display(), cgroup = %settings.parent_cgroup, "jail prepared");
         let argv = super::jailer_argv(&row.id, spec, &settings);
         let mut command = tokio::process::Command::new(&argv[0]);
         command.args(&argv[1..]);
@@ -75,16 +78,20 @@ impl Runtime {
         let snapshots = root.join("snapshots");
         tokio::fs::create_dir(&snapshots).await?;
         super::own(&snapshots, self.jail_uid(&row.id)?, 0o700)?;
-        self.ensure_jail_process(row, false).await
+        self.ensure_jail_process(row, false).await?;
+        tracing::debug!(vm = %row.id, "jail secured");
+        Ok(())
     }
     pub(crate) async fn ensure_jail_process(
         &self,
         row: &firemage_orm::vms::Model,
         is_started: bool,
     ) -> anyhow::Result<()> {
-        let pid = crate::process::socket_identity(&row.socket).await?.0;
+        let pid = firemage_runtime_process::socket_identity(&row.socket)
+            .await?
+            .0;
         anyhow::ensure!(
-            crate::process::is_same_file(
+            firemage_runtime_process::is_same_file(
                 Path::new(&format!("/proc/{pid}/root")),
                 &self.jail_root(row)
             )?,

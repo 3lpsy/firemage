@@ -1,4 +1,4 @@
-use super::{bank_counters, elements, is_monitored, network_lock, states, udp_active};
+use super::{bank_counters, elements, is_monitored, lock_states, network_lock, udp_active};
 
 pub async fn refresh_service_connections(id: &str) -> anyhow::Result<()> {
     let id = id.to_owned();
@@ -13,13 +13,13 @@ pub(super) async fn refresh_locked(
     id: &str,
     mutation: &crate::routing::Mutation,
 ) -> anyhow::Result<()> {
-    let reading = if is_monitored(id) {
+    let reading = if is_monitored(id)? {
         Some(crate::counters::raw_guard_counters(id).await?)
     } else {
         None
     };
     let context = {
-        let states = states().lock().expect("service network state");
+        let states = lock_states()?;
         let Some(state) = states.get(id) else {
             return Ok(());
         };
@@ -33,7 +33,7 @@ pub(super) async fn refresh_locked(
         .ok_or_else(|| anyhow::anyhow!("missing routing ownership"))?;
     crate::routing::ownership::ensure_shared(&snapshot, &context.routing)?;
     let rules = {
-        let states = states().lock().expect("service network state");
+        let states = lock_states()?;
         let Some(state) = states.get(id) else {
             return Ok(());
         };
@@ -82,7 +82,7 @@ pub(super) async fn refresh_locked(
         .nft(&crate::routing::ownership::tagged_rules(&rules, tag)?)
         .await?;
     if let Some(reading) = reading {
-        bank_counters(id, reading);
+        bank_counters(id, reading)?;
     }
     Ok(())
 }

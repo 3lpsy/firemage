@@ -150,7 +150,14 @@ async fn tunnel_session(
         ),
     };
     let (mut stream, guest) = Counted::new(stream);
-    let result = async {
+    // One client span per tunnel, from dial to close; a Unix grant reaches no network peer.
+    let unit = firemage_trace_context::Unit::new(firemage_trace_context::Operation::EgressRequest)
+        .with_vm(vm);
+    // A setup error can name the granted Unix path or the upstream proxy.
+    let result = unit.run_reported(async {
+        if let TunnelDestination::Tcp { host, port } = &tunnel.destination {
+            firemage_trace_context::note_peer(&format!("{host}:{port}"), None);
+        }
         // Unix setup owns its child until reaped. Never drop setup on registration cancellation.
         let upstream: firemage_outbound::transport::Stream = match &tunnel.destination {
             TunnelDestination::Unix { grant } => {
@@ -175,7 +182,7 @@ async fn tunnel_session(
             _ = entry.cancel.cancelled() => Ok(()),
             result = tokio::io::copy_bidirectional(&mut stream, &mut upstream) => result.map(|_| ()).map_err(Into::into),
         }
-    }.await;
+    }, |_| "upstream tunnel failed").await;
     let mut event = ProxyEvent::new(vm, kind, Verdict::Allowed);
     event.host = Some(host);
     event.port = port;

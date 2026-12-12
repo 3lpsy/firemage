@@ -62,7 +62,7 @@ impl Runtime {
                 self.validate_mount_source(&row.owner_id, &mut definition)
                     .await?
             };
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 identity == row.source_identity,
                 "mount source identity changed"
             );

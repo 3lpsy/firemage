@@ -6,8 +6,12 @@ use std::{
     os::unix::net::UnixStream,
 };
 
-pub(crate) fn number(frame: &[u8], offset: usize) -> u32 {
-    u32::from_be_bytes(frame[offset..offset + 4].try_into().unwrap())
+pub(crate) fn number(frame: &[u8], offset: usize) -> Result<u32> {
+    let word = frame
+        .get(offset..)
+        .and_then(|tail| tail.first_chunk::<4>())
+        .ok_or_else(|| anyhow::anyhow!("missing USB/IP frame field"))?;
+    Ok(u32::from_be_bytes(*word))
 }
 pub(crate) fn set(frame: &mut [u8], offset: usize, value: u32) {
     frame[offset..offset + 4].copy_from_slice(&value.to_be_bytes());

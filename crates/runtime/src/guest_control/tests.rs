@@ -1,10 +1,8 @@
 use crate::Runtime;
 use firemage_wire::VmSpec;
 
-#[path = "tests/capability_reply_tests.rs"]
-mod capability_reply_tests;
-#[path = "tests/mount_run_tests.rs"]
-mod mount_run_tests;
+mod capability_reply;
+mod mount_run;
 
 #[tokio::test]
 async fn boot_transport_identity_is_independent_of_optional_attachments() {
@@ -24,9 +22,14 @@ async fn boot_transport_identity_is_independent_of_optional_attachments() {
     .await
     .unwrap();
     let pid = std::process::id() as i32;
-    firemage_queries::set_process(&db, &row.id, pid, crate::process::identity(pid).unwrap())
-        .await
-        .unwrap();
+    firemage_queries::set_process(
+        &db,
+        &row.id,
+        pid,
+        firemage_runtime_process::identity(pid).unwrap(),
+    )
+    .await
+    .unwrap();
     let row = firemage_queries::vm(&db, &owner.id, &row.id).await.unwrap();
     let runtime = Runtime::new(
         db,

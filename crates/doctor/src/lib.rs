@@ -20,14 +20,4 @@ pub use scope::Scope;
 pub use source::{Source, SourceView};
 
 #[cfg(test)]
-#[path = "tests/doctor_tests.rs"]
-mod doctor_tests;
-#[cfg(test)]
-#[path = "tests/gate_tests.rs"]
-mod gate_tests;
-#[cfg(test)]
-#[path = "tests/listen_tests.rs"]
-mod listen_tests;
-#[cfg(test)]
-#[path = "tests/scope_tests.rs"]
-mod scope_tests;
+mod tests;

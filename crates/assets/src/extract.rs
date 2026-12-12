@@ -1,4 +1,3 @@
-use anyhow::Context;
 use firemage_wire::{ExtractionIsolation, ensure_guest_path};
 use std::path::Path;
 use tokio::{io::AsyncWriteExt, process::Command};
@@ -26,7 +25,7 @@ pub async fn extract_bytes(
     ensure_guest_path(guest_path)?;
     let mut sandbox = crate::extract_sandbox::command(disk, guest_path, isolation)
         .await
-        .with_context(|| prerequisites(isolation))?;
+        .map_err(|error| crate::guest_files::reader_failed(error, prerequisites(isolation)))?;
     extract_with(&mut sandbox.command, guest_path).await
 }
 
@@ -49,10 +48,9 @@ async fn extract_with(command: &mut Command, guest_path: &str) -> anyhow::Result
         crate::guest_files::READ_BUDGET,
     )
     .await
-    .with_context(|| format!("reading /{guest_path}"))?;
+    .map_err(|error| crate::guest_files::reader_failed(error, &format!("reading /{guest_path}")))?;
     Ok(bytes)
 }
 
 #[cfg(test)]
-#[path = "tests/extract_tests.rs"]
 mod tests;

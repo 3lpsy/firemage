@@ -10,7 +10,6 @@ impl fmt::Display for SourceUnavailable {
 }
 
 #[cfg(test)]
-#[path = "tests/availability_tests.rs"]
 mod tests;
 impl Error for SourceUnavailable {}
 
@@ -21,6 +20,6 @@ pub(crate) fn request_error(error: anyhow::Error) -> anyhow::Error {
     {
         SourceUnavailable.into()
     } else {
-        anyhow::anyhow!("object storage request failed")
+        firemage_errors::upstream!("object storage request failed")
     }
 }

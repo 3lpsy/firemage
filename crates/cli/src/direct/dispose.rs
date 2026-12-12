@@ -1,7 +1,11 @@
 use anyhow::Context;
 use firemage_config::Server;
 use firemage_wire::VmAction;
-use std::{io::IsTerminal, path::Path};
+use std::{
+    io::IsTerminal,
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+};
 
 /// Stops every VM, removes host state (taps, nftables, cgroups, orphan VMMs) and deletes
 /// the data directory. Paths configured outside it are listed and left alone.
@@ -57,8 +61,10 @@ pub async fn dispose(flags: Server, yes: bool, force: bool) -> anyhow::Result<()
     let mut issues = Vec::new();
     let mut routing_cleanup =
         config.network_route_table.is_some() || config.network_rule_priority.is_some();
-    match firemage_engine::Engine::open(config.clone()).await {
+    // The data directory stays locked from here until it is gone, so no engine opens on it.
+    let _held = match firemage_engine::Engine::open(config.clone()).await {
         Ok(engine) => {
+            let held = engine.retained_lock()?;
             engine.refresh_all().await;
             let runtime = &engine.runtime;
             let mut ids = Vec::new();
@@ -98,6 +104,7 @@ pub async fn dispose(flags: Server, yes: bool, force: bool) -> anyhow::Result<()
             if routing_cleanup && let Err(error) = runtime.cleanup_network_routing().await {
                 issues.push(format!("shared routing cleanup: {error:#}"));
             }
+            held
         }
         Err(error) => {
             anyhow::ensure!(
@@ -105,6 +112,7 @@ pub async fn dispose(flags: Server, yes: bool, force: bool) -> anyhow::Result<()
                 "{} is in use: {error}",
                 dir.display()
             );
+            let held = lock(&dir)?;
             eprintln!("database unavailable ({error}); cleaning from vms/ only");
             let runtime = firemage_runtime::Runtime::new(
                 firemage_queries::connect("sqlite::memory:").await?,
@@ -127,22 +135,54 @@ pub async fn dispose(flags: Server, yes: bool, force: bool) -> anyhow::Result<()
             if routing_cleanup && let Err(error) = runtime.cleanup_network_routing().await {
                 issues.push(format!("shared routing cleanup: {error:#}"));
             }
+            held
         }
-    }
-    if issues.is_empty()
-        && let Err(error) = std::fs::remove_dir_all(&dir)
-    {
-        issues.push(format!("remove {}: {error}", dir.display()));
+    };
+    if issues.is_empty() {
+        match set_aside(&dir) {
+            Ok(aside) => {
+                if let Err(error) = std::fs::remove_dir_all(&aside) {
+                    issues.push(format!("remove {}: {error}", aside.display()));
+                }
+            }
+            Err(error) => issues.push(format!("{error:#}")),
+        }
     }
     for issue in &issues {
         eprintln!("dispose: {issue}");
     }
-    anyhow::ensure!(
-        issues.is_empty() && !dir.exists(),
-        "dispose left state behind"
-    );
+    anyhow::ensure!(issues.is_empty(), "dispose left state behind");
     eprintln!("disposed {}", dir.display());
     Ok(())
+}
+
+/// Locks `server.lock` when the database could not open, refusing a directory in use.
+fn lock(dir: &Path) -> anyhow::Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(dir.join("server.lock"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            anyhow::bail!("{} is in use by another Firemage process", dir.display())
+        }
+        Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
+/// Renames the locked data directory to a hidden sibling before it is deleted, so a starter
+/// that arrives meanwhile creates a fresh directory instead of writing into this one.
+pub(super) fn set_aside(dir: &Path) -> anyhow::Result<PathBuf> {
+    let name = dir
+        .file_name()
+        .context("data directory has no name")?
+        .to_string_lossy();
+    let aside = dir.with_file_name(format!(".{name}.disposing-{}", std::process::id()));
+    std::fs::rename(dir, &aside)
+        .with_context(|| format!("move {} aside for removal", dir.display()))?;
+    Ok(aside)
 }
 
 /// Refuses `/`, top-level directories, the home directory and its ancestors, and the

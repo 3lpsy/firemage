@@ -14,7 +14,9 @@ impl Vault {
         context: &mut ResolutionContext,
         source: &VaultKvSource,
     ) -> anyhow::Result<String> {
-        source.ensure_valid().map_err(anyhow::Error::msg)?;
+        source
+            .ensure_valid()
+            .map_err(|error| firemage_errors::invalid!("{error}"))?;
         context.enter(DependencyKind::Provider, &source.provider)?;
         let result = self.read_document(context, source).await;
         context.active.pop();
@@ -23,7 +25,9 @@ impl Vault {
             .fields
             .get(&source.field)
             .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| anyhow::anyhow!("Vault field is missing or is not a string"))?;
+            .ok_or_else(|| {
+                firemage_errors::upstream!("Vault field is missing or is not a string")
+            })?;
         Ok(value.to_owned())
     }
 
@@ -59,9 +63,13 @@ impl Vault {
             .await?;
         context.capture(DependencyKind::Provider, &row.id, row.revision, &row.id)?;
         let ProviderSource::VaultKv(provider) = serde_json::from_str(&row.spec)? else {
-            anyhow::bail!("selected provider does not produce Vault Secret values")
+            return Err(firemage_errors::invalid!(
+                "selected provider does not produce Vault Secret values"
+            ));
         };
-        provider.ensure_valid().map_err(anyhow::Error::msg)?;
+        provider
+            .ensure_valid()
+            .map_err(|error| firemage_errors::invalid!("{error}"))?;
         let key = DocumentKey {
             owner: context.owner.clone(),
             refresh_generation: context.refresh_generation,
@@ -104,24 +112,29 @@ impl Vault {
             VaultKvEngine::V1 => response.get("data"),
             VaultKvEngine::V2 => {
                 let metadata = &response["data"]["metadata"];
-                anyhow::ensure!(
-                    metadata["destroyed"].as_bool() != Some(true)
-                        && metadata["deletion_time"].as_str().is_none_or(str::is_empty),
-                    "Vault version was deleted or destroyed"
-                );
+                if !(metadata["destroyed"].as_bool() != Some(true)
+                    && metadata["deletion_time"].as_str().is_none_or(str::is_empty))
+                {
+                    return Err(firemage_errors::upstream!(
+                        "Vault version was deleted or destroyed"
+                    ));
+                };
                 let version = metadata["version"]
                     .as_u64()
                     .filter(|version| *version > 0)
-                    .ok_or_else(|| anyhow::anyhow!("Vault response has no valid KV version"))?;
-                anyhow::ensure!(
-                    source.version.is_none_or(|requested| requested == version),
-                    "Vault returned a different KV version"
-                );
+                    .ok_or_else(|| {
+                        firemage_errors::upstream!("Vault response has no valid KV version")
+                    })?;
+                if !(source.version.is_none_or(|requested| requested == version)) {
+                    return Err(firemage_errors::upstream!(
+                        "Vault returned a different KV version"
+                    ));
+                };
                 response["data"].get("data")
             }
         }
         .and_then(serde_json::Value::as_object)
-        .ok_or_else(|| anyhow::anyhow!("Vault response has no object data"))?;
+        .ok_or_else(|| firemage_errors::upstream!("Vault response has no object data"))?;
         context.limit_ttl(provider.cache_ttl_seconds);
         let document = Document {
             fields: data.clone(),
@@ -145,7 +158,7 @@ impl Vault {
         {
             let mut segments = url
                 .path_segments_mut()
-                .map_err(|_| anyhow::anyhow!("invalid Vault origin"))?;
+                .map_err(|_| firemage_errors::invalid!("invalid Vault origin"))?;
             segments.clear().push("v1");
             for segment in source.mount.split('/') {
                 segments.push(segment);

@@ -10,7 +10,7 @@ impl RelPath {
     pub fn new(value: impl Into<String>) -> anyhow::Result<Self> {
         let value: String = value.into();
         let path = Path::new(&value);
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !value.is_empty()
                 && value.len() <= 4096
                 && !value.contains('\0')
@@ -29,8 +29,8 @@ impl RelPath {
     pub fn resolve(&self, base: &Path) -> anyhow::Result<PathBuf> {
         let base = std::fs::canonicalize(base)?;
         let path = std::fs::canonicalize(base.join(&self.0))
-            .map_err(|error| anyhow::anyhow!("{}: {error}", self.0))?;
-        anyhow::ensure!(
+            .map_err(|error| firemage_errors::invalid!("{}: {error}", self.0))?;
+        firemage_errors::ensure_valid!(
             path.starts_with(&base) && path.is_file(),
             "{} must be a regular file inside {}",
             self.0,

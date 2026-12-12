@@ -23,7 +23,9 @@ pub(crate) fn append(target: &mut Table, append: &Table, path: &str) -> anyhow::
                     .entry(key.clone())
                     .or_insert_with(|| Value::Table(Table::new()));
                 let Value::Table(slot) = slot else {
-                    anyhow::bail!("{at} is a table but the merged value is not");
+                    return Err(firemage_errors::invalid!(
+                        "{at} is a table but the merged value is not"
+                    ));
                 };
                 self::append(slot, inner, &at)?;
             }
@@ -32,11 +34,13 @@ pub(crate) fn append(target: &mut Table, append: &Table, path: &str) -> anyhow::
                     .entry(key.clone())
                     .or_insert_with(|| Value::Array(Vec::new()));
                 let Value::Array(slot) = slot else {
-                    anyhow::bail!("{at} is an array but the merged value is not");
+                    return Err(firemage_errors::invalid!(
+                        "{at} is an array but the merged value is not"
+                    ));
                 };
                 slot.extend(items.iter().cloned());
             }
-            _ => anyhow::bail!("{at} is not an array"),
+            _ => return Err(firemage_errors::invalid!("{at} is not an array")),
         }
     }
     Ok(())

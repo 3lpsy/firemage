@@ -13,8 +13,8 @@ impl VmSpec {
         let Some(keep) = self.keep_latest else {
             return Ok(());
         };
-        anyhow::ensure!(self.kind().is_job(), "keep_latest applies only to Job VMs");
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(self.kind().is_job(), "keep_latest applies only to Job VMs");
+        firemage_errors::ensure_valid!(
             (1..=MAX_KEEP_LATEST).contains(&keep),
             "keep_latest must be 1-{MAX_KEEP_LATEST}"
         );

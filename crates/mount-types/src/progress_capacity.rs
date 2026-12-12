@@ -9,21 +9,24 @@ pub fn ensure_mount_progress_capacity(attachments: &[AttachmentDefinition]) -> R
     if attachments.len() > MAX_MOUNT_STATUS_BINDINGS {
         return Err("too many mount progress bindings".into());
     }
-    let error = [
+    let codes = [
         MountErrorCode::SourceUnavailable,
         MountErrorCode::SyncRetrying,
         MountErrorCode::BindingUnavailable,
         MountErrorCode::RestartRequired,
         MountErrorCode::Removed,
-    ]
-    .into_iter()
-    .map(MountProgressError::new)
-    .max_by_key(|error| {
-        serde_json::to_vec(error)
-            .expect("fixed public error serializes")
-            .len()
-    })
-    .expect("public errors are nonempty");
+    ];
+    let mut largest = None;
+    for code in codes {
+        let error = MountProgressError::new(code);
+        let size = serde_json::to_vec(&error)
+            .map_err(|error| error.to_string())?
+            .len();
+        if largest.as_ref().is_none_or(|(length, _)| size >= *length) {
+            largest = Some((size, error));
+        }
+    }
+    let (_, error) = largest.ok_or("no public mount error codes")?;
     let token = "ffffffff-ffff-ffff-ffff-ffffffffffff".to_owned();
     let status = VmMountStatus {
         availability: MountStatusAvailability::Unavailable,
@@ -57,5 +60,4 @@ pub fn ensure_mount_progress_capacity(attachments: &[AttachmentDefinition]) -> R
 }
 
 #[cfg(test)]
-#[path = "tests/progress_capacity_tests.rs"]
 mod tests;

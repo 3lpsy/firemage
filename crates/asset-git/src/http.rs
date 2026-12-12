@@ -121,25 +121,25 @@ impl Rpc {
 }
 impl Read for Rpc {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        if self.response.is_none() {
-            self.operation.ensure_active().map_err(io::Error::other)?;
-            let result = self
-                .operation
-                .handle
-                .block_on(self.execute())
-                .map_err(|error| {
-                    self.operation.record(Cause::transport(&error, true));
-                    io::Error::other("Git HTTPS transfer failed")
-                })?;
-            if !self.advertisement {
-                crate::pack::validate_response(&result, &self.operation).map_err(|error| {
-                    self.operation.record(Cause::pack(&error));
-                    io::Error::other(error)
-                })?;
-            }
-            self.response = Some(Cursor::new(result));
+        if let Some(response) = self.response.as_mut() {
+            return response.read(buffer);
         }
-        self.response.as_mut().expect("response").read(buffer)
+        self.operation.ensure_active().map_err(io::Error::other)?;
+        let result = self
+            .operation
+            .handle
+            .block_on(self.execute())
+            .map_err(|error| {
+                self.operation.record(Cause::transport(&error, true));
+                io::Error::other("Git HTTPS transfer failed")
+            })?;
+        if !self.advertisement {
+            crate::pack::validate_response(&result, &self.operation).map_err(|error| {
+                self.operation.record(Cause::pack(&error));
+                io::Error::other(error)
+            })?;
+        }
+        self.response.insert(Cursor::new(result)).read(buffer)
     }
 }
 impl Write for Rpc {

@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use super::{machine::Machine, vm::Process};
 use anyhow::Context;
 use axum::{
@@ -111,6 +112,7 @@ impl Fixture {
             .find(|asset| asset.role == role)
             .context("public role")?;
         self.runtime
+            .assets()
             .file_asset_content(&self.users[user].id, &asset.asset_id)
             .await
     }

@@ -109,3 +109,46 @@ async fn reader_timeout_keeps_collected_diagnostics() {
         "{text}"
     );
 }
+
+#[tokio::test]
+async fn reader_failures_name_the_diagnostic_in_the_top_message() {
+    let run = |script: &str| {
+        let mut command = tokio::process::Command::new("/bin/sh");
+        command.args(["-c", script]);
+        async move {
+            let error = super::process::run(
+                &mut command,
+                &mut Vec::new(),
+                100,
+                super::process::READ_BUDGET,
+            )
+            .await
+            .unwrap_err();
+            super::process::failed(error, "debugfs stat <2>")
+        }
+    };
+    // debugfs exits 0 after a disk error: the guest's disk, reported as such with its reason.
+    let error = run(
+        "printf 'debugfs 1.47.4\\nrootfs: Bad magic number in super-block\\n\\033[2Jstat: Filesystem not open\\n' >&2",
+    )
+    .await;
+    assert_eq!(
+        error.to_string(),
+        "debugfs stat <2>: guest filesystem read failed: rootfs: Bad magic number in super-block; \\u{1b}[2Jstat: Filesystem not open"
+    );
+    assert_eq!(
+        firemage_errors::Expected::kind_of(&error),
+        Some(firemage_errors::Kind::Upstream)
+    );
+    // A reader that dies is the host's failure: no anticipated kind, but its status is named.
+    let error = run("printf 'bwrap: setting up uid map: Permission denied\\n' >&2; exit 1").await;
+    assert_eq!(
+        error.to_string(),
+        "debugfs stat <2>: guest filesystem reader exit status: 1: bwrap: setting up uid map: Permission denied"
+    );
+    assert_eq!(firemage_errors::Expected::kind_of(&error), None);
+    let long = run("head -c 4000 /dev/zero | tr '\\0' x >&2")
+        .await
+        .to_string();
+    assert!(long.len() < 600, "{long}");
+}

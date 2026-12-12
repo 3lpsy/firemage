@@ -11,11 +11,12 @@ impl Runtime {
         row: &firemage_orm::vms::Model,
         fc: &Firecracker,
     ) -> anyhow::Result<()> {
-        anyhow::ensure!(fc.state().await? == "Running", "VM must be running");
+        firemage_errors::ensure_state!(fc.state().await? == "Running", "VM must be running");
         self.services_vm_stopped(&row.id).await;
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
         self.mounts_pause(row, &spec).await?;
         fc.call("PATCH", "/vm", json!({"state":"Paused"})).await?;
+        tracing::info!(vm = %row.id, log_source = "snapshot", "vm paused");
         Ok(())
     }
 
@@ -24,12 +25,13 @@ impl Runtime {
         row: &firemage_orm::vms::Model,
         fc: &Firecracker,
     ) -> anyhow::Result<()> {
-        anyhow::ensure!(fc.state().await? == "Paused", "VM must be paused");
+        firemage_errors::ensure_state!(fc.state().await? == "Paused", "VM must be paused");
         let spec: VmSpec = serde_json::from_str(&row.spec)?;
         self.ensure_mounts_frozen(&row.id, &spec)?;
         self.mounts_preflight(&row.owner_id, &row.id, &spec).await?;
         self.services_preflight(&row.owner_id, &spec).await?;
         fc.call("PATCH", "/vm", json!({"state":"Resumed"})).await?;
+        tracing::info!(vm = %row.id, log_source = "snapshot", "vm resumed");
         self.mounts_start(row, &spec, crate::mounts::StartMode::Restore)
             .await?;
         Ok(())
@@ -55,12 +57,11 @@ impl Runtime {
         };
         let pid = row.pid;
         let message = format!("{action} failed: {error:#}");
-        tracing::warn!(vm = %row.id, action, state = %state, error = %format_args!("{error:#}"), "vm transition failed");
+        tracing::warn!(vm = %row.id, log_source = "snapshot", action, state = %state, error = %format_args!("{error:#}"), "vm transition failed");
         self.set_state(row, &state, Some(message), pid).await?;
         Ok(())
     }
 }
 
 #[cfg(test)]
-#[path = "tests/transition_tests.rs"]
 mod tests;

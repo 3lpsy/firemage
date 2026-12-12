@@ -1,5 +1,6 @@
 use crate::Runtime;
 use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_logging::Dedup;
 use firemage_wire::VmSpec;
 use std::sync::LazyLock;
@@ -36,7 +37,7 @@ impl Runtime {
                 && row
                     .process_start
                     .as_deref()
-                    .is_some_and(|start| crate::process::is_alive(peer, start));
+                    .is_some_and(|start| firemage_runtime_process::is_alive(peer, start));
             if !is_owned {
                 if FOREIGN_PEERS.is_new(&row.id, "foreign") {
                     tracing::warn!(vm = %row.id, port, peer, "guest connect rejected: peer outside VM process");
@@ -53,21 +54,18 @@ impl Runtime {
                 if byte == b'\n' {
                     break;
                 }
-                anyhow::ensure!(line.len() < 128, "invalid guest connection response");
+                if line.len() >= 128 { return Err(firemage_errors::upstream!("invalid guest connection response")); }
                 line.push(byte);
             }
-            anyhow::ensure!(
-                std::str::from_utf8(&line)
+            if !(std::str::from_utf8(&line)
                     .ok()
                     .and_then(|line| line.strip_prefix("OK "))
                     .and_then(|port| port.parse::<u32>().ok())
-                    .is_some_and(|port| port > 0),
-                "guest shell connection rejected"
-            );
+                    .is_some_and(|port| port > 0)) { return Err(firemage_errors::upstream!("guest shell connection rejected")); }
             anyhow::Ok(stream)
         })
         .await
-        .context("guest helper did not respond; verify guest vsock support and init setup")??;
+        .expected(firemage_errors::Kind::Upstream, "guest helper did not respond; verify guest vsock support and init setup")??;
         Ok(stream)
     }
 }

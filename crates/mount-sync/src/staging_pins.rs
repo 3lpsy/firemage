@@ -16,7 +16,7 @@ pub(crate) struct StagingPins {
 impl Coordinator {
     /// A fresh authoritative plan narrows pins before any content can be reused.
     pub(crate) fn prepare_staging_pins(&mut self) -> io::Result<()> {
-        let active = self.progress.active.as_ref().unwrap();
+        let active = self.progress.active()?;
         let plan = &active.plan;
         let desired: BTreeSet<_> = plan
             .operations
@@ -61,7 +61,7 @@ impl Coordinator {
         Ok(())
     }
     pub(crate) fn pin_staged(&mut self, digest: Digest) -> io::Result<()> {
-        let id = &self.progress.active.as_ref().unwrap().plan.attachment;
+        let id = &self.progress.active()?.plan.attachment;
         let count: usize = self
             .journal
             .staging

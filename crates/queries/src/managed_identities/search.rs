@@ -1,3 +1,4 @@
+use sea_orm::sea_query::ExprTrait;
 use sea_orm::sea_query::{Expr, IntoColumnRef, LikeExpr, SimpleExpr};
 
 // Search text is a literal substring; SQL wildcard characters have no special meaning.

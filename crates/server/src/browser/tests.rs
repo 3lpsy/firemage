@@ -7,12 +7,10 @@ use axum::{
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-#[path = "tests/oidc_encoding_tests.rs"]
-mod oidc_encoding_tests;
-#[path = "tests/oidc_replay_tests.rs"]
-mod oidc_replay_tests;
-#[path = "tests/oidc_restart_tests.rs"]
-mod oidc_restart_tests;
+mod oidc_encoding;
+mod oidc_replay;
+mod oidc_restart;
+mod renewal;
 
 async fn app(config: firemage_config::Server) -> App {
     let db = firemage_queries::connect("sqlite::memory:").await.unwrap();
@@ -84,12 +82,24 @@ async fn password_cookie_csrf_and_revocation() {
         .to_str()
         .unwrap()
         .to_string();
+    assert!(cookie.starts_with("__Host-firemage_session="));
     assert!(cookie.contains("HttpOnly; SameSite=Strict"));
     assert!(cookie.contains("; Secure"));
     let session = body(response).await;
     assert!(session.get("token").is_none());
     let csrf = session["csrf_token"].as_str().unwrap();
     let cookie = cookie.split(';').next().unwrap();
+    // A sibling host can plant only the unprefixed name, which an HTTPS origin never reads.
+    let planted = cookie.replacen("__Host-", "", 1);
+    let response = send(
+        &router,
+        "GET",
+        "/v1/browser/session",
+        &[("cookie", planted.as_str())],
+        Value::Null,
+    )
+    .await;
+    assert!(body(response).await["user"].is_null());
     let response = send(
         &router,
         "GET",
@@ -140,7 +150,7 @@ async fn password_cookie_csrf_and_revocation() {
             &router,
             "GET",
             "/v1/me",
-            &[("cookie", &format!("firemage_session={token}"))],
+            &[("cookie", &format!("__Host-firemage_session={token}"))],
             Value::Null
         )
         .await
@@ -256,7 +266,7 @@ async fn oidc_code_pkce_nonce_binding_and_replay() {
     }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let destination = listener.local_addr().unwrap();
-    let proxy = crate::oidc_routing_tests::proxy(destination).await;
+    let proxy = crate::tests::oidc_routing::proxy(destination).await;
     let issuer = format!("http://{destination}");
     let provider = Provider {
         issuer: issuer.clone(),
@@ -279,7 +289,7 @@ async fn oidc_code_pkce_nonce_binding_and_replay() {
         ..Default::default()
     })
     .await;
-    crate::oidc_routing_tests::select_proxy(&mut app, proxy.address).await;
+    crate::tests::oidc_routing::select_proxy(&mut app, proxy.address).await;
     firemage_queries::add_user_with_issuer(
         &app.runtime.db,
         "federated".into(),
@@ -435,6 +445,85 @@ async fn cli_oidc_exchange_accepts_each_id_token_once() {
     task.abort();
 }
 
+fn enabled_rum(site: &str) -> firemage_config::Rum {
+    firemage_config::Rum {
+        enabled: true,
+        organization: "example-org".into(),
+        client_token: "example-token".into(),
+        site: site.into(),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn rum_rides_on_signed_in_sessions_only() {
+    let app = app(firemage_config::Server {
+        public_url: Some("https://console.example.test".into()),
+        rum: Some(enabled_rum("")),
+        ..Default::default()
+    })
+    .await;
+    let router = router(app);
+    let anonymous = body(send(&router, "GET", "/v1/browser/session", &[], json!({})).await).await;
+    assert!(anonymous["user"].is_null());
+    assert!(anonymous["rum"].is_null());
+    let input = json!({"username":"operator", "password":"test-password-123"});
+    let login = send(
+        &router,
+        "POST",
+        "/v1/browser/login",
+        &[("origin", "https://console.example.test")],
+        input,
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::OK);
+    let session = body(login).await;
+    assert!(session["user"].is_object());
+    assert_eq!(session["rum"]["organization"], "example-org");
+    assert_eq!(session["rum"]["client_token"], "example-token");
+    assert_eq!(session["rum"]["site"], "");
+    assert_eq!(session["rum"]["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(session["rum"]["tracing_enabled"], false);
+}
+
+#[tokio::test]
+async fn rum_is_absent_while_off() {
+    let app = app(firemage_config::Server {
+        public_url: Some("https://console.example.test".into()),
+        ..Default::default()
+    })
+    .await;
+    let input = json!({"username":"operator", "password":"test-password-123"});
+    let login = send(
+        &router(app),
+        "POST",
+        "/v1/browser/login",
+        &[("origin", "https://console.example.test")],
+        input,
+    )
+    .await;
+    assert!(body(login).await["rum"].is_null());
+}
+
+#[tokio::test]
+async fn a_rum_site_joins_connect_src_and_nothing_else() {
+    let policy = |rum: firemage_config::Rum| {
+        crate::browser::content_security_policy(&rum)
+            .to_str()
+            .unwrap()
+            .to_owned()
+    };
+    let neutral = policy(firemage_config::Rum::default());
+    assert!(neutral.contains("; connect-src 'self'; "), "{neutral}");
+    assert_eq!(policy(enabled_rum("")), neutral);
+    let with_site = policy(enabled_rum("rum.example:8443"));
+    assert!(
+        with_site.contains("; connect-src 'self' https://rum.example:8443; "),
+        "{with_site}"
+    );
+    assert_eq!(with_site.replace(" https://rum.example:8443", ""), neutral);
+}
+
 #[tokio::test]
 async fn invalid_browser_requests_retain_security_headers() {
     let router = router(app(firemage_config::Server::default()).await);
@@ -470,4 +559,27 @@ async fn oidc_rejects_invalid_custom_ca_before_contacting_provider() {
     .await;
     let error = crate::oidc::discovery(&app).await.unwrap_err();
     assert!(format!("{error:#}").contains("invalid OIDC CA certificate"));
+}
+
+#[tokio::test]
+async fn rum_advertises_the_initialized_trace_runtime_without_exposing_export_settings() {
+    let mut app = app(firemage_config::Server {
+        public_url: Some("https://console.example.test".into()),
+        rum: Some(enabled_rum("")),
+        ..Default::default()
+    })
+    .await;
+    app.tracing_enabled = true;
+    let login = send(
+        &router(app),
+        "POST",
+        "/v1/browser/login",
+        &[("origin", "https://console.example.test")],
+        json!({"username":"operator","password":"test-password-123"}),
+    )
+    .await;
+    let session = body(login).await;
+    assert_eq!(session["rum"]["tracing_enabled"], true);
+    assert!(session["rum"].get("headers_file").is_none());
+    assert!(session["rum"].get("endpoint").is_none());
 }

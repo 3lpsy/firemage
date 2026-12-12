@@ -59,7 +59,7 @@ impl OutboundDnsDelegation {
     /// Checks IDs and hosts; the config crate also checks usernames and aliases by their rules.
     pub fn validate(&self) -> anyhow::Result<()> {
         for id in [self.owner.id(), self.proxy.id()].into_iter().flatten() {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 id.len() == 36
                     && id.bytes().enumerate().all(|(index, byte)| {
                         if [8, 13, 18, 23].contains(&index) {
@@ -71,7 +71,7 @@ impl OutboundDnsDelegation {
                 "DNS delegation requires lowercase canonical owner and proxy IDs"
             );
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !self.hosts.is_empty() && self.hosts.len() <= 128,
             "DNS delegation requires 1-128 hosts"
         );

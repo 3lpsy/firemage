@@ -15,5 +15,4 @@ pub fn vm_status(vm: &Value) -> String {
 }
 
 #[cfg(test)]
-#[path = "tests/vm_shutdown_tests.rs"]
 mod tests;

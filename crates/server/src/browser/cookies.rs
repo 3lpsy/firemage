@@ -7,8 +7,23 @@ use axum::{
     response::Response,
 };
 
-pub(crate) const SESSION_COOKIE: &str = "firemage_session";
-pub(super) const OIDC_COOKIE: &str = "firemage_oidc";
+/// The browser session and OIDC state cookies. On an HTTPS origin their names take the
+/// `__Host-` prefix, which browsers refuse from any other host, so a sibling cannot plant one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Cookie {
+    Session,
+    Oidc,
+}
+impl Cookie {
+    pub(crate) fn name(self, app: &App) -> &'static str {
+        match (self, is_https(app)) {
+            (Self::Session, true) => "__Host-firemage_session",
+            (Self::Session, false) => "firemage_session",
+            (Self::Oidc, true) => "__Host-firemage_oidc",
+            (Self::Oidc, false) => "firemage_oidc",
+        }
+    }
+}
 
 pub(crate) fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     let mut values = headers
@@ -41,16 +56,21 @@ pub(super) fn origin(app: &App) -> Result<String> {
         )
     });
     let url = reqwest::Url::parse(&value).map_err(anyhow::Error::from)?;
-    crate::ensure!(
-        url.scheme() == "https"
-            || (url.scheme() == "http"
-                && url.host_str().is_some_and(|host| host == "localhost"
+    // The public URL is host configuration, so a bad one is the host's failure.
+    let is_allowed = url.scheme() == "https"
+        || (url.scheme() == "http"
+            && url.host_str().is_some_and(|host| {
+                host == "localhost"
                     || host
                         .trim_matches(['[', ']'])
                         .parse::<std::net::IpAddr>()
-                        .is_ok_and(|ip| ip.to_canonical().is_loopback()))),
-        "browser login requires an HTTPS public URL or loopback HTTP"
-    );
+                        .is_ok_and(|ip| ip.to_canonical().is_loopback())
+            }));
+    if !is_allowed {
+        return Err(
+            anyhow::anyhow!("browser login requires an HTTPS public URL or loopback HTTP").into(),
+        );
+    }
     Ok(url.origin().ascii_serialization())
 }
 
@@ -87,19 +107,48 @@ pub(crate) fn ensure_csrf(app: &App, headers: &HeaderMap, token: &str) -> Result
     Ok(())
 }
 
-pub(super) fn set_cookie(app: &App, name: &str, token: &str, ttl: i64) -> Result<String> {
+fn is_https(app: &App) -> bool {
+    origin(app).is_ok_and(|origin| origin.starts_with("https:"))
+}
+
+pub(super) fn set_cookie(app: &App, cookie: Cookie, token: &str, ttl: i64) -> Result<String> {
     let secure = if origin(app)?.starts_with("https:") {
         "; Secure"
     } else {
         ""
     };
-    let same_site = if name == OIDC_COOKIE { "Lax" } else { "Strict" };
+    let same_site = if cookie == Cookie::Oidc {
+        "Lax"
+    } else {
+        "Strict"
+    };
+    let name = cookie.name(app);
     Ok(format!(
         "{name}={token}; Path=/; HttpOnly; SameSite={same_site}; Max-Age={ttl}{secure}"
     ))
 }
 
-pub(crate) async fn security_headers(mut response: Response) -> Response {
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+/// Built once at startup. A RUM site joins `connect-src`; without one the policy is unchanged.
+pub(crate) fn content_security_policy(rum: &firemage_config::Rum) -> axum::http::HeaderValue {
+    match rum.connect_origin() {
+        Some(origin) => axum::http::HeaderValue::from_str(&CONTENT_SECURITY_POLICY.replacen(
+            "connect-src 'self';",
+            &format!("connect-src 'self' {origin};"),
+            1,
+        ))
+        .unwrap_or(axum::http::HeaderValue::from_static(
+            CONTENT_SECURITY_POLICY,
+        )),
+        None => axum::http::HeaderValue::from_static(CONTENT_SECURITY_POLICY),
+    }
+}
+
+pub(crate) async fn security_headers(
+    axum::extract::State(policy): axum::extract::State<axum::http::HeaderValue>,
+    mut response: Response,
+) -> Response {
     let headers = response.headers_mut();
     for (name, value) in [
         ("x-content-type-options", "nosniff"),
@@ -109,15 +158,14 @@ pub(crate) async fn security_headers(mut response: Response) -> Response {
             "permissions-policy",
             "camera=(), microphone=(), geolocation=()",
         ),
-        (
-            "content-security-policy",
-            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-        ),
         ("cache-control", "no-store"),
     ] {
         headers
             .entry(axum::http::HeaderName::from_static(name))
             .or_insert(axum::http::HeaderValue::from_static(value));
     }
+    headers
+        .entry(axum::http::header::CONTENT_SECURITY_POLICY)
+        .or_insert(policy);
     response
 }

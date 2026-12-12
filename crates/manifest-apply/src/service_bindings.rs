@@ -8,9 +8,10 @@ async fn plan(
     runtime: &Runtime,
     owner: &str,
     document: &ManifestDocument,
+    pending: &BTreeSet<String>,
 ) -> Result<Vec<Change>, Failure> {
     document.validate(true)?;
-    super::services::preflight(runtime, owner, document).await?;
+    super::services::preflight(runtime, owner, document, pending).await?;
     let maps = runtime.service_maps(owner).await?;
     let mut changes = Vec::new();
     let mut included = BTreeSet::new();
@@ -18,7 +19,9 @@ async fn plan(
         let name = &vm.config.vm.name;
         let rows = firemage_queries::vms_by_name(&runtime.db, owner, name).await?;
         if rows.len() > 1 {
-            return Err(at(name)(anyhow::anyhow!("ambiguous VM name {name:?}")));
+            return Err(at(name)(firemage_errors::conflict!(
+                "ambiguous VM name {name:?}"
+            )));
         }
         let Some(row) = rows.into_iter().next() else {
             continue;
@@ -31,13 +34,17 @@ async fn plan(
             let map = maps
                 .iter()
                 .find(|map| map.id == attachment.service_map_id)
-                .ok_or_else(|| at(name)(anyhow::anyhow!("service map is unavailable")))?;
+                .ok_or_else(|| {
+                    at(name)(firemage_errors::conflict!("service map is unavailable"))
+                })?;
             let route = map
                 .definition
                 .routes
                 .iter()
                 .find(|route| route.id == attachment.route_id)
-                .ok_or_else(|| at(name)(anyhow::anyhow!("service route is unavailable")))?;
+                .ok_or_else(|| {
+                    at(name)(firemage_errors::conflict!("service route is unavailable"))
+                })?;
             held.insert((map.definition.alias.as_str(), route.name.as_str()));
             if vm
                 .config
@@ -76,7 +83,9 @@ async fn plan(
                 .iter()
                 .find(|route| route.id == binding.route_id)
                 .ok_or_else(|| {
-                    at(&map.definition.alias)(anyhow::anyhow!("service route is unavailable"))
+                    at(&map.definition.alias)(firemage_errors::conflict!(
+                        "service route is unavailable"
+                    ))
                 })?;
             let removed =
                 next.is_some_and(|next| !next.routes.iter().any(|next| next.name == route.name));
@@ -86,7 +95,7 @@ async fn plan(
                 })
             });
             if removed || reassigned {
-                return Err(at(&map.definition.alias)(anyhow::anyhow!(
+                return Err(at(&map.definition.alias)(firemage_errors::conflict!(
                     "service route {:?} is attached to a VM outside this manifest",
                     route.name
                 )));
@@ -106,8 +115,9 @@ pub(crate) async fn ensure_valid(
     runtime: &Runtime,
     owner: &str,
     document: &ManifestDocument,
+    pending: &BTreeSet<String>,
 ) -> anyhow::Result<()> {
-    plan(runtime, owner, document)
+    plan(runtime, owner, document, pending)
         .await
         .map(|_| ())
         .map_err(|failure| failure.source)
@@ -119,10 +129,12 @@ pub(crate) async fn prepare(
     document: &ManifestDocument,
     applied: &mut ManifestApplied,
     options: ImportOptions,
+    mode: crate::Mode<'_>,
 ) -> Result<(), Failure> {
-    let changes = plan(runtime, owner, document).await?;
+    let changes = plan(runtime, owner, document, &BTreeSet::new()).await?;
     for Change { name, id, config } in changes {
-        let resource = crate::vms::converge(runtime, owner, &name, config, &id, options).await?;
+        let resource =
+            crate::vms::converge(runtime, owner, &name, config, &id, options, mode).await?;
         crate::vms::record(&mut applied.vms, resource);
     }
     Ok(())

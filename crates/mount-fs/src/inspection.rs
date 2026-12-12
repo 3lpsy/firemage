@@ -70,7 +70,7 @@ impl FilesystemEndpoint {
                     libc::O_RDONLY | libc::O_NONBLOCK,
                 )?);
                 let opened = sys::stat(file.as_raw_fd())?;
-                if !sys::same(&before, &opened) {
+                if !sys::is_same(&before, &opened) {
                     return Err(changed("file changed during mount scan"));
                 }
                 EntryKind::File {
@@ -83,7 +83,7 @@ impl FilesystemEndpoint {
                 return Err(changed("special file replaced an observed entry"));
             }
         };
-        if !sys::same(&before, &sys::stat_at(parent.as_raw_fd(), &name)?) {
+        if !sys::is_same(&before, &sys::stat_at(parent.as_raw_fd(), &name)?) {
             return Err(changed("entry changed during mount scan"));
         }
         let modified_ns = before
@@ -108,15 +108,15 @@ impl FilesystemEndpoint {
                     libc::O_RDONLY | libc::O_NONBLOCK,
                 )?;
                 let opened = sys::stat(fd.as_raw_fd())?;
-                if !sys::same(&before, &opened) {
+                if !sys::is_same(&before, &opened) {
                     return Err(changed("file changed before extended-attribute read"));
                 }
                 if matches!(kind, EntryKind::File { .. }) {
                     Self::ensure_link_proof(&opened, hardlinks)?;
                 }
                 let attributes = self.read_xattrs(fd.as_raw_fd())?;
-                if !sys::same(&opened, &sys::stat(fd.as_raw_fd())?)
-                    || !sys::same(&before, &sys::stat_at(parent.as_raw_fd(), &name)?)
+                if !sys::is_same(&opened, &sys::stat(fd.as_raw_fd())?)
+                    || !sys::is_same(&before, &sys::stat_at(parent.as_raw_fd(), &name)?)
                 {
                     return Err(changed("entry changed during extended-attribute read"));
                 }

@@ -38,9 +38,7 @@ impl HostBluetoothBackend {
             BluetoothRequest::Connect { .. } => {
                 let device = target.device.as_ref().ok_or(BluetoothFailure::Denied)?;
                 let owner = self
-                    .leases
-                    .lock()
-                    .unwrap()
+                    .leases()?
                     .controls
                     .get(&device.id)
                     .map(|lease| lease.authority);
@@ -51,7 +49,10 @@ impl HostBluetoothBackend {
                     if self.connected(target).await? {
                         return Ok(BluetoothReply::Empty);
                     }
-                    self.inventory.write().unwrap().disconnect(&device.path);
+                    self.inventory
+                        .write()
+                        .map_err(|_| anyhow::anyhow!("Bluetooth inventory unavailable"))?
+                        .disconnect(&device.path);
                     self.retire();
                     return Err(BluetoothFailure::Unavailable.into());
                 }
@@ -63,7 +64,7 @@ impl HostBluetoothBackend {
                     activation.rejected(&error);
                     return Err(error);
                 }
-                self.leases.lock().unwrap().controls.insert(
+                self.leases()?.controls.insert(
                     device.id,
                     Control {
                         device: device.clone(),
@@ -79,7 +80,10 @@ impl HostBluetoothBackend {
                     return Err(error);
                 }
                 if let Some(device) = &target.device {
-                    self.inventory.write().unwrap().disconnect(&device.path);
+                    self.inventory
+                        .write()
+                        .map_err(|_| anyhow::anyhow!("Bluetooth inventory unavailable"))?
+                        .disconnect(&device.path);
                 }
                 self.retire();
                 activation.commit();
@@ -123,16 +127,17 @@ impl HostBluetoothBackend {
         self.ensure_current(target)?;
         let device = target.device.as_ref().ok_or(BluetoothFailure::Denied)?;
         let owner = self
-            .leases
-            .lock()
-            .unwrap()
+            .leases()?
             .controls
             .get(&device.id)
             .filter(|lease| lease.device == *device)
             .map(|lease| lease.authority);
         let connected = self.connected(target).await?;
         if !connected {
-            self.inventory.write().unwrap().disconnect(&device.path);
+            self.inventory
+                .write()
+                .map_err(|_| anyhow::anyhow!("Bluetooth inventory unavailable"))?
+                .disconnect(&device.path);
             self.retire();
             return Err(BluetoothFailure::Unavailable.into());
         }
@@ -150,12 +155,7 @@ impl HostBluetoothBackend {
         fence: &HardwareFence,
     ) -> Result<()> {
         if enabled {
-            let first = !self
-                .leases
-                .lock()
-                .unwrap()
-                .notifications
-                .contains_key(&target.id);
+            let first = !self.leases()?.notifications.contains_key(&target.id);
             if first {
                 let mut activation = Activation::new(self);
                 let reply = match self.call(target, "StartNotify", &(), Some(fence)).await {
@@ -166,7 +166,7 @@ impl HostBluetoothBackend {
                     }
                 };
                 self.ensure_control(authority, target).await?;
-                self.leases.lock().unwrap().notifications.insert(
+                self.leases()?.notifications.insert(
                     target.id,
                     Notification {
                         target: target.clone(),
@@ -177,9 +177,7 @@ impl HostBluetoothBackend {
                 );
                 activation.commit();
             }
-            self.leases
-                .lock()
-                .unwrap()
+            self.leases()?
                 .notifications
                 .get_mut(&target.id)
                 .ok_or(BluetoothFailure::Unavailable)?
@@ -187,14 +185,14 @@ impl HostBluetoothBackend {
                 .insert(authority);
         } else {
             let last = {
-                let mut leases = self.leases.lock().unwrap();
+                let mut leases = self.leases()?;
                 leases
                     .notifications
                     .get_mut(&target.id)
                     .is_some_and(|lease| lease.owners.remove(&authority) && lease.owners.is_empty())
             };
             if last {
-                self.leases.lock().unwrap().notifications.remove(&target.id);
+                self.leases()?.notifications.remove(&target.id);
                 let mut activation = Activation::new(self);
                 self.call(target, "StopNotify", &(), Some(fence)).await?;
                 activation.commit();

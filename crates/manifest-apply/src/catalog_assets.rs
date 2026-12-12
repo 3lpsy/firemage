@@ -1,5 +1,5 @@
 use crate::error::{Failure, at};
-use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_runtime::Runtime;
 use firemage_wire::{
     AppliedAction, AppliedResource, FileAssetGitImport, FileAssetImport, FileAssetSourceUpdate,
@@ -12,6 +12,7 @@ pub(crate) async fn assets(
     owner: &str,
     document: &ManifestDocument,
     applied: &mut ManifestApplied,
+    mode: crate::Mode<'_>,
 ) -> Result<(), Failure> {
     let existing = firemage_queries::file_assets(&runtime.db, owner).await?;
     for original in &document.assets {
@@ -20,6 +21,12 @@ pub(crate) async fn assets(
         let key = asset.alias.as_str();
         let previous = existing.iter().find(|row| row.alias == asset.alias);
         let Some(url) = &asset.url else {
+            if previous.is_none() && mode.is_pending_asset(key) {
+                applied
+                    .assets
+                    .push(AppliedResource::new(key, None, AppliedAction::Created));
+                continue;
+            }
             let current = previous
                 .ok_or_else(|| anyhow::Error::new(firemage_queries::NotFound("asset")))
                 .map_err(at(key))?;
@@ -38,7 +45,7 @@ pub(crate) async fn assets(
         let connection = asset
             .connection
             .clone()
-            .context("remote asset requires an explicit connection")
+            .context_invalid("remote asset requires an explicit connection")
             .map_err(at(key))?;
         let expected = RemoteResourceSource {
             auth: asset.auth.clone(),
@@ -57,7 +64,7 @@ pub(crate) async fn assets(
                 filename: asset
                     .filename
                     .clone()
-                    .context("URL asset needs a filename")?,
+                    .context_invalid("URL asset needs a filename")?,
                 url: url.clone(),
                 sha256: asset.sha256.clone(),
             })
@@ -72,7 +79,7 @@ pub(crate) async fn assets(
             let source = recorded
                 .as_ref()
                 .map(|row| -> anyhow::Result<_> {
-                    anyhow::ensure!(
+                    firemage_errors::ensure_valid!(
                         row.owner_id == owner,
                         "asset source belongs to another owner"
                     );
@@ -93,18 +100,21 @@ pub(crate) async fn assets(
                     .is_some_and(|name| *name != current.filename);
             if source.as_ref() == Some(&expected) && !is_pin_changed && !is_filename_changed {
                 (current.id.clone(), AppliedAction::Unchanged)
+            } else if mode.is_plan() {
+                (current.id.clone(), AppliedAction::Updated)
             } else {
                 if source.as_ref().is_some_and(|source| source.git.is_some()) != asset.git.is_some()
                 {
-                    return Err(at(key)(anyhow::anyhow!(
+                    return Err(at(key)(firemage_errors::invalid!(
                         "changing between a file and Git source requires a new asset"
                     )));
                 }
                 if asset.git.is_some() {
                     let row = recorded
-                        .context("Git asset source is missing")
+                        .context_invalid("Git asset source is missing")
                         .map_err(at(key))?;
                     runtime
+                        .assets()
                         .update_file_asset_source(
                             owner,
                             &current.id,
@@ -124,6 +134,7 @@ pub(crate) async fn assets(
                         .map_err(at(key))?;
                 } else {
                     runtime
+                        .assets()
                         .replace_file_asset_from_url(
                             owner,
                             &current.id,
@@ -134,9 +145,15 @@ pub(crate) async fn assets(
                 }
                 (current.id.clone(), AppliedAction::Updated)
             }
+        } else if mode.is_plan() {
+            applied
+                .assets
+                .push(AppliedResource::new(key, None, AppliedAction::Created));
+            continue;
         } else {
             let created = if let Some(git) = asset.git.clone() {
                 runtime
+                    .assets()
                     .import_git_asset(
                         owner,
                         FileAssetGitImport {
@@ -151,6 +168,7 @@ pub(crate) async fn assets(
                     .map_err(at(key))?
             } else {
                 runtime
+                    .assets()
                     .import_file_asset(owner, import_url().map_err(at(key))?)
                     .await
                     .map_err(at(key))?

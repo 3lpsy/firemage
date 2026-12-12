@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{ImportRequest, ImportResponse};
 use firemage_worker_sandbox::{LaunchConfig, WorkerProgram, channel};
 use std::{
@@ -30,12 +31,11 @@ impl Importer {
     }
     pub async fn import(&self, input: &ImportRequest) -> anyhow::Result<ImportResponse> {
         let slots = SLOTS.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(2)));
-        let _permit = slots
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| anyhow::anyhow!("credential import capacity is busy; retry shortly"))?;
+        let _permit = slots.clone().try_acquire_owned().map_err(|_| {
+            firemage_errors::unavailable!("credential import capacity is busy; retry shortly")
+        })?;
         let encoded = Zeroizing::new(serde_json::to_vec(input)?);
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             encoded.len() <= MAX_MESSAGE,
             "credential import request is too large"
         );
@@ -93,7 +93,8 @@ impl Importer {
         stream.read_exact(&mut output)?;
         let response: Result<ImportResponse, String> = serde_json::from_slice(&output)
             .map_err(|_| anyhow::anyhow!("credential worker returned an invalid response"))?;
-        response.map_err(anyhow::Error::msg)
+        // The worker answers with text only when it refused the submitted material.
+        response.map_err(|error| firemage_errors::invalid!("{error}"))
     }
 }
 pub fn run_inherited() -> anyhow::Result<()> {

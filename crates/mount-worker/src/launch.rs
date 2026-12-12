@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::control::{Command as WorkerCommand, Reply};
 use crate::{WorkerConfig, WorkerHandle};
 use std::collections::BTreeSet;
@@ -11,6 +12,7 @@ use std::time::Duration;
 pub(crate) fn spawn(
     config: WorkerConfig,
     control: crate::LaunchControl,
+    audit: std::time::Duration,
 ) -> io::Result<WorkerHandle> {
     control.ensure_active()?;
     crate::security::address_space_bytes(config.address_space_mib)?;
@@ -214,6 +216,7 @@ pub(crate) fn spawn(
             definition: Box::new(config.definition),
             pending_ignores: config.pending_ignores,
             local_root,
+            audit_seconds: audit.as_secs(),
         },
         None,
         control.deadline(),

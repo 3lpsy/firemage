@@ -1,10 +1,7 @@
 mod alias;
-mod asset_policy;
 mod asset_source;
-mod asset_source_validation;
-pub use asset_policy::*;
 pub use asset_source::*;
-pub use asset_source_validation::{normalize_git_url, validate_git_url};
+pub use firemage_wire_assets::*;
 mod auth;
 mod kind;
 mod network;
@@ -21,18 +18,6 @@ pub use vm::*;
 pub use vm_config::*;
 pub use workload::*;
 
-pub fn ensure_name(value: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        !value.is_empty()
-            && value.len() <= 64
-            && value
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
-        "name must contain 1-64 letters, digits, underscores or hyphens"
-    );
-    Ok(())
-}
-
 mod secret;
 pub use secret::*;
 
@@ -46,6 +31,9 @@ pub use boot::*;
 mod security;
 pub use security::*;
 
+mod database;
+pub use database::DatabaseJournal;
+
 mod kernel;
 pub use kernel::*;
 
@@ -58,6 +46,8 @@ mod terminal;
 pub use terminal::*;
 mod shell;
 pub use shell::*;
+mod shell_definitions;
+pub use shell_definitions::*;
 mod shell_launch;
 pub use shell_launch::*;
 mod shell_listing;
@@ -119,8 +109,7 @@ pub use service_event::*;
 pub use firemage_hardware_types::*;
 
 #[cfg(test)]
-#[path = "tests/redaction_tests.rs"]
-mod redaction_tests;
+mod tests;
 
 mod pagination;
 pub use pagination::*;
@@ -137,3 +126,6 @@ pub use policy_attachments::{MAX_EGRESS_POLICIES, PolicyAttachments};
 
 mod resource_source;
 pub use resource_source::{RemoteResourceSource, ResourceSourceKind, ResourceSourceView};
+
+mod updater;
+pub use updater::*;

@@ -7,6 +7,8 @@ pub use validation::*;
 #[cfg(feature = "runtime")]
 mod signing;
 #[cfg(feature = "runtime")]
+pub use firemage_redact::Secret;
+#[cfg(feature = "runtime")]
 pub use signing::*;
 
 #[cfg(feature = "runtime")]

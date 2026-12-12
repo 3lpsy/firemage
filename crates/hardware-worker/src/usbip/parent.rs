@@ -31,7 +31,12 @@ pub struct RawUsbWorker {
 
 impl RawUsbWorker {
     pub fn status(&self) -> RawUsbWorkerStatus {
-        let mut status = self.status.lock().unwrap();
+        let Ok(mut status) = self.status.lock() else {
+            self.revoke();
+            let mut status = RawUsbWorkerStatus::default();
+            status.fail("USB worker status unavailable");
+            return status;
+        };
         status.counters.merge(&self.counters.snapshot());
         status.clone()
     }
@@ -42,12 +47,20 @@ impl RawUsbWorker {
     }
 
     pub fn is_running(&self) -> bool {
-        !self.cancel.is_cancelled() && self.status.lock().unwrap().phase == RawUsbPhase::Running
+        !self.cancel.is_cancelled()
+            && self
+                .status
+                .lock()
+                .is_ok_and(|status| status.phase == RawUsbPhase::Running)
     }
 
     pub async fn shutdown(&self) {
         self.revoke();
-        let task = self.task.lock().unwrap().take();
+        let task = self
+            .task
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         if let Some(task) = task {
             let _ = task.await;
         }
@@ -56,7 +69,11 @@ impl RawUsbWorker {
     // Keep child ownership through kill: a reused numeric PID must never become our revocation target.
     pub fn revoke(&self) {
         self.cancel.cancel();
-        let _ = self.process.lock().unwrap().kill();
+        let _ = self
+            .process
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .kill();
     }
 }
 

@@ -1,0 +1,14 @@
+[package]
+name = "firemage-webui-view-activity"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dioxus = { workspace = true }
+serde_json = { workspace = true }
+firemage-webui-provider-api = { workspace = true }
+firemage-webui-component-controls = { workspace = true }
+
+[lints]
+workspace = true

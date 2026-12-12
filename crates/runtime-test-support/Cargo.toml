@@ -1,0 +1,27 @@
+[package]
+name = "firemage-runtime-test-support"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+firemage-config = { workspace = true }
+firemage-egress-proxy = { workspace = true }
+firemage-guest-control-protocol = { workspace = true }
+firemage-network = { workspace = true }
+firemage-orm = { workspace = true }
+firemage-outbound = { workspace = true }
+firemage-queries = { workspace = true }
+firemage-runtime-host = { workspace = true }
+firemage-request-signing = { workspace = true, features = ["runtime"] }
+firemage-runtime-host-checks = { workspace = true }
+firemage-wire = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+
+[lints]
+workspace = true

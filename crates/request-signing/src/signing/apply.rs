@@ -18,7 +18,8 @@ impl std::error::Error for CredentialUnavailable {}
 
 #[async_trait::async_trait]
 pub trait SecretResolver: Send + Sync {
-    async fn resolve(&self, name: &str) -> anyhow::Result<String>;
+    /// The named secret, redacted when formatted; consumers read it with `expose`.
+    async fn resolve(&self, name: &str) -> anyhow::Result<firemage_redact::Secret<String>>;
 
     async fn resolve_aws(&self, _: &str) -> anyhow::Result<crate::ResolvedAwsSigning> {
         anyhow::bail!("AWS provider resolution is not authorized here")
@@ -33,10 +34,7 @@ pub trait SecretResolver: Send + Sync {
     async fn resolve_batch(&self, names: &[String]) -> anyhow::Result<crate::ResolvedSecrets> {
         let mut values = BTreeMap::new();
         for name in names {
-            values.insert(
-                name.clone(),
-                firemage_redact::Secret::new(self.resolve(name).await?),
-            );
+            values.insert(name.clone(), self.resolve(name).await?);
         }
         Ok(crate::ResolvedSecrets {
             values,
@@ -63,7 +61,7 @@ pub async fn resolve(
                 .resolve(secret)
                 .await
                 .map_err(|_| CredentialUnavailable)?;
-            Ok(format!("{prefix}{value}"))
+            Ok(format!("{prefix}{}", value.expose()))
         }
     }
 }
@@ -183,7 +181,7 @@ pub async fn apply(
                     hex::encode(Sha256::digest(body))
                 );
                 let key = resolve(key, captured).await?;
-                let signature = hmac(key.as_bytes(), canonical.as_bytes());
+                let signature = hmac(key.as_bytes(), canonical.as_bytes())?;
                 set_header(headers, "x-firemage-date", &timestamp)?;
                 set_header(
                     headers,
@@ -201,10 +199,11 @@ pub async fn apply(
     }
     Ok(())
 }
-pub(super) fn hmac(key: &[u8], value: &[u8]) -> Vec<u8> {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts any key size");
+pub(super) fn hmac(key: &[u8], value: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(key)
+        .map_err(|_| anyhow::anyhow!("invalid HMAC signing key"))?;
     mac.update(value);
-    mac.finalize().into_bytes().to_vec()
+    Ok(mac.finalize().into_bytes().to_vec())
 }
 pub(super) fn set_header(headers: &mut HeaderMap, name: &str, value: &str) -> anyhow::Result<()> {
     let name = http::header::HeaderName::from_bytes(name.as_bytes())

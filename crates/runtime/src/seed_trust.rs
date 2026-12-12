@@ -56,5 +56,4 @@ fi
 "#;
 
 #[cfg(test)]
-#[path = "tests/seed_trust_tests.rs"]
 mod tests;

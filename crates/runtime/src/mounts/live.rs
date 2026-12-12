@@ -3,6 +3,7 @@ use firemage_guest_control_protocol::{Binding, Command, Status};
 use firemage_mount_types::Direction;
 use firemage_wire::VmSpec;
 use std::collections::BTreeMap;
+use tracing::Instrument;
 
 impl Runtime {
     pub(crate) async fn live_mount_bindings(
@@ -53,8 +54,27 @@ impl Runtime {
         candidate: &VmSpec,
         journal: &mut Journal,
     ) -> anyhow::Result<()> {
-        self.begin_live_mount_phase(&row.id);
-        let result = tokio::time::timeout_at(self.live_mount_deadline(&row.id), async {
+        super::logged::logged(&row.id, "live freeze", async {
+            self.begin_live_mount_phase(&row.id);
+            let result = self
+                .freeze_live_mounts_within(row, previous, candidate, journal)
+                .await;
+            self.end_live_mount_phase(&row.id);
+            result.map_err(|_| {
+                firemage_errors::upstream!("mount synchronization phase exceeded 60 seconds")
+            })?
+        })
+        .await
+    }
+
+    async fn freeze_live_mounts_within(
+        &self,
+        row: &firemage_orm::vms::Model,
+        previous: &VmSpec,
+        candidate: &VmSpec,
+        journal: &mut Journal,
+    ) -> Result<anyhow::Result<()>, tokio::time::error::Elapsed> {
+        tokio::time::timeout_at(self.live_mount_deadline(&row.id), async {
             let status = self.guest_control_status(row, previous).await?;
             if self
                 .live_mount_bindings(row, candidate, &status, &journal.generations)
@@ -91,9 +111,7 @@ impl Runtime {
             }
             anyhow::Ok(())
         })
-        .await;
-        self.end_live_mount_phase(&row.id);
-        result.map_err(|_| anyhow::anyhow!("mount synchronization phase exceeded 60 seconds"))?
+        .await
     }
 
     pub(crate) async fn apply_live_mounts(
@@ -102,8 +120,29 @@ impl Runtime {
         spec: &VmSpec,
         journal: &mut Journal,
     ) -> anyhow::Result<()> {
-        self.begin_live_mount_phase(&row.id);
-        let result = tokio::time::timeout_at(self.live_mount_deadline(&row.id), async {
+        super::logged::logged(&row.id, "live apply", async {
+            self.begin_live_mount_phase(&row.id);
+            let result = self.apply_live_mounts_within(row, spec, journal).await;
+            self.end_live_mount_phase(&row.id);
+            result.map_err(|_| {
+                firemage_errors::upstream!("mount synchronization phase exceeded 60 seconds")
+            })??;
+            // A newly attached mount's worker lines now also belong to this VM.
+            for attachment in &spec.mounts {
+                self.refresh_mount_worker_logs(&attachment.mount_id).await?;
+            }
+            anyhow::Ok(())
+        })
+        .await
+    }
+
+    async fn apply_live_mounts_within(
+        &self,
+        row: &firemage_orm::vms::Model,
+        spec: &VmSpec,
+        journal: &mut Journal,
+    ) -> Result<anyhow::Result<()>, tokio::time::error::Elapsed> {
+        tokio::time::timeout_at(self.live_mount_deadline(&row.id), async {
             let status = self.guest_control_status(row, spec).await?;
             let bindings = self
                 .live_mount_bindings(row, spec, &status, &journal.generations)
@@ -136,9 +175,7 @@ impl Runtime {
             self.save_update_journal(journal)?;
             anyhow::Ok(())
         })
-        .await;
-        self.end_live_mount_phase(&row.id);
-        result.map_err(|_| anyhow::anyhow!("mount synchronization phase exceeded 60 seconds"))?
+        .await
     }
 
     pub(crate) async fn reconcile_mount_bindings(
@@ -150,7 +187,7 @@ impl Runtime {
     ) -> anyhow::Result<()> {
         let run = self
             .guest_mount_run_identity(row)?
-            .ok_or_else(|| anyhow::anyhow!("compatible mount run is unavailable"))?;
+            .ok_or_else(|| firemage_errors::conflict!("compatible mount run is unavailable"))?;
         let supervisor = self.ensure_mount_supervisor(row, spec, &run, false).await?;
         let requests = self
             .enqueue_mount_bindings(
@@ -169,6 +206,19 @@ impl Runtime {
     }
 
     pub(crate) async fn detach_live_mount(&self, vm: &str, mount: &str) -> anyhow::Result<()> {
+        let unit =
+            firemage_trace_context::Unit::new(firemage_trace_context::Operation::MountDetach)
+                .with_vm(vm);
+        let detach = unit.run_result(self.detach_live_mount_stream(vm, mount));
+        super::logged::logged(
+            vm,
+            "detach",
+            detach.instrument(tracing::debug_span!("detach", mount)),
+        )
+        .await
+    }
+
+    async fn detach_live_mount_stream(&self, vm: &str, mount: &str) -> anyhow::Result<()> {
         self.untrack_mount_stream(vm, mount);
         if let Ok(worker) = self.mount_worker(mount).await {
             let id = vm.to_owned();

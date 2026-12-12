@@ -1,4 +1,7 @@
+#![cfg(test)]
+
 //! Alone in its binary: it lowers the process-wide open-file limit.
+#[path = "it/common/mod.rs"]
 mod common;
 use common::*;
 use firemage_svcmap::*;
@@ -48,11 +51,11 @@ async fn descriptor_exhaustion_does_not_end_the_service_listener() {
     drop((hog, pending));
     setrlimit(Resource::RLIMIT_NOFILE, soft, hard).unwrap();
     let request = b"GET / HTTP/1.1\r\nHost: app.example.test\r\nConnection: close\r\n\r\n";
-    assert!(request_ok(address, request).await);
+    assert!(is_request_ok(address, request).await);
     cancel.cancel();
 }
 
-async fn request_ok(address: std::net::SocketAddr, bytes: &[u8]) -> bool {
+async fn is_request_ok(address: std::net::SocketAddr, bytes: &[u8]) -> bool {
     let Ok(mut stream) = tokio::net::TcpStream::connect(address).await else {
         return false;
     };

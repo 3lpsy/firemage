@@ -59,5 +59,4 @@ pub fn is_sync_token(token: &str) -> bool {
 }
 
 #[cfg(test)]
-#[path = "tests/sync_operation_tests.rs"]
 mod tests;

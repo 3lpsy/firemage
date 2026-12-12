@@ -47,7 +47,7 @@ pub async fn insert_identity_public_references(
 ) -> anyhow::Result<()> {
     firemage_wire::ensure_asset_id(owner)?;
     firemage_wire::ensure_asset_id(resource)?;
-    anyhow::ensure!(public.len() <= 34, "too many public credential assets");
+    firemage_errors::ensure_valid!(public.len() <= 34, "too many public credential assets");
     for reference in public {
         firemage_wire::ensure_asset_id(&reference.asset_id)?;
         firemage_wire::ensure_identity_text(&reference.role, 32, "material role")?;
@@ -56,7 +56,7 @@ pub async fn insert_identity_public_references(
             .one(db)
             .await?
             .ok_or(crate::NotFound("credential public asset"))?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             asset.sha256 == reference.sha256,
             "public credential asset changed; import it again"
         );

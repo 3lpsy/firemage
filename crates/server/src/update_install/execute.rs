@@ -42,7 +42,9 @@ impl Install {
     ) -> anyhow::Result<()> {
         let config = engine.config();
         let lock = engine.update_lock()?;
-        // Closing the pool affects every clone, after all operation and connection drain.
+        // Closing a pool affects every clone, after all operation and connection drain. The
+        // writer closes last, so its final close checkpoints a WAL into the database file.
+        engine.runtime.reads.clone().close().await?;
         engine.runtime.db.clone().close().await?;
         std::fs::set_permissions(
             &self.staged,
@@ -83,5 +85,4 @@ impl Install {
 }
 
 #[cfg(test)]
-#[path = "tests/execute_tests.rs"]
 mod tests;

@@ -88,8 +88,10 @@ can attach to or end any session. VM stop, reboot or Job completion ends session
 
 ### Configured sessions
 
-Configured sessions start on first attach, never automatically. Their command and
-user come from the spec; clients cannot override them. Editing or removing a
+Configured sessions start on first attach, never automatically. Their command,
+user and optional working directory (`cwd`, an absolute guest path; otherwise the
+user's home, or the helper's directory for root) come from the spec; clients cannot
+override them. Editing or removing a
 configured session does not alter a running instance. An exited named session
 retains output until attached or evicted to make room for a new session.
 
@@ -102,6 +104,21 @@ retains output until attached or evicted to make room for a new session.
 Session names use lowercase letters, digits, `.`, `_` and `-`, begin with a letter
 or digit, and contain at most 32 characters. `main` is reserved. Configured
 commands require an absolute executable path. Custom images need `/dev/pts`.
+
+### Added sessions
+
+Administrators can add named sessions to a VM from the Web Shell tab or with
+`vm session add`, starting from a configured or added session, or the default
+shell, and changing its command, arguments, working directory or user. Firemage
+stores them per VM outside the definition, so manifests and configuration edits
+leave them in place; they survive reloads and server restarts and are deleted with
+the VM. They behave like configured sessions: they start on first attach and
+refuse overrides. Names are unique across configured and added sessions, and both
+together count against `max_sessions`. A configuration edit that would configure
+an added name is refused until the added session is deleted. Deleting an added
+session kills its running process first. Configured sessions are not deleted this
+way; remove them from the VM configuration. A working directory needs a guest
+helper from this release; restart older VMs.
 
 Use the VM's Web Shell tab or the [CLI shell and session commands](CLI.md).
 The CLI detaches named sessions on Ctrl+C by default; ephemeral shells forward it.
@@ -140,6 +157,12 @@ Current mounts require protocol v4 and the v2 mount-control capability. Stop and
 start OCI VMs after upgrading to load the bundled helper. Custom disks need the
 matching installed helper. Unsupported helpers report restart-required without
 changing the running VMM's state.
+
+Storage → Root Disk shows guest-helper guidance. A running managed OCI Persistent
+VM offers Shut down & start, with confirmation. It keeps the root disk and waits
+up to five minutes for guest exit before starting; Force Stop cancels the pending
+restart. A Job loads the helper on its next run. Rebuilding is needed only when
+the OCI image or its prepared init must change.
 
 The workload and shell sessions run inside the cgroup v2 freezer at
 `/sys/fs/cgroup/firemage-workload`; the helper's services stay outside it. Snapshot

@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use crate::{
     WorkerConfig,
     control::{Channel, ParentMessage, WorkerMessage},
@@ -28,7 +29,13 @@ struct Context {
 impl Connector for Context {
     async fn connect(&self, route_id: &str, connection_id: u64) -> io::Result<BoxStream> {
         let (send, receive) = oneshot::channel();
-        self.pending.lock().unwrap().insert(connection_id, send);
+        self.pending
+            .lock()
+            .map_err(|_| {
+                self.cancel.cancel();
+                io::Error::other("service connection queue unavailable")
+            })?
+            .insert(connection_id, send);
         tokio::select! {
             _ = self.cancel.cancelled() => return Err(io::Error::other("service cancelled")),
             sent = self.outgoing.send(WorkerMessage::Connect {
@@ -67,7 +74,11 @@ impl Connector for Context {
         Ok(Box::new(stream))
     }
     fn release(&self, connection_id: u64) {
-        self.pending.lock().unwrap().remove(&connection_id);
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.remove(&connection_id);
+        } else {
+            self.cancel.cancel();
+        }
         if self
             .outgoing
             .try_send(WorkerMessage::Release { connection_id })
@@ -79,7 +90,9 @@ impl Connector for Context {
 }
 impl EventSink for Context {
     fn observe(&self, event: ServiceObservation) {
-        let mut events = self.events.lock().unwrap();
+        let Ok(mut events) = self.events.lock() else {
+            return;
+        };
         if event.state == firemage_svcmap_proxy::ServiceConnectionState::Closed {
             events.remove(&event.connection_id);
             if self
@@ -182,7 +195,7 @@ async fn run(
 
             Some(message)=receive.recv()=>{if let Err(e)=send_control(&channel, &message, &cancel).await{break Err(e);}},
             _=tick.tick()=>{
-                let events:Vec<_>=context.events.lock().unwrap().drain().map(|(_,event)|event).collect();
+                let events: Vec<_> = match context.events.lock() { Ok(mut events) => events.drain().map(|(_, event)| event).collect(), Err(_) => continue };
                 for event in events {if send_control(&channel, &WorkerMessage::Observe(event), &cancel).await.is_err(){cancel.cancel();break;}}
             },
             message=channel.receive::<ParentMessage>()=>{
@@ -190,10 +203,10 @@ async fn run(
                 match message {
                     ParentMessage::Connected{request_id}=>{
                         let Some(fd)=fd else{break Err(io::Error::other("missing guest descriptor"));};
-                        if let Some(reply)=context.pending.lock().unwrap().remove(&request_id){let _=reply.send(Ok(fd));}
+                        let Ok(mut pending) = context.pending.lock() else { break Err(io::Error::other("service connection queue unavailable")) }; if let Some(reply)=pending.remove(&request_id){let _=reply.send(Ok(fd));}
                     }
                     _ if fd.is_some()=>break Err(io::Error::other("unexpected service descriptor")),
-                    ParentMessage::Rejected{request_id}=>{if let Some(reply)=context.pending.lock().unwrap().remove(&request_id){let _=reply.send(Err(io::Error::other("service target unavailable")));}},
+                    ParentMessage::Rejected{request_id}=>{let Ok(mut pending) = context.pending.lock() else { break Err(io::Error::other("service connection queue unavailable")) }; if let Some(reply)=pending.remove(&request_id){let _=reply.send(Err(io::Error::other("service target unavailable")));}},
                     ParentMessage::Datagram{packet_id,association,direction,bytes}=>{
                         if !config.definition.listener.is_udp()||bytes.len()>config.definition.limits.max_udp_datagram_bytes as usize{break Err(io::Error::other("invalid service datagram"));}
                         if let Err(e)=send_control(&channel, &WorkerMessage::Datagram{packet_id,association,direction,bytes}, &cancel).await{break Err(e);}
@@ -222,5 +235,4 @@ async fn send_control(
 }
 
 #[cfg(test)]
-#[path = "tests/service_tests.rs"]
 mod tests;

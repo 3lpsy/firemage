@@ -41,28 +41,28 @@ impl S3Storage {
         let endpoint = url::Url::parse(&grant.endpoint)?;
         let host = endpoint
             .host_str()
-            .ok_or_else(|| anyhow::anyhow!("invalid object host"))?
+            .ok_or_else(|| firemage_errors::invalid!("invalid object host"))?
             .trim_matches(['[', ']']);
         let port = endpoint
             .port_or_known_default()
-            .ok_or_else(|| anyhow::anyhow!("invalid object port"))?;
+            .ok_or_else(|| firemage_errors::invalid!("invalid object port"))?;
         let addresses = tokio::net::lookup_host((host, port))
             .await
             .map_err(|error| match error.kind() {
                 std::io::ErrorKind::InvalidInput | std::io::ErrorKind::PermissionDenied => {
-                    anyhow::anyhow!("object endpoint lookup failed")
+                    firemage_errors::upstream!("object endpoint lookup failed")
                 }
                 _ => crate::SourceUnavailable.into(),
             })?
             .collect::<Vec<_>>();
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !addresses.is_empty()
                 && addresses.iter().all(|a| !is_metadata(a.ip())
                     && (grant.allow_private || firemage_outbound::is_public_destination(a.ip()))),
             "private object endpoint requires host authorization"
         );
         routing.resolved.insert(host.to_owned(), addresses);
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !routing.require_proxy || routing.proxy.is_some(),
             "an upstream proxy is required"
         );
@@ -115,7 +115,7 @@ impl S3Storage {
     pub fn grant(&self) -> &StorageGrant {
         &self.grant
     }
-    pub(crate) async fn send(
+    pub(crate) async fn send_untraced(
         &self,
         method: Method,
         key: &str,
@@ -167,7 +167,11 @@ impl S3Storage {
                 .await
                 .map_err(crate::availability::request_error);
         }
-        anyhow::ensure!(!self.is_explicit, "explicit storage route is unavailable");
+        if !(!self.is_explicit) {
+            return Err(firemage_errors::unavailable!(
+                "explicit storage route is unavailable"
+            ));
+        };
         if let Some(stamp) = &resolved.stamp
             && !stamp.dependencies.is_empty()
         {
@@ -191,45 +195,47 @@ impl S3Storage {
         Ok(())
     }
     pub(crate) fn checked(response: Response) -> anyhow::Result<Response> {
-        anyhow::ensure!(
-            response.status().is_success(),
-            "object storage rejected operation with HTTP {}",
-            response.status().as_u16()
-        );
+        if !(response.status().is_success()) {
+            return Err(firemage_errors::upstream!(
+                "object storage rejected operation with HTTP {}",
+                response.status().as_u16()
+            ));
+        };
         Ok(response)
     }
     pub(crate) async fn bounded(mut response: Response, maximum: usize) -> anyhow::Result<Vec<u8>> {
-        anyhow::ensure!(
-            response
-                .content_length()
-                .is_none_or(|size| size <= maximum as u64),
-            "object response too large"
-        );
+        if !(response
+            .content_length()
+            .is_none_or(|size| size <= maximum as u64))
+        {
+            return Err(firemage_errors::upstream!("object response too large"));
+        };
         let mut bytes = Vec::new();
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|_| anyhow::anyhow!("object transfer failed"))?
+            .map_err(|_| firemage_errors::upstream!("object transfer failed"))?
         {
-            anyhow::ensure!(
-                chunk.len() <= maximum - bytes.len(),
-                "object response too large"
-            );
+            if !(chunk.len() <= maximum - bytes.len()) {
+                return Err(firemage_errors::upstream!("object response too large"));
+            };
             bytes.extend_from_slice(&chunk);
         }
         Ok(bytes)
     }
     pub(crate) fn header(value: &str) -> anyhow::Result<reqwest::header::HeaderValue> {
         reqwest::header::HeaderValue::from_str(value)
-            .map_err(|_| anyhow::anyhow!("invalid object header"))
+            .map_err(|_| firemage_errors::upstream!("invalid object header"))
     }
     pub(crate) fn etag(response: &Response) -> anyhow::Result<String> {
         let tag = response
             .headers()
             .get("etag")
             .and_then(|v| v.to_str().ok())
-            .ok_or_else(|| anyhow::anyhow!("object version is missing"))?;
-        anyhow::ensure!(tag.len() <= 512, "object version too large");
+            .ok_or_else(|| firemage_errors::upstream!("object version is missing"))?;
+        if !(tag.len() <= 512) {
+            return Err(firemage_errors::upstream!("object version too large"));
+        };
         Ok(tag.into())
     }
 }

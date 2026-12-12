@@ -70,7 +70,11 @@ impl Service {
                 "selected mount paths remain deferred; synchronization will retry",
             ));
         }
-        let endpoint = &mut self.attachments.get_mut(id).unwrap().endpoint;
+        let endpoint = &mut self
+            .attachments
+            .get_mut(id)
+            .ok_or_else(|| io::Error::other("mount attachment missing"))?
+            .endpoint;
         endpoint.set_operation_context(context.map(|context| context.scoped("guest")));
         endpoint.report_committed(&ticket, revision)?;
         endpoint.set_operation_context(None);

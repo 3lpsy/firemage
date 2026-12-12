@@ -58,6 +58,7 @@ impl Runtime {
             stream,
             legacy_available,
             segments: super::segments(&directory, stream),
+            first_segment: super::first_segment(&directory, stream),
         })
     }
 }

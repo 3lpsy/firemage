@@ -32,7 +32,7 @@ async fn validate(
 ) -> anyhow::Result<()> {
     input.validate()?;
     for name in input.source.secret_names() {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             firemage_orm::secrets::Entity::find_by_id((owner.to_owned(), name.to_owned()))
                 .one(db)
                 .await?
@@ -81,7 +81,7 @@ pub async fn update_credential_provider(
     credential_provider(&tx, owner, id).await?;
     validate(&tx, owner, &input.input).await?;
     if !input.input.source.is_aws_provider() {
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !crate::is_credential_provider_egress_used(&tx, owner, id).await?,
             "credential provider is used for egress signing and must produce AWS credentials"
         );
@@ -89,9 +89,9 @@ pub async fn update_credential_provider(
             let definition: firemage_wire::MountDefinition = serde_json::from_str(&mount.spec)?;
             if matches!(definition.source, firemage_wire::MountSource::S3 { credential_provider, .. } if credential_provider == id)
             {
-                anyhow::bail!(
+                return Err(firemage_errors::conflict!(
                     "credential provider is used by an S3 mount and must produce AWS credentials"
-                );
+                ));
             }
         }
     }
@@ -102,7 +102,7 @@ pub async fn update_credential_provider(
     )
     .await?;
     let revision = i64::try_from(input.revision)?;
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         revision > 0 && revision < i64::MAX,
         "invalid credential provider revision"
     );

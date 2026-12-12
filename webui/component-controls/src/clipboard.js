@@ -91,15 +91,27 @@ export function bindTerminalCopy(terminal, container) {
   container.addEventListener("firemage-copy-content", read);
   const selection = terminal.onSelectionChange(refresh);
   const parsed = terminal.onWriteParsed(refresh);
+  // The first keydown decides for its repeats and keyup, so a held key never turns into input.
+  let copying = false;
   terminal.attachCustomKeyEventHandler(event => {
+    const letter = event.key.toLowerCase() === "c";
     const chord = event.ctrlKey && !event.altKey && !event.metaKey &&
-      ((event.shiftKey && event.key.toLowerCase() === "c") || (!event.shiftKey && event.key === "Insert"));
-    if (!chord || !terminal.getSelection().length) return true;
-    event.preventDefault();
+      (letter || (!event.shiftKey && event.key === "Insert"));
+    if (!chord) return true;
     if (event.type === "keydown" && !event.repeat) {
-      notify("feedback", "");
-      void copyContent("terminal", container.id).then(error => notify("feedback", error || "Copied"));
+      copying = terminal.getSelection().length > 0;
+      if (copying) {
+        // Plain Ctrl+C drops the selection once copied, so the next press interrupts.
+        const interrupt = letter && !event.shiftKey;
+        notify("feedback", "");
+        void copyContent("terminal", container.id).then(error => {
+          if (!error && interrupt && !disposed) terminal.clearSelection();
+          notify("feedback", error || "Copied");
+        });
+      }
     }
+    if (!copying) return true;
+    event.preventDefault();
     return false;
   });
   refresh();

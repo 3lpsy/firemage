@@ -82,12 +82,12 @@ impl ConfigServiceAttachment {
 }
 
 pub fn validate_service_attachments(services: &[ServiceAttachment]) -> anyhow::Result<()> {
-    anyhow::ensure!(services.len() <= 32, "at most 32 service routes per VM");
+    firemage_errors::ensure_valid!(services.len() <= 32, "at most 32 service routes per VM");
     let mut seen = std::collections::BTreeSet::new();
     for attachment in services {
         crate::ensure_asset_id(&attachment.service_map_id)?;
         crate::ensure_asset_id(&attachment.route_id)?;
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             seen.insert((&attachment.service_map_id, &attachment.route_id)),
             "duplicate service route attachment"
         );

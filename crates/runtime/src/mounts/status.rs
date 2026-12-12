@@ -57,5 +57,4 @@ impl Runtime {
 }
 
 #[cfg(test)]
-#[path = "tests/status_tests.rs"]
 mod tests;

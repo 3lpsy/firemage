@@ -7,14 +7,13 @@ FIREMAGE_CI_CONTAINER_IMAGE="$(cat /opt/firemage/fixtures/container-image)"
 mkdir -p target
 scratch="$(mktemp -d "$PWD/target/compose.XXXXXX")"
 export FIREMAGE_CI_COMPOSE_DIR="$scratch"
-export FIREMAGE_CI_COMPOSE_PORT
-FIREMAGE_CI_COMPOSE_PORT="$(python3 - <<'PY'
-import socket
-with socket.socket() as sock:
-    sock.bind(('127.0.0.1', 0))
-    print(sock.getsockname()[1])
-PY
-)"
+# A loopback port nothing answers on, below the ephemeral range so no outgoing connection takes it.
+export FIREMAGE_CI_COMPOSE_PORT=
+for _ in {1..100}; do
+    port=$((20000 + RANDOM % 10000))
+    if ! (: <>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then FIREMAGE_CI_COMPOSE_PORT=$port; break; fi
+done
+[[ -n "$FIREMAGE_CI_COMPOSE_PORT" ]] || { echo 'No free loopback port for Compose' >&2; exit 1; }
 project="firemage-ci-${FIREMAGE_CI_COMPOSE_PORT}"
 compose=(podman compose -p "$project" -f ci/docker/testing/compose/compose.yml)
 cleanup() {
@@ -28,20 +27,14 @@ trap cleanup EXIT
 printf 'compose-mounted-data\n' > "$scratch/input"
 "${compose[@]}" version
 "${compose[@]}" up --detach
-python3 - <<'PY'
-import os
-import time
-import urllib.request
-url = f'http://127.0.0.1:{os.environ["FIREMAGE_CI_COMPOSE_PORT"]}'
-for attempt in range(60):
-    try:
-        with urllib.request.urlopen(url, timeout=1) as response:
-            assert response.read() == b'compose-ready\n'
+ready=0
+for _ in {1..60}; do
+    if [[ "$(curl -fsS --max-time 1 "http://127.0.0.1:$FIREMAGE_CI_COMPOSE_PORT" 2>/dev/null)" == compose-ready ]]; then
+        ready=1
         break
-    except OSError:
-        time.sleep(0.5)
-else:
-    raise RuntimeError('Compose HTTP service did not become ready')
-PY
+    fi
+    sleep 0.5
+done
+(( ready )) || { echo 'Compose HTTP service did not become ready' >&2; exit 1; }
 cmp "$scratch/input" "$scratch/output"
 printf 'Compose service, HTTP forwarding, and bind mount passed\n'

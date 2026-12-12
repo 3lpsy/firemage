@@ -88,7 +88,7 @@ pub async fn replace_file_asset(
     content: ReplacedContent<'_>,
 ) -> anyhow::Result<()> {
     ensure_content_metadata(content.size_bytes, content.sha256)?;
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         content.is_active.is_none_or(|active| active()),
         "asset refresh cancelled"
     );
@@ -127,7 +127,7 @@ pub async fn replace_file_asset(
     if let Some(keys) = content.host_keys {
         crate::replace_asset_host_keys(&tx, owner, id, keys).await?;
     }
-    anyhow::ensure!(
+    firemage_errors::ensure_state!(
         content.is_active.is_none_or(|active| active()),
         "asset refresh cancelled"
     );

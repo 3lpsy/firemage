@@ -1,3 +1,4 @@
+#![allow(unsafe_code)]
 use firemage_mount_types::{ConflictPolicy, Direction, Limits, Permissions};
 use serde::{Deserialize, Serialize};
 use std::{

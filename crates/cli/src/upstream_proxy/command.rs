@@ -1,4 +1,5 @@
-use crate::backend::Backend;
+use firemage_cli_support::backend::Backend;
+use firemage_cli_support::{inputs, print, resolve, upsert};
 use firemage_wire::UpstreamProxyUpdate;
 
 /// Upstream proxy catalog. Files hold an `UpstreamProxyInput` in TOML
@@ -12,7 +13,7 @@ pub enum Command {
     /// Define a proxy from `--file` or `--alias --endpoint [--proxy-username --password-secret]`.
     Create {
         #[command(flatten)]
-        input: crate::inputs::ProxyArgs,
+        input: inputs::ProxyArgs,
         /// Update the proxy with that alias if it already exists.
         #[arg(long)]
         replace: bool,
@@ -21,7 +22,7 @@ pub enum Command {
     Update {
         id: String,
         #[command(flatten)]
-        input: crate::inputs::ProxyArgs,
+        input: inputs::ProxyArgs,
         /// Current revision, from `upstream-proxy get`.
         #[arg(long)]
         revision: u64,
@@ -33,17 +34,17 @@ pub enum Command {
 
 pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
     match command {
-        Command::List => crate::print(&backend.catalog_proxies().await?),
+        Command::List => print(&backend.catalog_proxies().await?),
         Command::Get { id } => {
-            let id = crate::resolve::proxy(backend, &id).await?;
-            crate::print(&backend.catalog_proxy(&id).await?)
+            let id = resolve::proxy(backend, &id).await?;
+            print(&backend.catalog_proxy(&id).await?)
         }
         Command::Create { input, replace } => {
             let input = input.input()?;
             if replace {
-                crate::print(&crate::upsert::proxy(backend, input).await?)
+                print(&upsert::proxy(backend, input).await?)
             } else {
-                crate::print(&backend.create_upstream_proxy(input).await?)
+                print(&backend.create_upstream_proxy(input).await?)
             }
         }
         Command::Update {
@@ -51,16 +52,16 @@ pub async fn run(command: Command, backend: &Backend) -> anyhow::Result<()> {
             input,
             revision,
         } => {
-            let id = crate::resolve::proxy(backend, &id).await?;
+            let id = resolve::proxy(backend, &id).await?;
             let input = input.input()?;
-            crate::print(
+            print(
                 &backend
                     .update_upstream_proxy(&id, UpstreamProxyUpdate { revision, input })
                     .await?,
             )
         }
         Command::Delete { id } => {
-            let id = crate::resolve::proxy(backend, &id).await?;
+            let id = resolve::proxy(backend, &id).await?;
             backend.delete_upstream_proxy(&id).await
         }
     }

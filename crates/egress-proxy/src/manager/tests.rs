@@ -1,4 +1,5 @@
 use super::*;
+use firemage_test_support::reserve_port;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpSocket},
@@ -14,14 +15,6 @@ fn identity() -> firemage_wire::NetworkIdentity {
         .unwrap(),
     ])
     .unwrap()
-}
-async fn port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .await
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 fn policy(port: u16) -> EgressPolicy {
     EgressPolicy {
@@ -68,7 +61,7 @@ impl BrokerHandler for Echo {
 async fn failed_second_family_bind_never_publishes_first_family() {
     let directory = tempfile::tempdir().unwrap();
     let manager = EgressManager::new(directory.path()).await.unwrap();
-    let port = port().await;
+    let port = reserve_port();
     let mut pairs = identity().pairs().to_vec();
     pairs.push(
         firemage_wire::GuestGateway::new(
@@ -104,7 +97,7 @@ async fn failed_second_family_bind_never_publishes_first_family() {
 async fn broker_routes_survive_policy_edits_and_revoke_after_draining() {
     let directory = tempfile::tempdir().unwrap();
     let manager = EgressManager::new(directory.path()).await.unwrap();
-    let broker_port = port().await;
+    let broker_port = reserve_port();
     let conflict = TcpListener::bind((Ipv4Addr::LOCALHOST, broker_port))
         .await
         .unwrap();
@@ -160,7 +153,7 @@ async fn broker_routes_survive_policy_edits_and_revoke_after_draining() {
             .is_err()
     );
     assert!(!manager.is_egress_registered(VM).await);
-    let next_port = port().await;
+    let next_port = reserve_port();
     manager
         .replace_many(vec![replacement(policy(next_port))])
         .await
@@ -246,7 +239,7 @@ async fn connect_broker(port: u16, active: bool) -> tokio::net::TcpStream {
 async fn paused_credentials_keep_reserved_ports_across_hardware_replacement_and_resume() {
     let directory = tempfile::tempdir().unwrap();
     let manager = EgressManager::new(directory.path()).await.unwrap();
-    let credentials_port = port().await;
+    let credentials_port = reserve_port();
     let credentials = BrokerRoute::new(credentials_port, 7, None, Arc::new(Echo))
         .unwrap()
         .with_group(BrokerGroup::Credentials);
@@ -259,7 +252,7 @@ async fn paused_credentials_keep_reserved_ports_across_hardware_replacement_and_
         )
         .await
         .unwrap();
-    let hardware_port = port().await;
+    let hardware_port = reserve_port();
     manager
         .replace_broker_group(
             VM,
@@ -297,15 +290,17 @@ async fn paused_credentials_keep_reserved_ports_across_hardware_replacement_and_
             .await
             .is_err()
     );
+    let moved_port = reserve_port();
     let mut moved = credentials.clone();
-    moved.port = port().await;
+    moved.port = moved_port;
     assert!(
         manager
             .replace_broker_group(VM, identity(), BrokerGroup::Credentials, vec![moved])
             .await
             .is_err()
     );
-    let revoked = BrokerRoute::new(port().await, 7, None, Arc::new(Echo)).unwrap();
+    let revoked_port = reserve_port();
+    let revoked = BrokerRoute::new(revoked_port, 7, None, Arc::new(Echo)).unwrap();
     revoked.cancel.cancel();
     assert!(
         manager
@@ -363,4 +358,30 @@ async fn paused_credentials_keep_reserved_ports_across_hardware_replacement_and_
             .is_ok()
     );
     manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn registration_changes_reach_the_vms_log() {
+    let (_guard, recorded) = firemage_vm_log_layer::testing::record();
+    let directory = tempfile::tempdir().unwrap();
+    let manager = EgressManager::new(directory.path()).await.unwrap();
+    manager
+        .register_network(
+            VM,
+            identity(),
+            policy(reserve_port()),
+            Arc::new(firemage_outbound::NoSecrets),
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+    manager.unregister(VM).await;
+    let egress = firemage_vm_log_layer::VmLogSource::Egress;
+    assert_eq!(
+        recorded.for_vm(VM),
+        vec![
+            (egress, "egress registered".into()),
+            (egress, "egress unregistered".into())
+        ]
+    );
 }

@@ -230,5 +230,4 @@ impl Service {
 }
 
 #[cfg(test)]
-#[path = "tests/service_tests.rs"]
 mod tests;

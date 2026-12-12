@@ -25,9 +25,13 @@ This setup leaves the server data directory's permissions unchanged.
 ```toml
 [server.mount_policy]
 worker_address_space_mib = 2048
+audit_interval_seconds = 300
 worker_uid = 1000
 worker_gid = 1000
 allow_remote = true
+
+[server.mount_policy.limits]
+max_bytes_per_second = 268435456
 
 [[server.mount_policy.roots]]
 path = "/srv/workspaces"
@@ -44,9 +48,17 @@ require_proxy = true
 Local sources must stay within an allowed root and outside Firemage's data
 directory and protected system directories. Overlapping sources must share
 one mount. Limits on entries, file size, total bytes and connections
-are host-controlled. `max_bytes_per_second` caps aggregate payload transfer for
-a mount; the default is 16 MiB/s. Private object endpoints and HTTP require explicit
-`allow_private` and `allow_http` grants; use HTTPS for production credentials.
+are host-controlled. `limits.max_bytes_per_second` caps aggregate payload transfer
+for each mount; the default is 64 MiB/s, or 67108864 bytes/s. Set it in the mount
+definition to override the rate, within 64 KiB/s to 1 GiB/s. The host ceiling at
+`server.mount_policy.limits.max_bytes_per_second` also defaults to 64 MiB/s;
+mount rates above that ceiling are rejected. Raising the ceiling alone does not
+change individual mount rates. The examples here override both limits to 256 MiB/s.
+
+Saved mounts keep their stored limits after an upgrade. Change an existing rate
+with `mount update` or reapply its manifest with the desired limit. Private object
+endpoints and HTTP require explicit `allow_private` and `allow_http` grants; use
+HTTPS for production credentials.
 
 ## Create and attach
 
@@ -59,6 +71,9 @@ conflict_policy = "host-wins"
 [source]
 kind = "local"
 path = "/srv/workspaces/project"
+
+[limits]
+max_bytes_per_second = 268435456
 ```
 
 ```sh
@@ -446,6 +461,16 @@ This bounds address space, including mappings and thread stacks; it does not res
 physical RAM and is separate from each VM's guest memory. Large SDK trees may need a
 higher ceiling. Directory identity and permission checks still apply when a failed
 local worker is recreated; existing sync state is retained.
+
+Each side watches its tree with inotify and re-hashes only the files an event names,
+keeping the digests of unchanged files. Every
+`server.mount_policy.audit_interval_seconds`, 300 by default and 30 to 86400, both
+the host worker and the guest helper re-hash every file. The audit catches what
+inotify cannot report: writes through a shared mapping, writes through a hard link
+outside the tree and dropped events. A queue overflow, a moved or deleted watched
+directory, or a directory inotify could not watch also re-hashes everything. A
+changed value applies after a server restart, to each mount worker as it starts and
+to each guest as its VM boots.
 
 ## Diagnostics and recovery
 

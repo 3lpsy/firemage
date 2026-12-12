@@ -21,7 +21,7 @@ impl Runtime {
         firemage_network::ensure_host_targets(&spec).await?;
         let _catalog = self.lock("egress-catalog").await;
         let row = firemage_queries::network(&self.db, owner, name).await?;
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             !self
                 .catalog_updates()?
                 .iter()
@@ -60,7 +60,7 @@ impl Runtime {
             self.ensure_network_policy_compatible(&spec, &vm_spec, owner)
                 .await?;
             if !matches!(vm.state.as_str(), "defined" | "stopped" | "failed") {
-                anyhow::ensure!(
+                firemage_errors::ensure_state!(
                     matches!(vm.state.as_str(), "running" | "paused" | "ready")
                         && vm_spec.socket.is_none(),
                     "VM {} needs a verified managed network before live policy changes",
@@ -78,7 +78,11 @@ impl Runtime {
         let id = row.id.clone();
         if active.is_empty() || !policy_changed {
             firemage_queries::update_network(&self.db, row, serde_json::to_string(&spec)?).await?;
-            return Ok(Network { id, spec });
+            return Ok(Network {
+                id,
+                vm_count: None,
+                spec,
+            });
         }
         let mut update = self.begin_catalog_update(
             "network",
@@ -109,7 +113,11 @@ impl Runtime {
                 update.operation
             );
         }
-        Ok(Network { id, spec })
+        Ok(Network {
+            id,
+            vm_count: None,
+            spec,
+        })
     }
 
     pub(super) async fn ensure_network_policy_compatible(
@@ -119,11 +127,11 @@ impl Runtime {
         owner: &str,
     ) -> anyhow::Result<()> {
         let restricted = matches!(network.policy, NetworkPolicy::FiremageOnly);
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             !restricted || spec.socket.is_none(),
             "Firemage-only networking requires a managed VM"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_state!(
             restricted || self.effective_egress(owner, spec).await?.is_none(),
             "Remove attached egress policies before leaving a Firemage-only network"
         );
@@ -156,7 +164,7 @@ impl Runtime {
                 network: network.clone(),
                 attachment: attachment.clone(),
                 ports,
-                monitor: self.monitor_rules_for_replace(&row.id).await,
+                monitor: self.netmon().monitor_rules_for_replace(&row.id).await,
             });
         }
         firemage_network::replace_rules(&rules).await?;
@@ -164,6 +172,7 @@ impl Runtime {
             // Catalog recovery can precede proxy restoration in a fresh daemon.
             if self.is_egress_recovery_pending(row) {
                 firemage_network::suspend(&self.network_routing()?, &rule.id).await?;
+                tracing::info!(vm = %row.id, log_source = "network", "network rules updated; traffic stays suspended for recovery");
                 continue;
             }
             firemage_network::resume(
@@ -173,40 +182,18 @@ impl Runtime {
                 &rule.attachment,
             )
             .await?;
+            tracing::info!(vm = %row.id, log_source = "network", ports = rule.ports.len(), "network rules updated");
         }
         Ok(())
-    }
-
-    pub(crate) async fn fence_failed_network_update(&self, rows: &[vms::Model]) {
-        for row in rows {
-            let routing = self.network_routing();
-            let gated = if let Ok(routing) = &routing {
-                firemage_network::quiesce(routing, &row.id).await.is_ok()
-            } else {
-                false
-            };
-            let suspended = if let Ok(routing) = &routing {
-                firemage_network::suspend(routing, &row.id).await.is_ok()
-            } else {
-                false
-            };
-            if !suspended
-                && !gated
-                && let (Some(pid), Some(start)) = (row.pid, &row.process_start)
-                && let Err(error) = crate::process::stop(pid, start.clone()).await
-            {
-                tracing::error!(vm = %row.id, %error, "cannot isolate VM after network update failure");
-            }
-        }
     }
 }
 
 async fn ensure_identity(row: &vms::Model) -> anyhow::Result<()> {
-    let (pid, start) = crate::process::from_socket(&row.socket).await?;
+    let (pid, start) = firemage_runtime_process::from_socket(&row.socket).await?;
     anyhow::ensure!(
         Some(pid) == row.pid
             && row.process_start.as_deref() == Some(&start)
-            && crate::process::is_alive(pid, &start),
+            && firemage_runtime_process::is_alive(pid, &start),
         "Firecracker process identity changed"
     );
     Ok(())

@@ -20,13 +20,15 @@ impl LogStream {
 impl std::str::FromStr for LogStream {
     type Err = anyhow::Error;
     fn from_str(value: &str) -> anyhow::Result<Self> {
-        serde_json::from_value(serde_json::Value::String(value.into()))
-            .map_err(|_| anyhow::anyhow!("log stream must be serial, firecracker or legacy"))
+        serde_json::from_value(serde_json::Value::String(value.into())).map_err(|_| {
+            firemage_errors::invalid!("log stream must be serial, firecracker or legacy")
+        })
     }
 }
 
 /// One window of a log file; `offset` is where the next read continues. `reset` says the
-/// file shrank or rotated since `offset`; `segments` counts the rotated history files.
+/// file shrank or rotated since `offset`. Rotated history runs from segment `first_segment` to
+/// `segments`, the newest; older ones were pruned, and both are 0 before any rotation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LogPage {
     pub text: String,
@@ -38,6 +40,8 @@ pub struct LogPage {
     pub legacy_available: bool,
     #[serde(default)]
     pub segments: u64,
+    #[serde(default)]
+    pub first_segment: u64,
 }
 
 /// Exported portable VM configuration.

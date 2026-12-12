@@ -1,4 +1,3 @@
-use anyhow::Context;
 use firemage_wire::{ExtractionIsolation, GuestFileEntry, ensure_guest_inode};
 use std::path::Path;
 use tokio::io::AsyncWrite;
@@ -68,7 +67,7 @@ async fn execute(
 ) -> anyhow::Result<u64> {
     let mut sandbox = crate::extract_sandbox::command_request(disk, request, isolation)
         .await
-        .with_context(|| crate::extract::prerequisites(isolation))?;
+        .map_err(|error| super::process::failed(error, crate::extract::prerequisites(isolation)))?;
     super::process::run(
         &mut sandbox.command,
         output,
@@ -76,5 +75,5 @@ async fn execute(
         super::process::READ_BUDGET,
     )
     .await
-    .with_context(|| format!("debugfs {request}"))
+    .map_err(|error| super::process::failed(error, &format!("debugfs {request}")))
 }

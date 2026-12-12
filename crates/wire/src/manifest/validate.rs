@@ -13,12 +13,12 @@ fn unique<'a>(
 ) -> anyhow::Result<BTreeSet<&'a str>> {
     let mut set = BTreeSet::new();
     for value in values {
-        anyhow::ensure!(set.insert(value), "duplicate {kind} {value:?}");
+        firemage_errors::ensure_valid!(set.insert(value), "duplicate {kind} {value:?}");
     }
     Ok(set)
 }
 fn ensure_entries(section: &str, count: usize) -> anyhow::Result<()> {
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         count <= MANIFEST_MAX_ENTRIES,
         "{section} exceeds {MANIFEST_MAX_ENTRIES} entries"
     );
@@ -32,12 +32,13 @@ pub fn ensure_import_source(
     sha256: Option<&str>,
 ) -> anyhow::Result<()> {
     if let Some(url) = url {
-        let parsed = url::Url::parse(url).map_err(|_| anyhow::anyhow!("{what}: invalid url"))?;
-        anyhow::ensure!(parsed.scheme() == "https", "{what}: url must use https");
-        anyhow::ensure!(sha256.is_some(), "{what}: url needs a sha256");
+        let parsed =
+            url::Url::parse(url).map_err(|_| firemage_errors::invalid!("{what}: invalid url"))?;
+        firemage_errors::ensure_valid!(parsed.scheme() == "https", "{what}: url must use https");
+        firemage_errors::ensure_valid!(sha256.is_some(), "{what}: url needs a sha256");
     }
     if let Some(hash) = sha256 {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
             "{what}: sha256 must be 64 hexadecimal characters"
         );
@@ -90,7 +91,7 @@ impl ManifestDocument {
     /// Shapes, uniqueness, cross references and size caps; `allow_local` admits
     /// `Asset::Local` disks (direct manifests). Referenced secrets must be declared.
     pub fn validate(&self, allow_local: bool) -> anyhow::Result<()> {
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.version == 1,
             "unsupported manifest version {}; expected version = 1",
             self.version
@@ -120,7 +121,8 @@ impl ManifestDocument {
             self.service_maps.iter().map(|m| m.alias.as_str()),
         )?;
         for map in &self.service_maps {
-            map.ensure_valid().map_err(anyhow::Error::msg)?;
+            map.ensure_valid()
+                .map_err(|error| firemage_errors::invalid!("{error}"))?;
         }
         unique("mount name", self.mounts.iter().map(|m| m.name.as_str()))?;
         unique(
@@ -128,7 +130,9 @@ impl ManifestDocument {
             self.credential_providers.iter().map(|m| m.name.as_str()),
         )?;
         for mount in &self.mounts {
-            mount.ensure_valid().map_err(anyhow::Error::msg)?;
+            mount
+                .ensure_valid()
+                .map_err(|error| firemage_errors::invalid!("{error}"))?;
         }
         for provider in &self.credential_providers {
             provider.validate()?;
@@ -136,7 +140,7 @@ impl ManifestDocument {
         for kernel in &self.kernels {
             if let Some(connection) = &kernel.connection {
                 connection.validate()?;
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     kernel.url.is_some(),
                     "kernel connection requires a remote source"
                 );
@@ -193,7 +197,7 @@ impl ManifestDocument {
         for vm in &self.vms {
             let doc = &vm.config;
             let name = &doc.vm.name;
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 serde_json::to_vec(doc)?.len() <= VM_MAX_BYTES,
                 "VM {name} exceeds 1 MiB"
             );
@@ -204,17 +208,17 @@ impl ManifestDocument {
                     .iter()
                     .find(|map| map.alias == service.name)
                     .ok_or_else(|| {
-                        anyhow::anyhow!(
+                        firemage_errors::invalid!(
                             "VM {name} references unknown service map {:?}",
                             service.name
                         )
                     })?;
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     map.routes.iter().any(|route| route.name == service.route),
                     "VM {name} references unknown service route {:?}",
                     service.route
                 );
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     service_bindings.insert((&service.name, &service.route)),
                     "service route can target only one VM"
                 );
@@ -240,20 +244,20 @@ impl ManifestDocument {
                 .into();
             spec.validate()?;
             if let Some(alias) = &doc.kernel_alias {
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     kernel_aliases.contains(alias.as_str()),
                     "VM {name} references unknown kernel alias {alias:?}"
                 );
             }
             let aliases = doc.attachments.iter().map(|a| &a.alias);
             for alias in aliases.chain(&doc.userdata_alias) {
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     asset_aliases.contains(alias.as_str()),
                     "VM {name} references unknown asset alias {alias:?}"
                 );
             }
             if let Some(alias) = &doc.userdata_alias {
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     !self
                         .assets
                         .iter()
@@ -262,26 +266,26 @@ impl ManifestDocument {
                 );
             }
             if let Some(net) = &doc.vm.network {
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     networks.contains(net.network.as_str()),
                     "VM {name} references unknown network {:?}",
                     net.network
                 );
             }
             for alias in doc.egress_policy_aliases.iter() {
-                anyhow::ensure!(
+                firemage_errors::ensure_valid!(
                     policies.contains(alias.as_str()),
                     "VM {name} references unknown egress policy {alias:?}"
                 );
             }
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 vm.overrides.is_none() || doc.vm.kind() == VmKind::Job,
                 "VM {name}: run overrides require kind = \"job\""
             );
             if let Some(overrides) = &vm.overrides {
                 overrides.apply(&spec)?;
             }
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 vm.outputs.len() <= MANIFEST_MAX_OUTPUTS,
                 "VM {name} declares more than {MANIFEST_MAX_OUTPUTS} outputs"
             );
@@ -290,7 +294,7 @@ impl ManifestDocument {
             }
         }
         for name in self.secret_references()? {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 secrets.contains(name.as_str()),
                 "secret {name:?} is referenced but not declared in [[secrets]]"
             );

@@ -4,7 +4,7 @@ use std::{os::unix::fs::PermissionsExt, path::Path};
 /// Creates an empty sparse ext4 volume labeled `label`, root-owned inside, 0600 on the host.
 /// Builds `<destination>.partial` and renames it, so a failure never leaves a usable disk.
 pub async fn volume(destination: &Path, size_mib: u64, label: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(
+    firemage_errors::ensure_valid!(
         !label.is_empty() && label.len() <= 16,
         "volume label must be 1-16 bytes"
     );
@@ -51,5 +51,4 @@ pub async fn volume(destination: &Path, size_mib: u64, label: &str) -> anyhow::R
 }
 
 #[cfg(test)]
-#[path = "tests/volume_tests.rs"]
 mod tests;

@@ -9,7 +9,7 @@ pub(crate) fn decode(
     notify_expired: impl FnOnce(),
 ) -> Result<Value, ApiError> {
     if !crate::session::is_current(generation) {
-        return Err(ApiError::local("Session changed; retry the request"));
+        return Err(ApiError::stale());
     }
     let decoded = serde_json::from_str::<Value>(text);
     let value = decoded.as_ref().unwrap_or(&Value::Null);
@@ -21,14 +21,13 @@ pub(crate) fn decode(
             .as_str()
             .or(value["message"].as_str())
             .unwrap_or("Request failed");
-        return Err(ApiError::http(status, reason));
+        return Err(ApiError::http(status, reason).with_body(text));
     }
     if status == 204 && text.trim().is_empty() {
         return Ok(Value::Null);
     }
-    decoded.map_err(|_| ApiError::local("Server returned invalid JSON"))
+    decoded.map_err(|_| ApiError::decode(text))
 }
 
 #[cfg(test)]
-#[path = "tests/response_tests.rs"]
 mod tests;

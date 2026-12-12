@@ -6,6 +6,7 @@ mod exit;
 mod file;
 mod filter;
 mod init;
+mod json;
 mod profile;
 mod relay;
 mod render;
@@ -21,7 +22,7 @@ pub use exit::describe_exit;
 pub use file::attach_file;
 pub use init::{init, report_fatal};
 pub use profile::{Format, Profile};
-pub use relay::{StderrRelay, WorkerLabel, spawn_relayed};
+pub use relay::{StderrRelay, WorkerLabel, WorkerVms, spawn_relayed};
 pub use tail::{file_tail, last_lines};
 pub use worker::{WORKER_ENV, run_worker, worker_env};
 

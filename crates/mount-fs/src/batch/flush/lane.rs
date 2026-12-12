@@ -100,5 +100,4 @@ pub(super) fn finish(outcomes: impl IntoIterator<Item = Outcome>, count: usize) 
 }
 
 #[cfg(test)]
-#[path = "../../tests/flush_lane_tests.rs"]
 mod tests;

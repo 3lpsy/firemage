@@ -32,7 +32,7 @@ pub(super) async fn add_device(
     state: State,
     index: usize,
 ) -> anyhow::Result<()> {
-    if state.0.lock().unwrap().visible[index] {
+    if state.lock()?.visible[index] {
         return Ok(());
     }
     server
@@ -63,7 +63,7 @@ pub(super) async fn add_device(
             },
         )
         .await?;
-    state.0.lock().unwrap().visible[index] = true;
+    state.lock()?.visible[index] = true;
     Ok(())
 }
 
@@ -72,7 +72,7 @@ pub(super) async fn remove_device(
     state: &State,
     index: usize,
 ) -> anyhow::Result<()> {
-    if !state.0.lock().unwrap().visible[index] {
+    if !state.lock()?.visible[index] {
         return Ok(());
     }
     let server = connection.object_server();
@@ -84,7 +84,7 @@ pub(super) async fn remove_device(
         .await?;
     server.remove::<Service, _>(service_path(index)).await?;
     server.remove::<Device, _>(device_path(index)).await?;
-    let mut data = state.0.lock().unwrap();
+    let mut data = state.lock()?;
     data.visible[index] = false;
     data.connected[index] = false;
     data.notifying[index] = false;

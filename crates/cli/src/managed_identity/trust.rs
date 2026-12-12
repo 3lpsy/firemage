@@ -1,4 +1,5 @@
-use crate::backend::Backend;
+use firemage_cli_support::backend::Backend;
+use firemage_cli_support::print;
 use firemage_wire::*;
 use std::path::Path;
 
@@ -32,9 +33,9 @@ fn input(path: &Path, material: Option<&Path>) -> anyhow::Result<TrustInput> {
 pub async fn run(command: super::args::TrustCommand, backend: &Backend) -> anyhow::Result<()> {
     use super::args::TrustCommand;
     match command {
-        TrustCommand::List => crate::print(&backend.server_trusts().await?),
-        TrustCommand::Get { name } => crate::print(&resolve(backend, &name).await?),
-        TrustCommand::Create { file, material } => crate::print(
+        TrustCommand::List => print(&backend.server_trusts().await?),
+        TrustCommand::Get { name } => print(&resolve(backend, &name).await?),
+        TrustCommand::Create { file, material } => print(
             &backend
                 .create_server_trust(input(&file, material.as_deref())?)
                 .await?,
@@ -46,7 +47,7 @@ pub async fn run(command: super::args::TrustCommand, backend: &Backend) -> anyho
             expected_fingerprint,
         } => {
             let row = resolve(backend, &name).await?;
-            crate::print(
+            print(
                 &backend
                     .update_server_trust(
                         &row.id,

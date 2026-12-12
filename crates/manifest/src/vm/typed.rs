@@ -1,7 +1,7 @@
 //! A second pass over the manifest text that types the `config` of every `[[vms]]` entry
 //! without `base`, so its errors keep TOML line positions.
 use crate::{Manifest, VmConfig};
-use anyhow::Context;
+use firemage_errors::ExpectedContext;
 use firemage_wire::VmConfigDocument;
 use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::fmt;
@@ -20,7 +20,7 @@ pub(crate) fn type_configs(text: &str, manifest: &mut Manifest) -> anyhow::Resul
     let documents = Top(&typed)
         .deserialize(toml::Deserializer::new(text))
         .map_err(|error| firemage_redact::toml_error(&error, text))
-        .context("invalid manifest TOML")?;
+        .context_invalid("invalid manifest TOML")?;
     for (vm, document) in manifest.vms.iter_mut().zip(documents) {
         if let Some(document) = document {
             vm.config = Some(VmConfig::Document(Box::new(document)));

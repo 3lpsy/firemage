@@ -1,6 +1,6 @@
 use crate::error::{Failure, at};
-use anyhow::Context;
-use firemage_runtime::{ImportOptions, Runtime, VmUpdateDeferred};
+use firemage_errors::ExpectedContext;
+use firemage_runtime::{ImportOptions, Runtime, VmPlan, VmUpdateDeferred};
 use firemage_wire::{
     AppliedAction, AppliedResource, AppliedRun, ManifestApplied, ManifestDocument, VmAction,
     VmConfigDocument,
@@ -10,6 +10,7 @@ use firemage_wire::{
 pub(crate) const SERVER_IMPORT: ImportOptions = ImportOptions {
     allow_local: false,
     keep_address: true,
+    rebuild: false,
 };
 const REASON_CHARS: usize = 1024;
 
@@ -20,6 +21,8 @@ pub(crate) async fn vms(
     owner: &str,
     document: &ManifestDocument,
     applied: &mut ManifestApplied,
+    options: ImportOptions,
+    mode: crate::Mode<'_>,
 ) -> Result<(), Failure> {
     for vm in &document.vms {
         let key = vm.config.vm.name.as_str();
@@ -27,7 +30,7 @@ pub(crate) async fn vms(
             .await
             .map_err(at(key))?;
         if matches.len() > 1 {
-            return Err(at(key)(anyhow::anyhow!(
+            return Err(at(key)(firemage_errors::conflict!(
                 "ambiguous VM name {key:?}: {} VMs share it",
                 matches.len()
             )));
@@ -42,15 +45,18 @@ pub(crate) async fn vms(
                     key,
                     vm.config.clone(),
                     &row.id,
-                    SERVER_IMPORT,
+                    options,
+                    mode,
                 )
                 .await?
             }
+            None if mode.is_plan() => AppliedResource::new(key, None, AppliedAction::Created),
             None => {
                 let created = runtime
-                    .import_vm_document(owner, vm.config.clone(), None, None, SERVER_IMPORT)
+                    .import_vm_document(owner, vm.config.clone(), None, None, options)
                     .await
                     .map_err(at(key))?;
+                tracing::info!(vm = %created.id, log_source = "config", name = key, "vm created by manifest");
                 AppliedResource::new(key, Some(created.id), AppliedAction::Created)
             }
         };
@@ -68,26 +74,64 @@ pub(crate) async fn converge(
     config: VmConfigDocument,
     id: &str,
     options: ImportOptions,
+    mode: crate::Mode<'_>,
 ) -> Result<AppliedResource, Failure> {
+    if mode.is_plan() {
+        return planned(runtime, owner, key, config, id, options).await;
+    }
     let mut resource = AppliedResource::new(key, Some(id.into()), AppliedAction::Unchanged);
     match runtime
         .converge_vm_document(owner, config, id, options)
         .await
     {
-        Ok(edit) if edit.fields.is_empty() => {}
+        Ok(edit) if edit.fields.is_empty() => {
+            tracing::debug!(vm = id, log_source = "config", "manifest left vm unchanged");
+        }
         Ok(edit) => {
+            tracing::info!(vm = id, log_source = "config", fields = ?edit.fields, live = edit.live, "manifest updated vm");
             resource.action = AppliedAction::Updated;
             resource.fields = edit.fields;
             resource.live = edit.live;
         }
         Err(error) => {
             let Some(deferred) = error.downcast_ref::<VmUpdateDeferred>() else {
+                tracing::warn!(vm = id, log_source = "config", error = %format_args!("{error:#}"), "manifest could not converge vm");
                 return Err(at(key)(error));
             };
+            tracing::info!(vm = id, log_source = "config", fields = ?deferred.fields, "manifest change pending on vm state");
             resource.action = AppliedAction::Pending;
             resource.fields.clone_from(&deferred.fields);
             // Guest capability text can reach the reason; bound it by characters.
             resource.reason = Some(deferred.reason.chars().take(REASON_CHARS).collect());
+        }
+    }
+    Ok(resource)
+}
+
+/// `converge` without writing: the action and fields it would report.
+async fn planned(
+    runtime: &Runtime,
+    owner: &str,
+    key: &str,
+    config: VmConfigDocument,
+    id: &str,
+    options: ImportOptions,
+) -> Result<AppliedResource, Failure> {
+    let mut resource = AppliedResource::new(key, Some(id.into()), AppliedAction::Unchanged);
+    match runtime
+        .plan_vm_document(owner, config, id, options)
+        .await
+        .map_err(at(key))?
+    {
+        VmPlan::Unchanged => {}
+        VmPlan::Updated(fields) => {
+            resource.action = AppliedAction::Updated;
+            resource.fields = fields;
+        }
+        VmPlan::Pending { fields, reason } => {
+            resource.action = AppliedAction::Pending;
+            resource.fields = fields;
+            resource.reason = Some(reason.chars().take(REASON_CHARS).collect());
         }
     }
     Ok(resource)
@@ -142,20 +186,24 @@ pub(crate) async fn start(
             .vms
             .iter()
             .find(|vm| vm.config.vm.name == *name)
-            .with_context(|| format!("start names unknown VM {name:?}"))
+            .context_invalid(format!("start names unknown VM {name:?}"))
             .map_err(at(key))?;
         let entry = applied
             .vms
             .iter_mut()
             .find(|entry| entry.key == *name)
             .and_then(|entry| entry.id.clone().map(|id| (entry, id)))
-            .with_context(|| format!("VM {name:?} was not applied"))
+            .context_invalid(format!("VM {name:?} was not applied"))
             .map_err(at(key))?;
         let (entry, id) = entry;
         let action = VmAction::Start {
             overrides: vm.overrides.clone(),
         };
-        runtime.action(owner, &id, action).await.map_err(at(key))?;
+        tracing::info!(vm = %id, log_source = "boot", "manifest starting vm");
+        if let Err(error) = runtime.action(owner, &id, action).await {
+            tracing::warn!(vm = %id, log_source = "boot", error = %format_args!("{error:#}"), "manifest start failed");
+            return Err(at(key)(error));
+        }
         if vm.config.vm.kind().is_job() {
             let runs = runtime.runs(owner, &id).await.map_err(at(key))?;
             entry.run = runs.runs.into_iter().next().map(|run| AppliedRun {

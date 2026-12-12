@@ -1,5 +1,6 @@
 use super::{catalog::Catalog, resources};
 use crate::Runtime;
+use anyhow::Context;
 use firemage_queries::{RouteMigrationChanges, RouteMigrationKind, RouteMigrationRow};
 use firemage_wire::{MountDefinition, MountSource, ServerTrust, TrustConfiguration, VmSpec};
 
@@ -43,7 +44,7 @@ impl Runtime {
             )?;
         }
         for row in firemage_queries::vms(&self.db, None).await? {
-            anyhow::ensure!(
+            firemage_errors::ensure_state!(
                 matches!(row.state.as_str(), "defined" | "stopped" | "failed") && row.pid.is_none(),
                 "stop all VMs before outbound migration"
             );
@@ -133,7 +134,9 @@ impl Runtime {
                     resources::grant(
                         &mut after,
                         &row.owner_id,
-                        connection.as_ref().unwrap(),
+                        connection
+                            .as_ref()
+                            .context("inherited route has no connection")?,
                         host,
                     )?;
                     true

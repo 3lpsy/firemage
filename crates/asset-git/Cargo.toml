@@ -1,35 +1,43 @@
 [package]
 name = "firemage-asset-git"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-flate2 = "1"
-firemage-asset-http = { path = "../asset-http" }
-anyhow.workspace = true
-firemage-wire = { path = "../wire" }
-firemage-outbound = { path = "../outbound" }
-firemage-request-signing = { path = "../request-signing" }
-firemage-identity-trust = { path = "../identity-trust" }
-firemage-managed-identity-types = { path = "../managed-identity-types" }
-git2 = { version = "0.20", default-features = false, features = ["vendored-libgit2"] }
-russh = { version = "=0.63.3", default-features = false, features = ["ring", "rsa"] }
-ssh-key = { version = "0.6.7", features = ["crypto", "encryption"] }
-async-trait = "0.1"
-tokio.workspace = true
-reqwest.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-url.workspace = true
-uuid.workspace = true
-tempfile.workspace = true
-tar = "0.4.46"
-sha2.workspace = true
-hex.workspace = true
-base64 = "0.22"
+firemage-trace-context = { workspace = true }
+firemage-errors = { workspace = true }
+flate2 = { workspace = true }
+firemage-asset-http = { workspace = true }
+anyhow = { workspace = true }
+firemage-wire-assets.workspace = true
+firemage-outbound = { workspace = true }
+firemage-request-signing = { workspace = true, features = ["runtime"] }
+firemage-identity-trust = { workspace = true }
+firemage-managed-identity-types = { workspace = true }
+git2 = { workspace = true }
+russh = { workspace = true }
+ssh-key = { workspace = true, features = ["encryption"] }
+async-trait = { workspace = true }
+tokio = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
+tempfile = { workspace = true }
+tar = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+base64 = { workspace = true }
 
 [dev-dependencies]
-rcgen = "0.13"
-tokio-rustls.workspace = true
-axum.workspace = true
+firemage-outbound-types.workspace = true
+firemage-test-support = { workspace = true }
+rcgen = { workspace = true }
+tokio-rustls = { workspace = true }
+axum = { workspace = true }
+
+[lints]
+workspace = true

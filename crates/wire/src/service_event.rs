@@ -16,22 +16,22 @@ impl ServiceEventFilter {
         for id in [&self.vm, &self.run, &self.route].into_iter().flatten() {
             crate::ensure_asset_id(id)?;
         }
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.limit.is_none_or(|v| v > 0 && v <= 500),
             "service event limit must be 1..500"
         );
-        anyhow::ensure!(
+        firemage_errors::ensure_valid!(
             self.before.is_none_or(|v| v > 0),
             "invalid service event cursor"
         );
         if let Some(protocol) = &self.protocol {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 ["tcp", "udp", "tls", "http", "websocket"].contains(&protocol.as_str()),
                 "invalid service protocol"
             );
         }
         if let Some(state) = &self.state {
-            anyhow::ensure!(
+            firemage_errors::ensure_valid!(
                 ["open", "closed", "interrupted"].contains(&state.as_str()),
                 "invalid service state"
             );

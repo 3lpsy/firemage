@@ -1,0 +1,45 @@
+[package]
+name = "firemage-runtime-file-assets"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Exposes source fetch, Git host-key trust and content swap to the runtime's composition tests.
+source-fixture = []
+
+[dependencies]
+firemage-trace-context = { workspace = true }
+firemage-errors = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+base64 = { workspace = true }
+firemage-asset-git = { workspace = true }
+firemage-asset-http = { workspace = true }
+firemage-asset-install = { workspace = true }
+firemage-catalog-files = { workspace = true }
+firemage-identity-trust = { workspace = true }
+firemage-orm = { workspace = true }
+firemage-outbound = { workspace = true }
+firemage-queries = { workspace = true }
+firemage-runtime-catalog = { workspace = true }
+firemage-runtime-host = { workspace = true }
+firemage-wire = { workspace = true }
+hex = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+ssh-key = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+firemage-config = { workspace = true }
+firemage-runtime-test-support = { workspace = true }
+sea-orm = { workspace = true }
+
+[lints]
+workspace = true

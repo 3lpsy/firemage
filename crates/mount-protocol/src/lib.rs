@@ -23,7 +23,6 @@ mod server_batch;
 mod server_dispatch;
 
 #[cfg(test)]
-#[path = "tests/batch_support.rs"]
 mod batch_test_support;
 
 mod client_handshake;

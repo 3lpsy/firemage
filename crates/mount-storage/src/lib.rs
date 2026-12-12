@@ -16,6 +16,7 @@ mod range;
 mod recovery;
 mod request;
 mod scan;
+mod traced;
 mod transfer;
 pub use broker::*;
 pub use endpoint::S3Endpoint;
